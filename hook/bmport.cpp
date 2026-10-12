@@ -1,9 +1,11 @@
-// bmport -- milestone M0's proof of concept.
+// bmport -- the Atomic Bomberman port's hook DLL.
 //
 // A proxy DINPUT.dll: BM95.EXE imports one function from it (DirectInputCreateA), and Windows looks in
 // the game's own folder before the system one, so a DLL of that name there loads with the game --
 // BM95.EXE itself is never modified. The one export forwards to the real DirectInput; on load, the DLL
-// replaces a real game function with new C++.
+// replaces game functions with new C++.
+//
+// M0 (proof): the arena cell lookup. M1: frame pacing (see "frame pacing" below).
 //
 // The function is the arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
 // column x, row y of the arena grid, or 1 (solid) off the grid. Players, bombs, flames and the AI all
@@ -21,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 // ---- the one export, forwarded -------------------------------------------------------------------
 typedef HRESULT(WINAPI* DirectInputCreateA_t)(HINSTANCE, DWORD, void**, void*);
@@ -84,6 +87,119 @@ static __declspec(naked) void map_cell_thunk() {
     }
 }
 
+// ---- frame pacing --------------------------------------------------------------------------------
+// The game never limits its frame rate: on a modern PC it runs at ~800 fps and spins a core. It is a
+// variable-timestep game -- each frame advances everything by the milliseconds since the last one
+// (capped at VALUELST #31, 150 ms) -- and movement is speed * dt / 50 in integer maths (50 ms = the
+// nominal 20 fps of VALUELST #30), so 1 ms frames also lose up to 2.5% of every speed to truncation.
+// At 60 fps (16-17 ms frames) that loss is ~0.2%, near what the game was tuned on.
+//
+// Every loop in the game -- the arena, the menus, GNW's dialogs -- calls GNW's get_input (0x43a508)
+// once per pass, and that is where it pumps messages and runs its tickers (the arena frame 0x42a191
+// is one). So get_input waits for the next frame deadline first. fps comes from bmport.ini
+// ([pacing] fps=, default 60; 0 = unlimited, as the original).
+static int g_fps = 60;
+static HANDLE g_wait_timer;
+static LARGE_INTEGER g_qpf, g_next;
+static volatile LONG g_frames;
+static int64_t g_period;                                    // in QPC ticks
+
+static int64_t qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+
+// Speed probe: how fast moving players really go, in pixels per second of game time, whatever the
+// frame rate. Players are 0x98-byte records from 0x461bc4, position in pixels at +0x1c/+0x20; the frame
+// just run advanced the game by frame_ms (0x464958) milliseconds, and bumped frame_no (0x464994).
+// A sample only counts when exactly one arena frame ran since the last probe, so the movement and the
+// milliseconds belong to the same frame. A player's moving time is the game time between its pixel
+// steps (gaps over 100 ms mean it stopped): at a high frame rate most 1 ms frames move no one a whole
+// pixel, so counting only the frames with a step would overstate the speed.
+#define frame_ms G(int, 0x464958)
+#define frame_no G(int, 0x464994)
+static int g_px[10], g_py[10], g_last_frame_no;
+static int64_t g_game_ms, g_last_move_ms[10];
+static int64_t g_moved_px, g_moving_ms, g_samples, g_skipped;
+
+static void speed_probe() {
+    int fn = frame_no, ran = fn - g_last_frame_no;
+    g_last_frame_no = fn;
+    if (ran == 1 && frame_ms > 0 && frame_ms <= 150) g_game_ms += frame_ms;
+    for (int i = 0; i < 10; i++) {
+        const uint8_t* p = (const uint8_t*)0x461bc4 + i * 0x98;
+        int x = *(const int*)(p + 0x1c), y = *(const int*)(p + 0x20);
+        int d = abs(x - g_px[i]) + abs(y - g_py[i]);
+        g_px[i] = x; g_py[i] = y;
+        if (d == 0 || d >= 40) continue;
+        if (ran != 1) { g_skipped++; g_last_move_ms[i] = 0; continue; }
+        int64_t gap = g_last_move_ms[i] ? g_game_ms - g_last_move_ms[i] : -1;
+        g_last_move_ms[i] = g_game_ms;
+        if (gap <= 0 || gap > 100) continue;               // first step after a stop: no interval yet
+        g_moved_px += d; g_moving_ms += gap; g_samples++;
+    }
+}
+
+static void __cdecl frame_pace() {
+    LONG n = InterlockedIncrement(&g_frames);
+    static int64_t window_start, window_frames;
+    int64_t now = qpc();
+    speed_probe();
+    if (!window_start) window_start = now;
+    if (now - window_start >= 10 * g_qpf.QuadPart) {
+        logf("pacing: %.1f fps over the last %.0f s; moving players averaged %.1f px/s "
+             "(%lld px in %lld ms, %lld samples; %lld skipped)",
+             (n - window_frames) * (double)g_qpf.QuadPart / (now - window_start),
+             (double)(now - window_start) / g_qpf.QuadPart,
+             g_moving_ms ? g_moved_px * 1000.0 / g_moving_ms : 0.0,
+             g_moved_px, g_moving_ms, g_samples, g_skipped);
+        window_start = now; window_frames = n;
+        g_moved_px = g_moving_ms = g_samples = g_skipped = 0;
+    }
+    if (g_fps <= 0) return;
+    if (!g_next.QuadPart || now - g_next.QuadPart > g_period) {  // first frame, or fell behind: no catch-up
+        g_next.QuadPart = now + g_period;
+        return;
+    }
+    int64_t left = g_next.QuadPart - now;
+    // sleep all but the last ~1.5 ms on the high-resolution timer, then spin the rest
+    int64_t sleep_us = left * 1000000 / g_qpf.QuadPart - 1500;
+    if (sleep_us > 0 && g_wait_timer) {
+        LARGE_INTEGER due; due.QuadPart = -sleep_us * 10;  // relative, 100 ns units
+        if (SetWaitableTimer(g_wait_timer, &due, 0, 0, 0, FALSE)) WaitForSingleObject(g_wait_timer, INFINITE);
+    } else if (sleep_us > 0) {
+        Sleep((DWORD)(sleep_us / 1000));
+    }
+    while (qpc() < g_next.QuadPart) YieldProcessor();
+    g_next.QuadPart += g_period;
+}
+
+// get_input begins `push edx; call 0x43b5ec` (6 bytes); the hook jumps here, paces, replays those two
+// instructions and continues at 0x43a50e.
+static const uint32_t k_pump = 0x43b5ec, k_get_input_rest = 0x43a50e;
+static __declspec(naked) void get_input_hook() {
+    __asm {
+        pushad
+        pushfd
+        call frame_pace
+        popfd
+        popad
+        push edx
+        call dword ptr [k_pump]
+        jmp dword ptr [k_get_input_rest]
+    }
+}
+
+static void pacing_init() {
+    char ini[MAX_PATH];
+    GetModuleFileNameA(0, ini, MAX_PATH);
+    if (char* slash = strrchr(ini, '\\')) strcpy(slash + 1, "bmport.ini");
+    g_fps = GetPrivateProfileIntA("pacing", "fps", 60, ini);
+    QueryPerformanceFrequency(&g_qpf);
+    g_period = g_fps > 0 ? g_qpf.QuadPart / g_fps : 0;
+    // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+): sub-ms sleeps without timeBeginPeriod
+    g_wait_timer = CreateWaitableTimerExW(0, 0, 0x00000002, TIMER_ALL_ACCESS);
+    logf("pacing: %d fps%s (%s timer)", g_fps, g_fps > 0 ? "" : " = unlimited",
+         g_wait_timer ? "high-resolution" : "Sleep");
+}
+
 // ---- hooking -------------------------------------------------------------------------------------
 static bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what) {
     if (memcmp((void*)at, expect, n) != 0) {
@@ -113,6 +229,10 @@ static void install() {
     // push ebx; push ecx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0xc
     static const uint8_t cell_prologue[] = {0x53, 0x51, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x0c, 0, 0, 0};
     jmp_hook(0x425fb9, cell_prologue, sizeof cell_prologue, (void*)map_cell_thunk, "the arena cell lookup");
+    // push edx; call 0x43b5ec (GNW's message pump)
+    static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
+    pacing_init();
+    jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
@@ -124,7 +244,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         g_log = fopen(path, "w");
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
-        logf("exit: %ld cell lookups through the new code (%ld off the grid)", g_calls, g_off_grid);
+        logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
+             g_calls, g_off_grid, g_frames);
         if (g_log) fclose(g_log);
     }
     return TRUE;

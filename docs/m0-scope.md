@@ -103,3 +103,9 @@ Test installs:
 3. Is the game deterministic per tick? Does netplay send only inputs? This decides whether the M3
    record/replay bit-for-bit check carries over.
 4. The surface format (8- or 16-bit) and the frame timing (the data says a 20 fps reference clock).
+
+## M0 results (2026-10-12)
+
+- Stock BM95 runs on Windows 11 with no fixes.
+- The hook proof works: the cell lookup ran 5.4 million times through the new C++ in one match, and
+  the game played normally.
