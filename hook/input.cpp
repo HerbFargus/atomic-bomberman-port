@@ -69,7 +69,40 @@ struct Mouse : IDirectInputDeviceA {
 };
 static Mouse g_mouse;
 
-// The game's DirectInput: the real one, except that the system mouse is ours.
+// ---- the keyboard: the real one, plus key events from the gamepads in menus ---------------------
+// GNW reads the keyboard as buffered events (GetDeviceData); gamepad menu keys are appended to them.
+static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room);
+
+struct Keyboard : IDirectInputDeviceA {
+    IDirectInputDeviceA* real;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, LPVOID* o) override { return real->QueryInterface(r, o); }
+    ULONG STDMETHODCALLTYPE AddRef() override { return real->AddRef(); }
+    ULONG STDMETHODCALLTYPE Release() override { return real->Release(); }
+    HRESULT STDMETHODCALLTYPE GetCapabilities(LPDIDEVCAPS c) override { return real->GetCapabilities(c); }
+    HRESULT STDMETHODCALLTYPE EnumObjects(LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID r, DWORD f) override { return real->EnumObjects(cb, r, f); }
+    HRESULT STDMETHODCALLTYPE GetProperty(REFGUID g, LPDIPROPHEADER p) override { return real->GetProperty(g, p); }
+    HRESULT STDMETHODCALLTYPE SetProperty(REFGUID g, LPCDIPROPHEADER p) override { return real->SetProperty(g, p); }
+    HRESULT STDMETHODCALLTYPE Acquire() override { return real->Acquire(); }
+    HRESULT STDMETHODCALLTYPE Unacquire() override { return real->Unacquire(); }
+    HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD n, LPVOID s) override { return real->GetDeviceState(n, s); }
+    HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD stride, LPDIDEVICEOBJECTDATA data, LPDWORD n, DWORD flags) override {
+        DWORD room = n ? *n : 0;
+        HRESULT hr = real->GetDeviceData(stride, data, n, flags);
+        if (FAILED(hr) || !n || !data || (flags & DIGDD_PEEK)) return hr;   // not in front: nothing added
+        *n += menu_inject((uint8_t*)data + *n * stride, stride, room - *n);
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE SetDataFormat(LPCDIDATAFORMAT f) override { return real->SetDataFormat(f); }
+    HRESULT STDMETHODCALLTYPE SetEventNotification(HANDLE e) override { return real->SetEventNotification(e); }
+    HRESULT STDMETHODCALLTYPE SetCooperativeLevel(HWND w, DWORD f) override { return real->SetCooperativeLevel(w, f); }
+    HRESULT STDMETHODCALLTYPE GetObjectInfo(LPDIDEVICEOBJECTINSTANCEA o, DWORD a, DWORD b) override { return real->GetObjectInfo(o, a, b); }
+    HRESULT STDMETHODCALLTYPE GetDeviceInfo(LPDIDEVICEINSTANCEA i) override { return real->GetDeviceInfo(i); }
+    HRESULT STDMETHODCALLTYPE RunControlPanel(HWND w, DWORD f) override { return real->RunControlPanel(w, f); }
+    HRESULT STDMETHODCALLTYPE Initialize(HINSTANCE i, DWORD v, REFGUID g) override { return real->Initialize(i, v, g); }
+};
+static Keyboard g_keyboard;
+
+// The game's DirectInput: the real one, except that the system mouse is ours and the keyboard wrapped.
 struct DirectInput : IDirectInputA {
     IDirectInputA* real;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, LPVOID* o) override { return real->QueryInterface(r, o); }
@@ -80,6 +113,12 @@ struct DirectInput : IDirectInputA {
             logf("input: the game's mouse is the Windows pointer (not captured)");
             *out = &g_mouse;
             return DI_OK;
+        }
+        if (g == GUID_SysKeyboard) {
+            HRESULT hr = real->CreateDevice(g, &g_keyboard.real, outer);
+            if (FAILED(hr)) return hr;
+            *out = &g_keyboard;
+            return hr;
         }
         return real->CreateDevice(g, out, outer);
     }
@@ -211,6 +250,92 @@ static MMRESULT WINAPI my_joyGetPosEx(UINT id, LPJOYINFOEX info) {
     return JOYERR_NOERROR;
 }
 
+// ---- gamepads in the menus -----------------------------------------------------------------------
+// The game's menu-key routine (0x4102b7) turns joystick edges into arrow keys and Enter itself, but
+// only the screens that call it get them (not the player setup), and there is no way back and no Start.
+// So the routine is rewritten without the joystick part (below), and every screen gets the pads as
+// keyboard keys instead: d-pad/left stick = arrows, A = Enter, B = Escape, Start = Enter. Not in a
+// match, where the pads are players and the arrows may be a keyboard player's. The game has no pause
+// key -- in a match Escape only ends the attract demo (0x464938) -- but F1 opens the help screen and
+// the (local) match waits under it, so there Start = F1, and A/B close it. The arena frame counter
+// (0x464994) runs only while a match does (not under the help screen), which tells the two apart.
+// Key repeat is GNW's own.
+#define arena_frame_no G(int, 0x464994)
+enum { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_ENTER, K_ESCAPE, K_F1, K_COUNT };
+static const BYTE k_dik[K_COUNT] = {DIK_UP, DIK_DOWN, DIK_LEFT, DIK_RIGHT, DIK_RETURN, DIK_ESCAPE, DIK_F1};
+
+// The menu-key routine, rewritten: the next queued key if any (a 10-entry queue at 0x460174, count at
+// 0x46019c), else a joystick poll (kept: it updates the pads' previous states) and GNW's get_input.
+static int __cdecl menu_key() {
+    int* queue = (int*)0x460174;
+    int& queued = G(int, 0x46019c);
+    if (queued > 0) {
+        int k = queue[0];
+        for (int i = 0; i < 9; i++) queue[i] = queue[i + 1];
+        queued--;
+        return k;
+    }
+    ((int(__cdecl*)())0x429790)();                              // joystick poll (Watcom, no arguments)
+    return ((int(__cdecl*)())0x43a508)();                       // GNW get_input
+}
+
+// Watcom: no arguments, the key in EAX, every other register kept.
+static __declspec(naked) void menu_key_thunk() {
+    __asm {
+        push ecx
+        push edx
+        call menu_key
+        pop edx
+        pop ecx
+        ret
+    }
+}
+static bool g_held[K_COUNT];                                    // what we have reported pressed
+static DWORD g_inject_seq = 0x40000000;
+
+static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room) {
+    pads_init();
+    pads_pump();
+    static int seen_frame_no;
+    static ULONGLONG frame_moved_at;
+    ULONGLONG now = GetTickCount64();
+    if (arena_frame_no != seen_frame_no) { seen_frame_no = arena_frame_no; frame_moved_at = now; }
+    bool in_match = now - frame_moved_at < 250;
+
+    bool want[K_COUNT] = {};
+    for (int i = 0; i < k_slots; i++) {
+        SDL_GameController* c = g_pad[i];
+        if (!c) continue;
+        bool start = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_START) != 0;
+        if (in_match) {
+            want[K_F1] |= start;
+            continue;
+        }
+        int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX);
+        int y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+        want[K_UP] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_UP) || y < -16000;
+        want[K_DOWN] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || y > 16000;
+        want[K_LEFT] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || x < -16000;
+        want[K_RIGHT] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || x > 16000;
+        want[K_ENTER] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_A) || start;
+        want[K_ESCAPE] |= SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_B) != 0;
+    }
+
+    DWORD n = 0;
+    for (int k = 0; k < K_COUNT && n < room; k++) {
+        if (want[k] == g_held[k]) continue;
+        DIDEVICEOBJECTDATA e = {};
+        e.dwOfs = k_dik[k];
+        e.dwData = want[k] ? 0x80 : 0;
+        e.dwTimeStamp = GetTickCount();
+        e.dwSequence = g_inject_seq++;
+        memcpy(out + n * stride, &e, stride < sizeof e ? stride : sizeof e);
+        g_held[k] = want[k];
+        n++;
+    }
+    return n;
+}
+
 void input_init() {
     bool ok = iat_patch("winmm.dll", "joyGetNumDevs", (void*)my_joyGetNumDevs) &&
               iat_patch("winmm.dll", "joyGetDevCapsA", (void*)my_joyGetDevCapsA) &&
@@ -219,4 +344,7 @@ void input_init() {
                iat_patch("user32.dll", "SetCursor", (void*)my_SetCursor);
     logf("input: joysticks %s, cursor calls %s", ok ? "redirected to SDL2 gamepads" : "NOT redirected",
          cur ? "redirected" : "NOT redirected");
+    // push ebx; push ecx; push edx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0x24
+    static const uint8_t menu_key_prologue[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x24, 0, 0, 0};
+    jmp_hook(0x4102b7, menu_key_prologue, sizeof menu_key_prologue, (void*)menu_key_thunk, "the menu-key routine");
 }

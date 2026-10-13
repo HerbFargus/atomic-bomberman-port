@@ -228,7 +228,7 @@ static void pacing_init() {
 }
 
 // ---- hooking -------------------------------------------------------------------------------------
-static bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what) {
+bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what) {
     if (memcmp((void*)at, expect, n) != 0) {
         logf("NOT hooking %s at %08x: its first bytes aren't the expected ones", what, at);
         return false;

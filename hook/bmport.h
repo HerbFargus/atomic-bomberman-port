@@ -8,6 +8,9 @@
 void logf(const char* fmt, ...);
 int ini_int(const char* section, const char* key, int fallback);   // bmport.ini next to the exe
 
+// Replace the function at `at` (whose first bytes must be `expect`) with a jump to `to`.
+bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what);
+
 // Point one of BM95.EXE's imports (dll!function) at a replacement; returns the original, or 0.
 void* iat_patch(const char* dll, const char* function, void* replacement);
 
