@@ -5,7 +5,8 @@
 // BM95.EXE itself is never modified. The one export forwards to the real DirectInput; on load, the DLL
 // replaces game functions with new C++.
 //
-// M0 (proof): the arena cell lookup. M1: frame pacing (below) and the display (display.cpp).
+// M0 (proof): the arena cell lookup. M1: frame pacing (below), the display (display.cpp) and input
+// (input.cpp, which also holds the DirectInputCreateA export).
 //
 // The arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
 // column x, row y of the arena grid, or 1 (solid) off the grid. Players, bombs, flames and the AI all
@@ -24,21 +25,6 @@
 #include <string.h>
 #include <stdlib.h>
 
-// ---- the one export, forwarded -------------------------------------------------------------------
-typedef HRESULT(WINAPI* DirectInputCreateA_t)(HINSTANCE, DWORD, void**, void*);
-static HMODULE g_real_dinput;
-
-extern "C" HRESULT WINAPI DirectInputCreateA(HINSTANCE inst, DWORD version, void** out, void* outer) {
-    if (!g_real_dinput) {
-        char path[MAX_PATH];
-        GetSystemDirectoryA(path, MAX_PATH);             // WOW64 redirects this to SysWOW64 for us
-        lstrcatA(path, "\\dinput.dll");
-        g_real_dinput = LoadLibraryA(path);
-    }
-    DirectInputCreateA_t real = g_real_dinput ? (DirectInputCreateA_t)GetProcAddress(g_real_dinput, "DirectInputCreateA") : 0;
-    return real ? real(inst, version, out, outer) : E_FAIL;
-}
-
 // ---- logging -------------------------------------------------------------------------------------
 static FILE* g_log;
 void logf(const char* fmt, ...) {
@@ -55,12 +41,13 @@ int ini_int(const char* section, const char* key, int fallback) {
 }
 
 // ---- imports -------------------------------------------------------------------------------------
-// Point BM95.EXE's import of dll!function at a replacement. The exe lists USER32 twice (once as
-// USER32.dll, once as USER32.DLL), so every descriptor with a matching name is searched.
+// Point BM95.EXE's import of dll!function at a replacement; returns the original. The exe lists USER32
+// twice (once as USER32.dll, once as USER32.DLL), so every matching slot in every descriptor is patched.
 void* iat_patch(const char* dll, const char* function, void* replacement) {
     uint8_t* base = (uint8_t*)GetModuleHandleA(0);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    void* first = 0;
     for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++) {
         if (_stricmp((const char*)base + d->Name, dll) != 0) continue;
         IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
@@ -74,10 +61,10 @@ void* iat_patch(const char* dll, const char* function, void* replacement) {
             VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &prot);
             slots->u1.Function = (DWORD)(uintptr_t)replacement;
             VirtualProtect(&slots->u1.Function, sizeof(void*), prot, &prot);
-            return old;
+            if (!first) first = old;
         }
     }
-    return 0;
+    return first;
 }
 
 // ---- the game ------------------------------------------------------------------------------------
@@ -134,6 +121,7 @@ static bool g_fps_set;                                      // fps= given: the t
 static HANDLE g_wait_timer;
 static LARGE_INTEGER g_qpf, g_next;
 static volatile LONG g_frames;
+uint64_t frame_count() { return (uint64_t)g_frames; }
 static int64_t g_period;                                    // in QPC ticks
 
 static int64_t qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
@@ -272,6 +260,7 @@ static void install() {
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
     pacing_init();
     display_init();
+    input_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
 

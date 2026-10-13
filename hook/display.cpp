@@ -40,6 +40,8 @@ static HANDLE g_new_frame;                    // auto-reset: the render thread h
 static ULONGLONG g_last_handover;
 static volatile bool g_render_ok, g_vsync_ok;
 
+static RECT picture(int cw, int ch);
+
 static void hand_over() {
     if (!g_pixels) return;
     AcquireSRWLockExclusive(&g_lock);
@@ -356,12 +358,12 @@ static DWORD WINAPI render_thread(LPVOID) {
         RECT cr; GetClientRect(g_hwnd, &cr);
         int cw = cr.right > 0 ? cr.right : 1, ch = cr.bottom > 0 ? cr.bottom : 1;
         // the largest 4:3 (the game's own aspect) rectangle that fits, centred
-        int vw = cw, vh = cw * h / w;
-        if (vh > ch) { vh = ch; vw = ch * w / h; }
+        RECT v = picture(cw, ch);
+        int vw = v.right - v.left, vh = v.bottom - v.top;
         glViewport(0, 0, cw, ch);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        glViewport((cw - vw) / 2, (ch - vh) / 2, vw, vh);
+        glViewport(v.left, ch - v.bottom, vw, vh);
         if (prog) {
             glUseProgram_(prog);
             glUniform1i_(u_tex, 0);
@@ -397,6 +399,36 @@ static DWORD WINAPI render_thread(LPVOID) {
 }
 
 // ---- the window ----------------------------------------------------------------------------------
+static HWND g_hwnd_for_pointer;
+// the 4:3 picture inside a client area of cw x ch
+static RECT picture(int cw, int ch) {
+    int vw = cw, vh = cw * g_h / g_w;
+    if (vh > ch) { vh = ch; vw = ch * g_w / g_h; }
+    RECT r = {(cw - vw) / 2, (ch - vh) / 2, (cw - vw) / 2 + vw, (ch - vh) / 2 + vh};
+    return r;
+}
+
+static bool pointer_in_client(POINT* p) {
+    HWND w = g_hwnd_for_pointer;
+    if (!w || GetForegroundWindow() != w) return false;
+    GetCursorPos(p);
+    ScreenToClient(w, p);
+    RECT cr; GetClientRect(w, &cr);
+    return p->x >= 0 && p->y >= 0 && p->x < cr.right && p->y < cr.bottom;
+}
+
+bool display_pointer(int* x, int* y) {
+    POINT p;
+    if (!pointer_in_client(&p)) return false;
+    RECT cr; GetClientRect(g_hwnd_for_pointer, &cr);
+    RECT v = picture(cr.right, cr.bottom);
+    int gx = (int)((p.x - v.left) * (int64_t)g_w / (v.right - v.left));
+    int gy = (int)((p.y - v.top) * (int64_t)g_h / (v.bottom - v.top));
+    *x = gx < 0 ? 0 : gx >= g_w ? g_w - 1 : gx;
+    *y = gy < 0 ? 0 : gy >= g_h ? g_h - 1 : gy;
+    return true;
+}
+
 static WNDPROC g_game_wndproc;
 static bool g_fullscreen;
 static WINDOWPLACEMENT g_windowed_place = {sizeof g_windowed_place};
@@ -433,6 +465,17 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_ERASEBKGND:
         return 1;                                    // OpenGL covers the client area
+    case WM_SETCURSOR:
+        // the game draws its own cursor over the picture; elsewhere (bars, frame) the Windows one shows
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT p;
+            RECT cr; GetClientRect(w, &cr);
+            RECT v = picture(cr.right, cr.bottom);
+            bool over = pointer_in_client(&p) && PtInRect(&v, p);
+            SetCursor(over ? 0 : LoadCursor(0, IDC_ARROW));
+            return TRUE;
+        }
+        return DefWindowProcA(w, msg, wp, lp);
     case WM_SIZE:
     case WM_MOVE:
         SetEvent(g_new_frame);
@@ -471,7 +514,7 @@ static HWND WINAPI my_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD 
     HWND hwnd = real_CreateWindowExA(0, cls, title, k_windowed_style, wx, wy, ww, wh, parent, menu, inst, param);
     if (!hwnd) return hwnd;
     logf("display: the game's window is %dx%d (%dx the game's 640x480), was a %dx%d topmost popup", 640 * k, 480 * k, k, w, h);
-    g_hwnd = hwnd;
+    g_hwnd = g_hwnd_for_pointer = hwnd;
     g_game_wndproc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)wndproc);
     CloseHandle(CreateThread(0, 0, render_thread, 0, 0, 0));
     if (ini_int("display", "fullscreen", 0)) set_fullscreen(true);

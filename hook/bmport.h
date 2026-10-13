@@ -16,3 +16,11 @@ void display_init();             // patches the imports; call before the game ru
 bool display_paces();            // is the render thread pacing frames (vsync)?
 void display_frame_done();       // the game finished a frame: hand it to the render thread
 void display_wait_frame();       // wait until the render thread has shown it (one per refresh)
+// Where the Windows pointer is in the game's 640x480 picture (clamped to it over the black bars);
+// false when the game isn't in front or the pointer is outside its window.
+bool display_pointer(int* x, int* y);
+
+// input.cpp: the mouse follows the Windows pointer; gamepads come from SDL2.
+void input_init();
+
+uint64_t frame_count();          // passes through get_input so far
