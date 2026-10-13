@@ -5,9 +5,9 @@
 // BM95.EXE itself is never modified. The one export forwards to the real DirectInput; on load, the DLL
 // replaces game functions with new C++.
 //
-// M0 (proof): the arena cell lookup. M1: frame pacing (see "frame pacing" below).
+// M0 (proof): the arena cell lookup. M1: frame pacing (below) and the display (display.cpp).
 //
-// The function is the arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
+// The arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
 // column x, row y of the arena grid, or 1 (solid) off the grid. Players, bombs, flames and the AI all
 // ask it. The C++ below behaves exactly like the original and counts its calls in bmport.log.
 //
@@ -19,8 +19,7 @@
 // Safety: nothing is patched unless the host is the known BM95.EXE (by PE timestamp) and the function
 // starts with exactly the bytes it should. Otherwise it logs why and stays out of the way.
 #define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
-#include <stdint.h>
+#include "bmport.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -42,7 +41,7 @@ extern "C" HRESULT WINAPI DirectInputCreateA(HINSTANCE inst, DWORD version, void
 
 // ---- logging -------------------------------------------------------------------------------------
 static FILE* g_log;
-static void logf(const char* fmt, ...) {
+void logf(const char* fmt, ...) {
     if (!g_log) return;
     SYSTEMTIME t; GetLocalTime(&t);
     fprintf(g_log, "%02d:%02d:%02d.%03d  ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
@@ -50,10 +49,40 @@ static void logf(const char* fmt, ...) {
     fputc('\n', g_log); fflush(g_log);
 }
 
+static char g_ini[MAX_PATH];
+int ini_int(const char* section, const char* key, int fallback) {
+    return GetPrivateProfileIntA(section, key, fallback, g_ini);
+}
+
+// ---- imports -------------------------------------------------------------------------------------
+// Point BM95.EXE's import of dll!function at a replacement. The exe lists USER32 twice (once as
+// USER32.dll, once as USER32.DLL), so every descriptor with a matching name is searched.
+void* iat_patch(const char* dll, const char* function, void* replacement) {
+    uint8_t* base = (uint8_t*)GetModuleHandleA(0);
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++) {
+        if (_stricmp((const char*)base + d->Name, dll) != 0) continue;
+        IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
+        for (; names->u1.AddressOfData; names++, slots++) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            IMAGE_IMPORT_BY_NAME* n = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
+            if (strcmp((const char*)n->Name, function) != 0) continue;
+            void* old = (void*)slots->u1.Function;
+            DWORD prot;
+            VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &prot);
+            slots->u1.Function = (DWORD)(uintptr_t)replacement;
+            VirtualProtect(&slots->u1.Function, sizeof(void*), prot, &prot);
+            return old;
+        }
+    }
+    return 0;
+}
+
 // ---- the game ------------------------------------------------------------------------------------
 static const uint32_t k_timestamp = 0x33c6e80c;           // BM95.EXE, Atomic Bomberman (USA) 1.0
 
-#define G(type, addr) (*(type*)(addr))
 #define arena_w     G(int, 0x4648ac)                       // grid columns (also the row stride)
 #define arena_h     G(int, 0x4648b4)                       // grid rows
 #define arena_cells G(int*, 0x46222c)                      // arena_w * arena_h cells, row-major
@@ -96,9 +125,12 @@ static __declspec(naked) void map_cell_thunk() {
 //
 // Every loop in the game -- the arena, the menus, GNW's dialogs -- calls GNW's get_input (0x43a508)
 // once per pass, and that is where it pumps messages and runs its tickers (the arena frame 0x42a191
-// is one). So get_input waits for the next frame deadline first. fps comes from bmport.ini
-// ([pacing] fps=, default 60; 0 = unlimited, as the original).
+// is one). So get_input is where a finished frame goes to the display (display.cpp) and where the game
+// waits: by default until the display has shown it (vsync, so the game runs at the refresh rate), or,
+// with [pacing] fps=N in bmport.ini -- or when vsync doesn't block -- until a timer deadline (N, or 60
+// as the fallback; fps=0 = unlimited, as the original).
 static int g_fps = 60;
+static bool g_fps_set;                                      // fps= given: the timer, not the display
 static HANDLE g_wait_timer;
 static LARGE_INTEGER g_qpf, g_next;
 static volatile LONG g_frames;
@@ -153,6 +185,11 @@ static void __cdecl frame_pace() {
         window_start = now; window_frames = n;
         g_moved_px = g_moving_ms = g_samples = g_skipped = 0;
     }
+    display_frame_done();
+    if (!g_fps_set && display_paces()) {
+        display_wait_frame();
+        return;
+    }
     if (g_fps <= 0) return;
     if (!g_next.QuadPart || now - g_next.QuadPart > g_period) {  // first frame, or fell behind: no catch-up
         g_next.QuadPart = now + g_period;
@@ -188,16 +225,18 @@ static __declspec(naked) void get_input_hook() {
 }
 
 static void pacing_init() {
-    char ini[MAX_PATH];
-    GetModuleFileNameA(0, ini, MAX_PATH);
-    if (char* slash = strrchr(ini, '\\')) strcpy(slash + 1, "bmport.ini");
-    g_fps = GetPrivateProfileIntA("pacing", "fps", 60, ini);
+    g_fps = ini_int("pacing", "fps", -1);
+    g_fps_set = g_fps >= 0;
+    if (!g_fps_set) g_fps = 60;
     QueryPerformanceFrequency(&g_qpf);
     g_period = g_fps > 0 ? g_qpf.QuadPart / g_fps : 0;
     // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+): sub-ms sleeps without timeBeginPeriod
     g_wait_timer = CreateWaitableTimerExW(0, 0, 0x00000002, TIMER_ALL_ACCESS);
-    logf("pacing: %d fps%s (%s timer)", g_fps, g_fps > 0 ? "" : " = unlimited",
-         g_wait_timer ? "high-resolution" : "Sleep");
+    if (g_fps_set)
+        logf("pacing: %d fps%s from bmport.ini (%s timer)", g_fps, g_fps > 0 ? "" : " = unlimited",
+             g_wait_timer ? "high-resolution" : "Sleep");
+    else
+        logf("pacing: by the display's vsync (fallback: the timer at 60 fps)");
 }
 
 // ---- hooking -------------------------------------------------------------------------------------
@@ -232,6 +271,7 @@ static void install() {
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
     pacing_init();
+    display_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
 
@@ -240,7 +280,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(inst);
         char path[MAX_PATH];
         GetModuleFileNameA(0, path, MAX_PATH);
-        if (char* slash = strrchr(path, '\\')) strcpy(slash + 1, "bmport.log");
+        char* slash = strrchr(path, '\\');
+        strcpy(slash ? slash + 1 : path, "bmport.ini");
+        strcpy(g_ini, path);
+        strcpy(slash ? slash + 1 : path, "bmport.log");
         g_log = fopen(path, "w");
         install();
     } else if (reason == DLL_PROCESS_DETACH) {

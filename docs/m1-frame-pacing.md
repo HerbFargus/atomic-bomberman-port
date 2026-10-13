@@ -40,4 +40,7 @@ frees the CPU core. If 60 fps feels slower, that comes from input latency and ho
 from game speed. Polling input at 60 Hz instead of ~1,400 Hz adds up to ~16 ms. Presenting in step
 with vsync (the display stage) is the place to address that.
 
+Also: skates raise speed during a match, so a fresh round at base speed can feel slower whatever the
+frame rate.
+
 (Runs 1 and 3 used earlier versions of the probe that overstated speeds at high frame rates.)
