@@ -95,6 +95,9 @@ recorded session in `new` mode.
 | 2.1a strings, memory, conversion | `hook/rw_crt.cpp`: 24 clib functions incl. Watcom's own qsort | fuzz IDENTICAL; both sessions; ~730k shadow checks, 0 differences |
 | 2.1b printf, scanf | `hook/rw_printf.cpp` (sprintf, vsprintf), `hook/rw_scanf.cpp` (sscanf, vsscanf) | 1M / 300k fuzz cases each; `fuzz.exe -probe` / `-sprobe` show both sides; 113k sprintf shadow checks |
 | 2.1d low-level I/O, stdio | `hook/rw_io.cpp` (34: open/read/write/lseek/close, the POSIX handle tables, errno), `hook/rw_stdio.cpp` (44: Watcom's FILE, buffers, fopen..fclose, fgetc..fread, fputc..fwrite, fseek/ftell, fflush, vfprintf/fprintf/printf/_vbprintf); `__prtf` itself ported in `hook/rw_printf.cpp` | 20k fuzz cases per function on made-up files; shadow with the OS replayed |
+| 2.1e internals, helpers | heap and scanf internals switchable on their own (scanf on the game's own source record); `hook/rw_misc.cpp` (number text, strdup/strncat, getenv/environ, fills, stack probe, qsort's median) | fuzz; replays; sampled shadow |
+| 2.1f directories, time | `hook/rw_dir.cpp` (opendir/readdir/_dos_find*), `hook/rw_time.cpp` (time, mktime, gmtime, TZ and the OS zone, DST rules) | fuzz with made-up finds, clock and zone; 2,407 time + 4,054 find shadow checks |
+| 2.1g the way out | `hook/rw_exit.cpp` (exit/_exit/__exit, atexit, the fini routines, signal/raise and the Ctrl handler, _control87, the fatal errors) | fuzz (the exits trapped); replays end through it |
 | 2.1c heap, memory.c | `hook/rw_heap.cpp`: Watcom's mini-heap allocator (malloc free realloc calloc _msize _expand _heapshrink _heapenable); `hook/rw_memory.cpp`: the 21 `mem_*` functions | 100k fuzz cases per heap function on randomly built heaps; both sessions with every allocation through the rewrite; the whole heap shadowed |
 
 What the runtime turned out to be:
@@ -125,5 +128,15 @@ Tooling added on the way:
   original runs in a shadow check and answered from the record for the rewrite (bytes given compared,
   bytes handed back replayed); the fuzz has made-up files (`FuzzFs`: 6 files of 12 KB, handles, std
   handles, a hash of every call) beside the made-up memory.
+- **Left to 2.8** (the user, 2026-10-14): the runtime's startup (`_wstart_`, `__WinMainStartup`, `__NTMainInit`,
+  `__NTInit`, `__InitRtns` and the init routines `__init_80x87`, `__x87id`, `__mbinit`, `__NewExceptionFilter`,
+  `__sig_init_tls`, `__AllocInitThreadData`), its threads (`_beginthread` at 0x451230 is reached only through
+  an unused hook: `__InitMultipleThread`, `__MultipleThread*`, `__NTThreadInit/AddThread/RemoveThread/ThreadFini`,
+  `__FiniSema4s`, the semaphores, the thread-data list and hooks, `begin_thread_helper`, `_endthread`),
+  console input (`getch`, `getche`, `putch`, `__read_console_key`, `__NTRealKey`, the console handles; only an
+  unbuffered console stdin reads it) and `system`/spawn (`spawnl/lp/vp/vpe/ve`, `_dospawn`, `__cenvarg`,
+  `__ccmdline`, `__shell_switch`, `__file_exists`, `_splitpath2`, `_makepath` and the MBCS helpers; only
+  `install_main` calls `system`). The native main and the platform layer replace them; `__sigint_ctrl_handler`
+  (an OS callback) goes with them.
 - C's rule for streams (a seek or flush between reading and writing) matters: Watcom's fwrite after an
   ungetc copies past the buffer. The fuzz setup keeps to it, as the game does.

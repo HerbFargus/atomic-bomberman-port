@@ -1356,7 +1356,47 @@ static void make_tz_parse(Rng& r, FuzzCase& c) {     // __tz_parse_num, _name_of
     c.describe = std::string("\"") + s + "\"";
 }
 
+// ---- the way out: atexit, fini, signals, _control87 (the ends of the road are trapped) -----------------
+static const uint32_t k_null_rtn = 0x44c63d;         // __NullRtn: a routine that does nothing
+static void exit_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    uint32_t* t = (uint32_t*)G(uint32_t, 0x4a5e28);
+    static const uint32_t handlers[] = {1, 2, 3, k_null_rtn, 0};
+    for (int s = 0; s < 13; s++) {
+        t[(0x58 + s * 8) / 4] = handlers[r.range(0, 4)];
+        t[(0x5c + s * 8) / 4] = r.chance(50) ? 0 : 1;
+    }
+    G(uint8_t, 0x45c628) = (uint8_t)r.range(0, 1);  // the Ctrl handler installed?
+    G(uint8_t, 0x45c9ac) = (uint8_t)(r.chance(70) ? 1 : 0);   // an FPU present
+    G(uint32_t, 0x4a3e90) = r.chance(10) ? 0x21 : (uint32_t)r.range(0, 32);
+    for (int i = 0; i < 32; i++) G(uint32_t, 0x4a3e10 + i * 4) = k_null_rtn;
+    uint8_t* fini = (uint8_t*)0x45ce64;
+    for (int i = 0; i < 3; i++) {
+        fini[i * 6] = (uint8_t)(r.chance(20) ? 2 : 0);
+        fini[i * 6 + 1] = (uint8_t)r.range(0, 40);
+        *(uint32_t*)(fini + i * 6 + 2) = r.chance(10) ? 0 : k_null_rtn;
+    }
+    G(uint8_t, 0x45c9cc) = 0;                       // (no Watcom debugger)
+}
+static void make_exit_regs(Rng& r, FuzzCase& c) {
+    exit_setup(r, c);
+    static const uint32_t fns[] = {1, 2, 3, k_null_rtn};
+    uint32_t a = (uint32_t)r.range(-1, 14);
+    c.args = {a, r.chance(70) ? fns[r.range(0, 3)] : (uint32_t)r.range(0, 40), 0, 0, c.stack};
+    c.describe = "args " + std::to_string((int32_t)a);
+}
+static void make_control87(Rng& r, FuzzCase& c) {
+    exit_setup(r, c);
+    c.args = {r.next() & 0xffff, r.chance(30) ? 0 : r.next() & 0x1f3f, 0, 0, c.stack};
+    c.describe = "_control87";
+}
+
 static const FuzzTarget k_targets[] = {
+    {"atexit", 0, make_exit_regs}, {"__run_atexit", 0, make_exit_regs}, {"__FiniRtns", 0, make_exit_regs},
+    {"__sig_need_ctrl_handler", 0, make_exit_regs}, {"__install_ctrl_handler", 0, make_exit_regs},
+    {"__remove_ctrl_handler", 0, make_exit_regs}, {"raise", 0, make_exit_regs}, {"__sigfpe_handler", 0, make_exit_regs},
+    {"signal", 0, make_exit_regs}, {"_control87", 0, make_control87}, {"__EnterWVIDEO", 0, make_exit_regs},
+    {"__DoneExceptionFilter", 0, make_exit_regs},
     {"time", 0, make_time}, {"__getlocaltime_tm", 0, make_time}, {"tzset", 0, make_time},
     {"__GetNTTimeZoneInfo", 0, make_time}, {"__set_tz_cache", 0, make_time}, {"mktime", 0, make_mktime},
     {"__isindst", 0, make_mktime}, {"__dst_rule_yday", 0, make_rule}, {"__dst_rules_inverted", 0, make_rule},

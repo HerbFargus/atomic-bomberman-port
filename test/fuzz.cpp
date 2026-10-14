@@ -274,6 +274,7 @@ static int __stdcall fake_FindClose(uint32_t h) {
     return 1;
 }
 static uint32_t __stdcall fake_GetLastError() { return g_fs.last_error; }
+static int __stdcall fake_SetConsoleCtrlHandler(uint32_t fn, int add) { fs_note(11, fn, (uint32_t)add); return 1; }
 static void __stdcall fake_GetLocalTime(uint16_t* st) { fs_note(9, 0, 0); memcpy(st, g_fs.local_time, 16); }
 static uint32_t __stdcall fake_GetTimeZoneInformation(uint8_t* tzi) {
     fs_note(10, 0, 0);
@@ -342,6 +343,7 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!SetStdHandle", (void*)fake_SetStdHandle}, {"!GetCurrentProcessId", (void*)fake_GetCurrentProcessId},
     {"!FindFirstFileA", (void*)fake_FindFirstFileA}, {"!FindNextFileA", (void*)fake_FindNextFileA},
     {"!FindClose", (void*)fake_FindClose}, {"!GetLocalTime", (void*)fake_GetLocalTime},
+    {"!SetConsoleCtrlHandler", (void*)fake_SetConsoleCtrlHandler},
     {"!GetTimeZoneInformation", (void*)fake_GetTimeZoneInformation},
     // pure conversions: the real ones (the same answers for both sides)
     {"!FileTimeToLocalFileTime", (void*)FileTimeToLocalFileTime}, {"!LocalFileTimeToFileTime", (void*)LocalFileTimeToFileTime},
@@ -423,7 +425,7 @@ static bool map_exe(const char* path) {
     }
     // Game functions that are outside effects themselves, trapped at their first byte like an import:
     // exit (its runtime teardown also unhooks the SEH chain the runs depend on).
-    static const struct { uint32_t addr; const char* name; } k_trapped[] = {{0x44c98b, "exit"}};
+    static const struct { uint32_t addr; const char* name; } k_trapped[] = {{0x44c98b, "exit"}, {0x44c7b5, "__exit"}};
     for (const auto& t : k_trapped) {
         int idx = (int)g_import_names.size();
         g_import_names.push_back(std::string("the game's ") + t.name);
@@ -500,7 +502,9 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         std::vector<std::vector<uint8_t>> rstart, rorig;
         for (auto& r : c.regions) rstart.emplace_back((uint8_t*)r.p, (uint8_t*)r.p + r.n);
 
-        // the original: what it leaves, then back to the start
+        // the original: what it leaves, then back to the start (the FPU control word too: _control87)
+        uint16_t cw0;
+        __asm fnstcw cw0
         uint32_t r_orig = 0;
         bool ran = run_original(f, c.args, &r_orig);
         std::vector<uint32_t> d1 = dirty_pages();
@@ -519,8 +523,10 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         dirty_pages();
 
         // the rewrite, and the comparison
+        __asm fldcw cw0
         uint32_t r_new = 0;
         bool ran_new = run_rewrite(f, c.args, &r_new);
+        __asm fldcw cw0
         std::vector<uint32_t> d2 = dirty_pages();
         std::string why;
         char m[200];
