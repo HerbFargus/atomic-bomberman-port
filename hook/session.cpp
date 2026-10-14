@@ -50,6 +50,7 @@ static size_t g_at;                                 // read position in it
 static std::string g_dir;                           // the session folder (with a trailing backslash)
 static std::string g_work;                          // replay: where the game's own files are redirected
 static uint64_t g_frames, g_bad_frames, g_first_bad = UINT64_MAX;
+static uint64_t g_rec_frames;                       // replay: how many frames the recording has
 static bool g_diverged, g_exit_at_end = true;
 static bool g_net_seen;
 
@@ -159,7 +160,13 @@ void session_exit() {
         logf("session: recorded %llu frames to %s%s", g_frames, g_dir.c_str(),
              g_net_seen ? " (with a network game: not replayable yet)" : "");
     } else if (g_mode == 2 && !g_diverged) {
-        logf("session: the game quit before the recording ended (frame %llu of the replay)", g_frames);
+        if (g_frames == g_rec_frames) {               // quit where the recording did
+            g_exit_at_end = false;                    // (already exiting)
+            finish_replay("the game quit where the recording did");
+        } else {
+            logf("session: the game quit at frame %llu of the replay, but the recording has %llu frames: DIFFERENT",
+                 g_frames, g_rec_frames);
+        }
     }
 }
 
@@ -279,6 +286,12 @@ void session_init(const char* game_dir) {
             return;
         }
         g_at = 8;
+        for (size_t at = 8; at + 5 <= g_play.size();) {   // count the recorded frames
+            uint32_t n = g_play[at + 1] | g_play[at + 2] << 8 | g_play[at + 3] << 16 | (uint32_t)g_play[at + 4] << 24;
+            if (at + 5 + (size_t)n > g_play.size()) break;
+            if (g_play[at] == K_FRAME) g_rec_frames++;
+            at += 5 + n;
+        }
         // the game's own files: a fresh copy of the recording's start
         g_work = g_dir + "replay-work\\";
         CreateDirectoryA(g_work.c_str(), 0);
@@ -287,7 +300,8 @@ void session_init(const char* game_dir) {
             CopyFileA((g_dir + "start\\" + f).c_str(), (g_work + f).c_str(), FALSE);
         }
         g_mode = 2;
-        logf("session: REPLAYING %s (%zu bytes); real input is ignored", g_dir.c_str(), g_play.size());
+        logf("session: REPLAYING %s (%llu frames, %zu bytes); real input is ignored", g_dir.c_str(), g_rec_frames,
+             g_play.size());
     } else {
         SYSTEMTIME t; GetLocalTime(&t);
         char name[64];
