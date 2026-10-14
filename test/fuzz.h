@@ -1,0 +1,44 @@
+// fuzz -- the targets' side: an input generator per rewrite.
+#pragma once
+#include <stdint.h>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include "../hook/watcom.h"
+#include "../hook/port.h"
+
+// xorshift64*: fast, and the same run for the same seed
+struct Rng {
+    uint64_t s;
+    explicit Rng(uint64_t seed) : s(seed ? seed : 0x9e3779b97f4a7c15ull) {}
+    uint32_t next() { s ^= s >> 12; s ^= s << 25; s ^= s >> 27; return (uint32_t)((s * 2685821657736338717ull) >> 32); }
+    int range(int lo, int hi) { return lo + (int)(next() % (uint32_t)(hi - lo + 1)); }   // inclusive
+    bool chance(int percent) { return (int)(next() % 100) < percent; }
+};
+
+// One case: the arguments, the memory the target may write outside the static data (compared and
+// restored between the two runs), and a description for reports. Memory the case owns lives in `keep`.
+struct FuzzCase {
+    WatcomArgs args{};
+    uint32_t stack[8]{};
+    std::vector<PortRegion> regions;
+    std::vector<std::string> region_names;
+    std::vector<std::vector<uint8_t>> keep;
+    std::string describe;
+    // a buffer owned by the case, compared as a footprint region when `watch`
+    uint8_t* buffer(size_t n, const char* name, bool watch = true) {
+        keep.emplace_back(n + 16);
+        uint8_t* p = keep.back().data();
+        if (watch) { regions.push_back({p, (uint32_t)n}); region_names.push_back(name); }
+        return p;
+    }
+};
+
+struct FuzzTarget {
+    const char* name;          // the PORT_FN name
+    uint64_t iterations;       // 0 = the command line's -n; else at most this
+    void (*make)(Rng&, FuzzCase&);
+};
+const FuzzTarget* fuzz_targets();   // ends with {0}
+
+#define G(type, addr) (*(type*)(addr))
