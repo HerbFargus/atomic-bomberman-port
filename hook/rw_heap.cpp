@@ -412,6 +412,28 @@ uint32_t __cdecl expand_in(const WatcomArgs& a) { return u(expand_((uint8_t*)a.e
 uint32_t __cdecl heapshrink_in(const WatcomArgs&) { return heapshrink_(); }
 uint32_t __cdecl heapenable_in(const WatcomArgs& a) { return heapenable_(a.eax); }
 
+// the internals, switchable on their own (Watcom passes the data segment in EDX to __MemAllocator and
+// __MemFree, and in EAX to __HeapManager_expand: flat here)
+uint32_t __cdecl mem_allocator_in(const WatcomArgs& a) { return u(mem_allocator(a.eax, (MiniHeap*)a.ebx)); }
+uint32_t __cdecl mem_free_in(const WatcomArgs& a) { mem_free((uint8_t*)a.eax, (MiniHeap*)a.ebx); return 0; }
+uint32_t __cdecl link_up_in(const WatcomArgs& a) { return u(link_up_new_mheap((MiniHeap*)a.eax)); }
+uint32_t __cdecl expand_dgroup_in(const WatcomArgs& a) { return (uint32_t)expand_dgroup(a.eax); }
+uint32_t __cdecl heap_grow_in(const WatcomArgs& a) { heapshrink_(); return (uint32_t)expand_dgroup(a.eax); }
+uint32_t __cdecl adjust_amount_in(const WatcomArgs& a) { return adjust_amount(*(uint32_t*)a.eax) ? 1 : 0; }
+uint32_t __cdecl hm_expand_in(const WatcomArgs& a) { return (uint32_t)heap_manager_expand((uint8_t*)a.edx, a.ebx, (uint32_t*)a.ecx); }
+uint32_t __cdecl release_in(const WatcomArgs& a) { return (uint32_t)release_mini_heap((MiniHeap*)a.eax); }
+uint32_t __cdecl unlink_in(const WatcomArgs& a) {
+    MiniHeap* h = (MiniHeap*)a.eax;
+    MiniHeap* prev = h->prev;
+    MiniHeap* next = h->next;
+    int r = release_mini_heap(h);
+    if (!r) {
+        if (!prev) g_heap_head = next; else prev->next = next;
+        if (next) next->prev = prev;
+    }
+    return (uint32_t)r;
+}
+
 }  // namespace
 
 // The footprint of every heap function: every mini heap, whole (the shadow check saves and compares them)
@@ -429,3 +451,22 @@ PORT_FN(_msize, msize_in, 0, 0, 0, 0x8b, 0x40, 0xfc, 0x24, 0xfe)
 PORT_FN(_expand, expand_in, 0, heap_footprint, 0, 0x53, 0x51, 0x56, 0x83, 0xec, 0x04)
 PORT_FN(_heapshrink, heapshrink_in, 0, heap_footprint, 0, 0x53, 0x51, 0x52, 0x56, 0xff)
 PORT_FN(_heapenable, heapenable_in, 0, 0, 0, 0x53, 0x52, 0x89, 0xc3, 0xff)
+static int fp_link_up(const WatcomArgs& a, PortRegion* r, int max) {   // the new region too (not listed yet)
+    r[0] = {(void*)a.eax, *(uint32_t*)a.eax + 4};
+    return 1 + heap_footprint(a, r + 1, max - 1);
+}
+static int fp_adjust(const WatcomArgs& a, PortRegion* r, int) { r[0] = {(void*)a.eax, 4}; return 1; }
+static int fp_hm_expand(const WatcomArgs& a, PortRegion* r, int max) {
+    r[0] = {(void*)a.ecx, 4};
+    return 1 + heap_footprint(a, r + 1, max - 1);
+}
+PORT_FN(__MemAllocator, mem_allocator_in, 0, heap_footprint, 0, 0x56, 0x57, 0x51, 0x1e, 0x8e)
+PORT_FN(__MemFree, mem_free_in, 0, heap_footprint, PORT_VOID, 0x56, 0x57, 0x51, 0x1e, 0x8e)
+PORT_FN(__LinkUpNewMHeap, link_up_in, 0, fp_link_up, 0, 0x53, 0x52, 0x89, 0xc2, 0xa1)
+PORT_FN(__ExpandDGROUP, expand_dgroup_in, 0, heap_footprint, 0, 0x53, 0x51, 0x52, 0x56, 0x57)
+PORT_FN(__heap_grow, heap_grow_in, 0, heap_footprint, 0, 0x52, 0x89, 0xc2, 0xe8, 0x1f)
+PORT_FN(__AdjustAmount, adjust_amount_in, 0, fp_adjust, 0, 0x51, 0x52, 0x89, 0xc2, 0x8b)
+PORT_FN(__HeapManager_expand, hm_expand_in, 0, fp_hm_expand, 0, 0x56, 0x57, 0x55, 0x83, 0xec)
+PORT_FN(__ReleaseMiniHeap, release_in, 0, heap_footprint, 0, 0x53, 0x51, 0x52, 0x56, 0x57)
+PORT_FN(__UnlinkMiniHeap, unlink_in, 0, heap_footprint, 0, 0x53, 0x52, 0x8b, 0x58, 0x04)
+// (__nmemneed, 3 bytes in front of _msize, can't take a hook: it lives inside malloc's rewrite)

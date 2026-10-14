@@ -371,6 +371,84 @@ static void make_vsscanf(Rng& r, FuzzCase& c) {
     c.args.edx = c.stack[1];
     c.args.ebx = (uint32_t)va;
 }
+// __scnf and its helpers on the game's own source record (the string source sscanf builds); a helper gets
+// the record as the original get_opt leaves it for a random option string
+static uint32_t* scnf_record(FuzzCase& c, const char* text) {
+    uint32_t* s = (uint32_t*)c.buffer(0x14, "the record");
+    s[0] = 0x4467da;                                // __sscanf_cget_string
+    s[1] = 0x446803;                                // (its uncget)
+    s[2] = (uint32_t)text;
+    s[3] = 0;
+    s[4] = 0;
+    return s;
+}
+static void make_scnf(Rng& r, FuzzCase& c) {
+    make_vsscanf(r, c);
+    uint32_t* s = scnf_record(c, (const char*)c.args.eax);
+    c.args.eax = (uint32_t)s;
+}
+static void make_scnf_helper(Rng& r, FuzzCase& c) {   // EAX record, EDX &va, EBX base, ECX signed
+    make_vsscanf(r, c);
+    uint32_t* s = scnf_record(c, (const char*)c.args.eax);
+    static const char* opts[] = {"", "*", "3", "12", "0", "h", "l", "L", "N", "w", "*2l", "5h", "1", "40"};
+    char* o = (char*)c.buffer(8, "the options", false);
+    strcpy(o, opts[r.range(0, 13)]);
+    fuzz_original("__scnf_get_opt", (uint32_t)o, (uint32_t)s);
+    if (r.chance(10)) s[4] |= 2;                    // the source already out
+    static const uint32_t bases[] = {0, 8, 10, 16};
+    uint32_t va = c.args.ebx;
+    c.args = {(uint32_t)s, va, bases[r.range(0, 3)], (uint32_t)r.range(0, 1), c.stack};
+}
+static void make_scnf_get_opt(Rng& r, FuzzCase& c) {
+    make_scnf_helper(r, c);
+    char* o = (char*)c.buffer(12, "the options", false);
+    static const char* opts[] = {"d", "*d", "12s", "0c", "hd", "ld", "Lf", "Nd", "Fd", "wd", "*12lx", "5hn", "999d", "h"};
+    strcpy(o, opts[r.range(0, 13)]);
+    c.args.edx = c.args.eax;
+    c.args.eax = (uint32_t)o;
+}
+static void make_scnf_uncget(Rng& r, FuzzCase& c) {
+    make_scnf_helper(r, c);
+    c.args.edx = c.args.eax;
+    c.args.eax = (uint32_t)r.range(-1, 255);
+}
+static void make_scnf_report(Rng& r, FuzzCase& c) {
+    make_scnf_helper(r, c);
+    uint32_t* va = (uint32_t*)c.args.edx;
+    uint8_t* out = c.buffer(8, "the count");
+    memset(out, 0xcc, 8);
+    *(uint32_t*)(*va) = (uint32_t)out;
+    c.args.ebx = (uint32_t)r.range(0, 70000);
+}
+static void make_scnf_makelist(Rng& r, FuzzCase& c) {
+    char* f = (char*)c.buffer(12, "the set", false);
+    static const char alpha[] = "abc]^0123-";
+    int n = r.range(0, 8);
+    for (int i = 0; i < n; i++) f[i] = alpha[r.next() % (sizeof alpha - 1)];
+    f[n] = 0;
+    uint8_t* set = c.buffer(32, "the bits");
+    memset(set, 0xcc, 32);
+    c.args = {(uint32_t)f, (uint32_t)set, 0, 0, c.stack};
+    c.describe = std::string("[") + f;
+}
+static void make_scnf_arb(Rng& r, FuzzCase& c) {
+    make_scnf_helper(r, c);
+    char* f = (char*)c.buffer(12, "the set", false);
+    static const char alpha[] = "abc]^0123 x";
+    int n = r.range(0, 8);
+    for (int i = 0; i < n; i++) f[i] = alpha[r.next() % (sizeof alpha - 1)];
+    f[n] = 0;
+    uint32_t* fp = (uint32_t*)c.buffer(4, "the format pointer");
+    *fp = (uint32_t)f;
+    c.args.ebx = (uint32_t)fp;
+}
+static void make_scnf_radix(Rng& r, FuzzCase& c) {
+    c.args = {(uint32_t)r.range(-2, 300), 0, 0, 0, c.stack};
+    c.describe = "radix";
+}
+static void make_scnf_record_only(Rng& r, FuzzCase& c) {   // cget, chktrunc, scan_white, cget_string
+    make_scnf_helper(r, c);
+}
 
 // ---- the heap -----------------------------------------------------------------------------------------
 // Each case starts from an empty heap (and empty made-up OS memory), runs up to 120 random calls of the
@@ -920,7 +998,183 @@ static void make_fprtf_putc(Rng& r, FuzzCase& c) {
     c.describe = "fprtf putc";
 }
 
+// ---- the heap's internals, on the same random heaps -------------------------------------------------
+static std::vector<uint32_t> heap_list() {
+    std::vector<uint32_t> v;
+    for (uint32_t h = G(uint32_t, 0x45cc68); h; h = *(uint32_t*)(h + 8)) v.push_back(h);
+    return v;
+}
+static uint32_t heap_owner(uint32_t p) {
+    uint32_t best = 0;
+    for (uint32_t h : heap_list()) if (h <= p) best = h;
+    return best;
+}
+static uint16_t ds_selector() {
+    uint16_t s;
+    __asm mov s, ds
+    return s;
+}
+static void make_mem_allocator(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    auto hs = heap_list();
+    c.args.eax = heap_size(r);
+    c.args.edx = ds_selector();
+    c.args.ebx = hs.empty() ? 0 : hs[r.next() % hs.size()];
+    if (!c.args.ebx) c.args.ebx = fuzz_original("malloc", 8), c.args.ebx = heap_owner(c.args.ebx);
+    c.describe = "__MemAllocator(" + std::to_string(c.args.eax) + ")";
+}
+static void make_mem_free_internal(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    uint32_t p = heap_pick(r, false);
+    if (!p) p = fuzz_original("malloc", 16);
+    c.args = {p, ds_selector(), heap_owner(p), 0, c.stack};
+    c.describe = "__MemFree";
+}
+static void make_link_up(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    typedef void*(__stdcall * VA)(void*, uint32_t, uint32_t, uint32_t);
+    uint32_t n = 0x1000 * (uint32_t)r.range(1, 8);
+    uint32_t* h = (uint32_t*)((VA)0x457b74)(0, n, 0x1000, 0x40);   // (MEM_COMMIT, PAGE_EXECUTE_READWRITE)
+    if (h) *h = n - 4;
+    c.args = {(uint32_t)h, 0, 0, 0, c.stack};
+    c.describe = "__LinkUpNewMHeap(" + std::to_string(n) + ")";
+}
+static void make_heap_amount(Rng& r, FuzzCase& c) {   // __ExpandDGROUP, __heap_grow
+    heap_setup(r, c);
+    c.args = {r.chance(90) ? heap_size(r) : r.next(), 0, 0, 0, c.stack};
+    c.describe = "amount " + std::to_string(c.args.eax);
+}
+static void make_adjust_amount(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    uint32_t* p = (uint32_t*)c.buffer(4, "the amount");
+    *p = r.chance(80) ? heap_size(r) : r.next();
+    c.args = {(uint32_t)p, 0, 0, 0, c.stack};
+    c.describe = "__AdjustAmount(" + std::to_string(*p) + ")";
+}
+static void make_hm_expand(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    uint32_t p = heap_pick(r, false);
+    if (!p) p = fuzz_original("malloc", 16);
+    uint32_t* g = (uint32_t*)c.buffer(4, "the growth");
+    *g = 0xcccccccc;
+    c.args = {ds_selector(), p, heap_size(r), (uint32_t)g, c.stack};
+    c.describe = "__HeapManager_expand(" + std::to_string(c.args.ebx) + ")";
+}
+static void make_heap_pick_heap(Rng& r, FuzzCase& c) {   // __ReleaseMiniHeap, __UnlinkMiniHeap
+    heap_setup(r, c);
+    auto hs = heap_list();
+    c.args = {hs.empty() ? 0 : hs[r.next() % hs.size()], 0, 0, 0, c.stack};
+    if (!c.args.eax) c.args.eax = heap_owner(fuzz_original("malloc", 8));
+    c.describe = "a heap";
+}
+
+// ---- 2.1e helpers ------------------------------------------------------------------------------------
+static void make_utoa(Rng& r, FuzzCase& c) {        // utoa, utoa_451060, itoa_4510aa
+    uint8_t* b = c.buffer(40, "the digits");
+    memset(b, 0xcc, 40);
+    uint32_t radix = r.chance(60) ? 10 : r.chance(50) ? 16 : (uint32_t)r.range(2, 36);
+    c.args = {r.chance(50) ? r.next() : (uint32_t)r.range(-1000, 1000), (uint32_t)b, radix, 0, c.stack};
+    c.describe = "radix " + std::to_string(radix);
+}
+static void make_one_string(Rng& r, FuzzCase& c) {  // strupr_450d0e
+    char* s = (char*)c.buffer(64, "the string");
+    rand_string(r, s, 50);
+    c.args = {(uint32_t)s, 0, 0, 0, c.stack};
+    c.describe = "string";
+}
+static void make_stpcpy(Rng& r, FuzzCase& c) {
+    char* d = (char*)c.buffer(64, "the copy");
+    memset(d, 0xcc, 64);
+    char* s = (char*)c.buffer(64, "the source", false);
+    rand_string(r, s, 50);
+    c.args = {(uint32_t)d, (uint32_t)s, 0, 0, c.stack};
+    c.describe = "stpcpy";
+}
+static void make_strdup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    char* s = (char*)c.buffer(300, "the source", false);
+    rand_string(r, s, 250);
+    c.args = {(uint32_t)s, 0, 0, 0, c.stack};
+    c.describe = "strdup";
+}
+static void make_strncat(Rng& r, FuzzCase& c) {
+    char* d = (char*)c.buffer(128, "the destination");
+    memset(d, 0xcc, 128);
+    rand_string(r, d, 40);
+    char* s = (char*)c.buffer(64, "the source", false);
+    rand_string(r, s, 40);
+    c.args = {(uint32_t)d, (uint32_t)s, (uint32_t)r.range(0, 60), 0, c.stack};
+    c.describe = "strncat";
+}
+static const char* k_env_names[] = {"PATH", "path", "TEMP", "BMPATH", "COMSPEC", "X", "", "PA"};
+static void make_env(Rng& r, FuzzCase& c) {         // getenv, __setenvp
+    heap_setup(r, c);
+    char* block = (char*)c.buffer(400, "the environment block", false);
+    char* p = block;
+    for (int k = r.range(0, 6); k > 0; k--) {
+        const char* n = k_env_names[r.range(0, 5)];
+        p += sprintf(p, "%s=%d", n, r.range(0, 99999)) + 1;
+    }
+    *p = 0;
+    G(uint32_t, 0x45c959) = (uint32_t)block;
+    G(uint32_t, 0x45cc74) = 0;
+    if (r.chance(70)) fuzz_original("__setenvp");
+    char* q = (char*)c.buffer(16, "the name", false);
+    strcpy(q, k_env_names[r.range(0, 7)]);
+    c.args = {r.chance(5) ? 0 : (uint32_t)q, 0, 0, 0, c.stack};
+    c.describe = std::string("getenv(") + q + ")";
+}
+static void make_bprintf(Rng& r, FuzzCase& c) {
+    make_sprintf(r, c);
+    uint8_t* out = (uint8_t*)c.stack[0];
+    memmove(c.stack + 3, c.stack + 2, 30 * 4);      // buf, size, fmt, args...
+    c.stack[2] = c.stack[1];
+    c.stack[1] = (uint32_t)r.range(1, 60);
+    c.stack[0] = (uint32_t)out;
+}
+static void make_regs(Rng& r, FuzzCase& c) {        // the trivial ones
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "registers";
+}
+static void make_stos(Rng& r, FuzzCase& c) {        // __STOSB (byte count), __STOSD (dword count)
+    uint8_t* b = c.buffer(1100, "the memory");
+    memset(b, 0xcc, 1100);
+    c.args = {(uint32_t)(b + r.range(0, 7) * (r.chance(50) ? 1 : 4)), r.next(), 0, (uint32_t)r.range(0, 250), c.stack};
+    c.describe = "fill " + std::to_string(c.args.ecx);
+}
+static void make_posix_thunk(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    c.args = {r.chance(50) ? io_fd(r) : 0x700 + r.next() % 50, 0, 0, 0, c.stack};
+    c.describe = "thunk";
+}
+static void make_med3(Rng& r, FuzzCase& c) {
+    uint8_t* e = c.buffer(3, "the elements", false);
+    for (int i = 0; i < 3; i++) e[i] = (uint8_t)r.range(0, 3);
+    g_cmp_byte = 0;
+    c.args = {(uint32_t)&e[0], (uint32_t)&e[1], (uint32_t)&e[2], (uint32_t)fuzz_cmp_thunk, c.stack};
+    c.describe = "med3";
+}
+
 static const FuzzTarget k_targets[] = {
+    {"utoa", 0, make_utoa}, {"utoa_451060", 0, make_utoa}, {"itoa_4510aa", 0, make_utoa},
+    {"strupr_450d0e", 0, make_one_string}, {"__stpcpy", 0, make_stpcpy}, {"strdup", 0, make_strdup},
+    {"strncat", 0, make_strncat}, {"getenv", 0, make_env}, {"__setenvp", 0, make_env}, {"_bprintf", 0, make_bprintf},
+    {"__get_rand_state", 0, make_regs}, {"__RegisterThreadDataSize", 0, make_regs}, {"thunk_matherr", 0, make_regs},
+    {"__GetThreadPtr_single", 0, make_regs}, {"__init_amblksiz", 0, make_regs},
+    {"__allocPOSIXHandle_thunk", 0, make_posix_thunk}, {"__freePOSIXHandle_thunk", 0, make_posix_thunk},
+    {"__STOSB", 0, make_stos}, {"__STOSD", 0, make_stos}, {"qsort_med3", 0, make_med3},
+    {"__scnf", 0, make_scnf}, {"__scnf_cget", 0, make_scnf_record_only}, {"__scnf_uncget", 0, make_scnf_uncget},
+    {"__scnf_get_opt", 0, make_scnf_get_opt}, {"__scnf_scan_white", 0, make_scnf_record_only},
+    {"__scnf_scan_char", 0, make_scnf_helper}, {"__scnf_scan_string", 0, make_scnf_helper},
+    {"__scnf_report_scan", 0, make_scnf_report}, {"__scnf_makelist", 0, make_scnf_makelist},
+    {"__scnf_scan_arb", 0, make_scnf_arb}, {"__scnf_scan_float", 0, make_scnf_helper},
+    {"__scnf_scan_int", 0, make_scnf_helper}, {"__scnf_radix_value", 0, make_scnf_radix},
+    {"__scnf_chktrunc", 0, make_scnf_record_only}, {"__sscanf_cget_string", 0, make_scnf_record_only},
+    {"__MemAllocator", 0, make_mem_allocator}, {"__MemFree", 0, make_mem_free_internal},
+    {"__LinkUpNewMHeap", 0, make_link_up}, {"__ExpandDGROUP", 0, make_heap_amount},
+    {"__heap_grow", 0, make_heap_amount}, {"__AdjustAmount", 0, make_adjust_amount},
+    {"__HeapManager_expand", 0, make_hm_expand}, {"__ReleaseMiniHeap", 0, make_heap_pick_heap},
+    {"__UnlinkMiniHeap", 0, make_heap_pick_heap},
     {"__allocfp", 0, make_st_none}, {"__freefp", 0, make_st_fp}, {"__purgefp", 0, make_st_none},
     {"__open_flags", 0, make_open_flags}, {"__doopen", 0, make_doopen}, {"_fsopen", 0, make_st_open},
     {"fopen", 0, make_st_open}, {"freopen", 0, make_freopen}, {"__freopen_reclaim_fp", 0, make_st_fp},
