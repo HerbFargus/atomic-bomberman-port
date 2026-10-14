@@ -1,7 +1,8 @@
 # M0 scope: Atomic Bomberman port
 
 Goals (chosen 2026-10-12): a modern port that runs well on current PCs, and preservation. Modding and
-lifting limits are not goals. Route: the same as viper-racing-port. A proxy `dinput.dll` hooks the
+lifting limits are not goals. Added 2026-10-13: native Linux. It comes from M2, once all the game code is
+rewritten into a standalone engine; until then Linux runs the port under Wine. Route: the same as viper-racing-port. A proxy `dinput.dll` hooks the
 original `BM95.EXE`, then the platform layer and the game code are replaced function by function and
 checked against the original.
 
