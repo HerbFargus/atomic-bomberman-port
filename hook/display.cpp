@@ -55,6 +55,11 @@ static void hand_over() {
 
 bool display_paces() { return g_render_ok && g_vsync_ok; }
 
+const uint8_t* display_screen(int* w, int* h, const PALETTEENTRY** pal) {
+    *w = g_w; *h = g_h; *pal = g_pal;
+    return g_pixels;
+}
+
 void display_frame_done() { hand_over(); }
 
 void display_wait_frame() {
@@ -454,7 +459,16 @@ static void set_fullscreen(bool on) {
     SetEvent(g_new_frame);
 }
 
+static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp);
+// Everything the window procedure does happens when Windows says, so a session leaves it out.
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    session_messages(1);
+    LRESULT r = wndproc_inner(w, msg, wp, lp);
+    session_messages(-1);
+    return r;
+}
+
+static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN && (lp & (1 << 29))) {    // Alt+Enter

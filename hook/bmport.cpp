@@ -187,7 +187,13 @@ static void __cdecl frame_pace() {
         g_moved_px = g_moving_ms = g_samples = g_skipped = 0;
     }
     net_pump();
+    // GNW stops the game while its "in front" flag is 0 (until the window is first activated, and when it
+    // isn't in front): kept running from the first frame, so a session doesn't depend on when the window
+    // happened to be clicked
+    G(int, 0x45c4e0) = 1;
+    session_frame();
     display_frame_done();
+    if (session_replaying()) return;                          // a replay runs as fast as it can
     if (!g_fps_set && display_paces()) {
         display_wait_frame();
         return;
@@ -272,6 +278,10 @@ static void install() {
     jmp_hook(0x425fb9, cell_prologue, sizeof cell_prologue, (void*)map_cell_thunk, "the arena cell lookup");
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
+    char dir[MAX_PATH];
+    GetModuleFileNameA(0, dir, MAX_PATH);
+    if (char* slash = strrchr(dir, '\\')) slash[1] = 0;
+    session_init(dir);
     pacing_init();
     display_init();
     input_init();
@@ -294,6 +304,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         g_log = fopen(path, "w");
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
+        session_exit();
         logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
              g_calls, g_off_grid, g_frames);
         if (g_log) fclose(g_log);

@@ -43,17 +43,20 @@ struct Mouse : IDirectInputDeviceA {
     HRESULT STDMETHODCALLTYPE Unacquire() override { return DI_OK; }
     HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD size, LPVOID out) override {
         if (size < sizeof(DIMOUSESTATE)) return DIERR_INVALIDPARAM;
-        DIMOUSESTATE* s = (DIMOUSESTATE*)out;
-        memset(out, 0, size);
+        if (!session_replaying()) read_state((DIMOUSESTATE*)out, size);
+        session_io(SK_MOUSE, out, size);
+        return DI_OK;
+    }
+    static void read_state(DIMOUSESTATE* s, DWORD size) {
+        memset(s, 0, size);
         int gx, gy;
-        if (!display_pointer(&gx, &gy)) return DI_OK;           // not over the game: no movement, no buttons
+        if (!display_pointer(&gx, &gy)) return;                 // not over the game: no movement, no buttons
         double sens = mouse_sens > 0.01 ? mouse_sens : 1.0;
         s->lX = (LONG)lround((gx - (mouse_x + mouse_hot_x)) / sens);
         s->lY = (LONG)lround((gy - (mouse_y + mouse_hot_y)) / sens);
         bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;      // GetAsyncKeyState reads physical buttons
         if (GetAsyncKeyState(swap ? VK_RBUTTON : VK_LBUTTON) & 0x8000) s->rgbButtons[0] = 0x80;
         if (GetAsyncKeyState(swap ? VK_LBUTTON : VK_RBUTTON) & 0x8000) s->rgbButtons[1] = 0x80;
-        return DI_OK;
     }
     HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD, LPDIDEVICEOBJECTDATA, LPDWORD n, DWORD) override {
         if (n) *n = 0;
@@ -84,13 +87,27 @@ struct Keyboard : IDirectInputDeviceA {
     HRESULT STDMETHODCALLTYPE SetProperty(REFGUID g, LPCDIPROPHEADER p) override { return real->SetProperty(g, p); }
     HRESULT STDMETHODCALLTYPE Acquire() override { return real->Acquire(); }
     HRESULT STDMETHODCALLTYPE Unacquire() override { return real->Unacquire(); }
-    HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD n, LPVOID s) override { return real->GetDeviceState(n, s); }
+    HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD n, LPVOID s) override {
+        HRESULT hr = session_replaying() ? DI_OK : real->GetDeviceState(n, s);
+        session_io(SK_KBD_STATE, &hr, sizeof hr);
+        session_io(SK_KBD_STATE, s, n);
+        return hr;
+    }
+    // A session records what this hands the game (after the gamepad keys are added), and a replay hands
+    // it back without reading the keyboard: the result, the count, then the events.
     HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD stride, LPDIDEVICEOBJECTDATA data, LPDWORD n, DWORD flags) override {
         DWORD room = n ? *n : 0;
-        HRESULT hr = real->GetDeviceData(stride, data, n, flags);
-        if (FAILED(hr) || !n || !data || (flags & DIGDD_PEEK)) return hr;   // not in front: nothing added
-        *n += menu_inject((uint8_t*)data + *n * stride, stride, room - *n);
-        return hr;
+        HRESULT hr = DI_OK;
+        if (!session_replaying()) {
+            hr = real->GetDeviceData(stride, data, n, flags);
+            if (SUCCEEDED(hr) && n && data && !(flags & DIGDD_PEEK))   // not in front: nothing added
+                *n += menu_inject((uint8_t*)data + *n * stride, stride, room - *n);
+        }
+        struct { HRESULT hr; DWORD n; } head = {hr, n ? *n : 0};
+        session_io(SK_KBD_DATA, &head, sizeof head);
+        if (n) *n = head.n < room ? head.n : room;
+        if (data && n && *n) session_io(SK_KBD_DATA, data, *n * stride);
+        return head.hr;
     }
     HRESULT STDMETHODCALLTYPE SetDataFormat(LPCDIDATAFORMAT f) override { return real->SetDataFormat(f); }
     HRESULT STDMETHODCALLTYPE SetEventNotification(HANDLE e) override { return real->SetEventNotification(e); }
@@ -212,9 +229,21 @@ static void pads_pump() {
     SDL_GameControllerUpdate();
 }
 
-static UINT WINAPI my_joyGetNumDevs() { pads_init(); pads_pump(); return k_slots; }
+static UINT WINAPI my_joyGetNumDevs() {
+    UINT n = k_slots;
+    if (!session_replaying()) { pads_init(); pads_pump(); }
+    session_io(SK_JOY_NUM, &n, sizeof n);
+    return n;
+}
 
+static MMRESULT joy_caps(UINT_PTR id, LPJOYCAPSA caps, UINT size);
 static MMRESULT WINAPI my_joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT size) {
+    MMRESULT r = session_replaying() ? JOYERR_NOERROR : joy_caps(id, caps, size);
+    session_io(SK_JOY_CAPS, &r, sizeof r);
+    session_io(SK_JOY_CAPS, caps, size);
+    return r;
+}
+static MMRESULT joy_caps(UINT_PTR id, LPJOYCAPSA caps, UINT size) {
     pads_init(); pads_pump();
     if (id >= k_slots || !g_pad[id]) return JOYERR_UNPLUGGED;
     JOYCAPSA c = {};
@@ -228,7 +257,15 @@ static MMRESULT WINAPI my_joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT size
     return JOYERR_NOERROR;
 }
 
+static MMRESULT joy_pos(UINT id, LPJOYINFOEX info);
 static MMRESULT WINAPI my_joyGetPosEx(UINT id, LPJOYINFOEX info) {
+    DWORD size = info->dwSize;
+    MMRESULT r = session_replaying() ? JOYERR_NOERROR : joy_pos(id, info);
+    session_io(SK_JOY_POS, &r, sizeof r);
+    session_io(SK_JOY_POS, info, size);
+    return r;
+}
+static MMRESULT joy_pos(UINT id, LPJOYINFOEX info) {
     pads_init(); pads_pump();
     if (id >= k_slots || !g_pad[id]) return JOYERR_UNPLUGGED;
     SDL_GameController* c = g_pad[id];

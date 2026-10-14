@@ -60,17 +60,26 @@ struct Buffer : IDirectSoundBuffer {
         c->dwUnlockTransferRate = 0; c->dwPlayCpuOverhead = 0;
         return DS_OK;
     }
+    // a session records what the game reads here (it waits on voices and music), and a replay hands
+    // that back instead of the mixer's
     HRESULT STDMETHODCALLTYPE GetCurrentPosition(LPDWORD play, LPDWORD write) override {
-        if (!data) { if (play) *play = 0; if (write) *write = 0; return DS_OK; }
+        DWORD pw[2] = {0, 0};
+        if (!session_replaying()) position(&pw[0], &pw[1]);
+        session_io(SK_DS_POS, pw, sizeof pw);
+        if (play) *play = pw[0];
+        if (write) *write = pw[1];
+        return DS_OK;
+    }
+    void position(LPDWORD play, LPDWORD write) {
+        if (!data) { *play = 0; *write = 0; return; }
         SDL_LockAudioDevice(g_dev);
         DWORD fb = frame_bytes(), frames = size() / fb;
         DWORD p = frames ? (DWORD)pos % frames : 0;
         // write: ~15 ms ahead of play while playing, as DirectSound keeps a little in flight
         DWORD ahead = playing ? (DWORD)(freq * 15 / 1000) : 0;
         SDL_UnlockAudioDevice(g_dev);
-        if (play) *play = p * fb;
-        if (write) *write = frames ? ((p + ahead) % frames) * fb : 0;
-        return DS_OK;
+        *play = p * fb;
+        *write = frames ? ((p + ahead) % frames) * fb : 0;
     }
     HRESULT STDMETHODCALLTYPE GetFormat(LPWAVEFORMATEX f, DWORD n, LPDWORD written) override {
         const WAVEFORMATEX& src = data ? data->fmt : primary_fmt;
@@ -83,9 +92,12 @@ struct Buffer : IDirectSoundBuffer {
     HRESULT STDMETHODCALLTYPE GetPan(LPLONG p) override { *p = pan; return DS_OK; }
     HRESULT STDMETHODCALLTYPE GetFrequency(LPDWORD f) override { *f = freq; return DS_OK; }
     HRESULT STDMETHODCALLTYPE GetStatus(LPDWORD s) override {
-        SDL_LockAudioDevice(g_dev);
-        *s = (playing ? DSBSTATUS_PLAYING : 0) | (playing && looping ? DSBSTATUS_LOOPING : 0);
-        SDL_UnlockAudioDevice(g_dev);
+        if (!session_replaying()) {
+            SDL_LockAudioDevice(g_dev);
+            *s = (playing ? DSBSTATUS_PLAYING : 0) | (playing && looping ? DSBSTATUS_LOOPING : 0);
+            SDL_UnlockAudioDevice(g_dev);
+        }
+        session_io(SK_DS_STATUS, s, sizeof *s);
         return DS_OK;
     }
     HRESULT STDMETHODCALLTYPE Initialize(LPDIRECTSOUND, LPCDSBUFFERDESC) override { return DSERR_ALREADYINITIALIZED; }
@@ -93,7 +105,7 @@ struct Buffer : IDirectSoundBuffer {
         if (!data) return DSERR_INVALIDCALL;
         DWORD sz = size();
         if (lf & DSBLOCK_ENTIREBUFFER) { off = 0; n = sz; }
-        else if (lf & DSBLOCK_FROMWRITECURSOR) { DWORD w; GetCurrentPosition(0, &w); off = w; }
+        else if (lf & DSBLOCK_FROMWRITECURSOR) { DWORD p, w; position(&p, &w); off = w; }   // (not the game's read)
         if (off == sz) off = 0;
         if (off > sz || n > sz) return DSERR_INVALIDPARAM;
         uint8_t* b = data->bytes.data();

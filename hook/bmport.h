@@ -24,7 +24,8 @@ void display_wait_frame();       // wait until the render thread has shown it (o
 // Where the Windows pointer is in the game's 640x480 picture (clamped to it over the black bars);
 // false when the game isn't in front or the pointer is outside its window.
 bool display_pointer(int* x, int* y);
-bool display_in_front();         // the game's window has the focus (pads and mouse only work then)
+bool display_in_front();
+const uint8_t* display_screen(int* w, int* h, const PALETTEENTRY** pal);   // the game's 8-bit screen         // the game's window has the focus (pads and mouse only work then)
 
 // input.cpp: the mouse follows the Windows pointer; gamepads come from SDL2.
 void input_init();
@@ -38,3 +39,19 @@ uint64_t frame_count();          // passes through get_input so far
 // net.cpp: the game's IPX, carried over UDP.
 void net_init();
 void net_pump();                 // read and pass on waiting datagrams (once a frame)
+
+// session.cpp: record a run of the game and replay it, checking every frame (M2's main check).
+enum SessionKind : uint8_t {
+    SK_FRAME = 1, SK_TIME, SK_TICK, SK_LOCALTIME, SK_ASYNCKEY, SK_KEYSTATE,
+    SK_KBD_DATA, SK_KBD_STATE, SK_MOUSE, SK_JOY_NUM, SK_JOY_CAPS, SK_JOY_POS, SK_DS_STATUS, SK_DS_POS
+};
+void session_init(const char* game_dir);   // game_dir ends with a backslash
+bool session_recording();
+bool session_replaying();          // replaying, and still in step with the recording
+// Record a value the game reads (recording), or replace it with the recorded one (replaying: returns
+// true). Main thread only, outside message delivery; anything else passes through.
+bool session_io(uint8_t kind, void* data, uint32_t len);
+void session_frame();              // once per get_input pass
+void session_exit();
+void session_net_opened();
+void session_messages(int delta);  // +1 / -1 around the window procedure

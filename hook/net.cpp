@@ -228,6 +228,7 @@ static SOCKET WINAPI my_socket(int af, int type, int proto) {
     g_socks[u] = s;
     LeaveCriticalSection(&g_cs);
     logf("net: the game opened an IPX socket (UDP underneath)");
+    session_net_opened();
     return u;
 }
 
