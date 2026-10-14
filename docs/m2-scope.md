@@ -94,13 +94,19 @@ recorded session in `new` mode.
 |---|---|---|
 | 2.1a strings, memory, conversion | `hook/rw_crt.cpp`: 24 clib functions incl. Watcom's own qsort | fuzz IDENTICAL; both sessions; ~730k shadow checks, 0 differences |
 | 2.1b printf, scanf | `hook/rw_printf.cpp` (sprintf, vsprintf), `hook/rw_scanf.cpp` (sscanf, vsscanf) | 1M / 300k fuzz cases each; `fuzz.exe -probe` / `-sprobe` show both sides; 113k sprintf shadow checks |
+| 2.1d low-level I/O, stdio | `hook/rw_io.cpp` (34: open/read/write/lseek/close, the POSIX handle tables, errno), `hook/rw_stdio.cpp` (44: Watcom's FILE, buffers, fopen..fclose, fgetc..fread, fputc..fwrite, fseek/ftell, fflush, vfprintf/fprintf/printf/_vbprintf); `__prtf` itself ported in `hook/rw_printf.cpp` | 20k fuzz cases per function on made-up files; shadow with the OS replayed |
 | 2.1c heap, memory.c | `hook/rw_heap.cpp`: Watcom's mini-heap allocator (malloc free realloc calloc _msize _expand _heapshrink _heapenable); `hook/rw_memory.cpp`: the 21 `mem_*` functions | 100k fuzz cases per heap function on randomly built heaps; both sessions with every allocation through the rewrite; the whole heap shadowed |
 
 What the runtime turned out to be:
 
-- **No floating point in printf or scanf.** BM95 was linked without it: `%e %f %g` end the program with
-  "Floating point support not loaded" (the rewrites call the same stub). `%hf` is Watcom's 16.16 fixed
-  point and is handled in the formatter itself.
+- **Floating point in printf and scanf comes from a hook.** `__prtf` hands `%e %f %g` to `_EFG_Format`
+  and `__scnf` to `__cnvs2d` through two pointers (0x45c9d0/0x45c9d4) that a startup routine fills in
+  (`__setEFGfmt`, from the init table). Until then they hold the "Floating point support not loaded"
+  stub. The fuzz harness maps the image without running its startup, so 2.1b first concluded BM95 had
+  no float printf; it does. The one float format in the game is a timing report printed at exit
+  (`%6.3f`). `__prtf` is now ported structure for structure (its specs record is what `_EFG_Format`
+  reads and writes), and the harness installs the hooks as the startup does. `%hf` is Watcom's 16.16
+  fixed point, in `__prtf` itself.
 - **The heap is Watcom's mini heaps** (VirtualAlloc'd regions in address order, address-ordered free
   lists, a rover, coalescing on free). The rewrite keeps every header and link in the game's memory, so
   the same calls leave the same heap, block for block. One original bug kept: `_heapshrink` releasing the
@@ -115,3 +121,9 @@ Tooling added on the way:
   handed to the rewrite (new regions zeroed again, then compared), its `VirtualFree`s deferred until the
   check is over. Footprints are saved whole (up to 96 MB: the heap reaches ~11 MB in a match).
 - GNW's own allocators (`gnw_my_malloc`, memchk) and the modules' allocator thunks move to 2.2.
+- `hook/osreplay.cpp`: 25 kernel32 imports (files, finds, time, last error, memory) are recorded while the
+  original runs in a shadow check and answered from the record for the rewrite (bytes given compared,
+  bytes handed back replayed); the fuzz has made-up files (`FuzzFs`: 6 files of 12 KB, handles, std
+  handles, a hash of every call) beside the made-up memory.
+- C's rule for streams (a seek or flush between reading and writing) matters: Watcom's fwrite after an
+  ungetc copies past the buffer. The fuzz setup keeps to it, as the game does.

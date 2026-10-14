@@ -181,7 +181,7 @@ static void make_qsort(Rng& r, FuzzCase& c) {
 // (numbers or *), modifiers, the whole conversion set weighted to what the game uses, literal text
 // between, now and then an unknown conversion letter.
 static double rand_double(Rng& r) {
-    switch (r.range(0, 7)) {
+    switch (r.range(0, 8)) {
     case 0: return (double)r.range(-1000, 1000);
     case 1: return r.range(-100000, 100000) / 1000.0;
     case 2: return (double)(int)r.next() / (double)(r.next() | 1);
@@ -189,6 +189,16 @@ static double rand_double(Rng& r) {
     case 4: return (r.next() / 4294967296.0) * 1e-6;
     case 5: return r.chance(50) ? 0.0 : -0.0;
     case 6: return 0.5 + r.range(-3, 3);              // halfway cases
+    case 7: {                                         // what doesn't fit: huge, tiny, infinite, not a number
+        static const double odd[] = {1e300, -1e300, 1e-300, 1.7976931348623157e308, 4.9e-324};
+        int k = r.range(0, 6);
+        if (k < 5) return odd[k];
+        uint64_t bits = k == 5 ? 0x7ff0000000000000ull : 0x7ff8000000000001ull;
+        if (r.chance(50)) bits |= 1ull << 63;
+        double d;
+        memcpy(&d, &bits, 8);
+        return d;
+    }
     default: return r.range(0, 99999) / 100.0 + 0.005;
     }
 }
@@ -201,7 +211,7 @@ static uint32_t rand_arg_int(Rng& r) {
     }
 }
 static void build_format(Rng& r, FuzzCase& c, std::string& fmt, std::vector<uint32_t>& args) {
-    static const char convs[] = "ssssuuuudddiioxxXXccpneEfgG%";
+    static const char convs[] = "ssssuuuudddiioxxXXccpneEfgG%S";   // (S: a counted string, its first byte the length)
     int nspec = r.range(1, 4);
     for (int k = 0; k < nspec; k++) {
         if (r.chance(60)) fmt += "ab:"[r.range(0, 2)];
@@ -230,6 +240,14 @@ static void build_format(Rng& r, FuzzCase& c, std::string& fmt, std::vector<uint
             if (r.chance(10)) { args.push_back(0); break; }
             char* s = (char*)c.buffer(64, "a string", false);
             rand_string(r, s, 40);
+            args.push_back((uint32_t)s);
+            break;
+        }
+        case 'S': {                                // a counted string: its length first (a word with l)
+            uint8_t* s = c.buffer(300, "a counted string", false);
+            for (int i = 0; i < 300; i++) s[i] = (uint8_t)r.range('a', 'z');
+            s[0] = (uint8_t)r.range(0, 60);
+            s[1] = mod == 'l' ? 0 : s[1];
             args.push_back((uint32_t)s);
             break;
         }
@@ -602,7 +620,7 @@ static void io_setup(Rng& r, FuzzCase& c) {
         uint32_t fd = io_open(r, c, true, st);
         if (fd != 0xffffffff) {
             g_fds.push_back(fd);
-            if (r.chance(35)) fuzz_original("lseek", fd, (uint32_t)r.range(3000, 4095), 0);   // near the 4 KB end
+            if (r.chance(35)) fuzz_original("lseek", fd, (uint32_t)r.range(11000, 12287), 0);   // near the 12 KB end
         }
     }
     if (r.chance(5)) for (int k = 0; k < 20; k++) fuzz_original("__allocPOSIXHandle", 0x500 + k);   // a full table
@@ -681,7 +699,242 @@ static void make_nt_attr(Rng& r, FuzzCase& c) {
     c.describe = "attr " + std::to_string(c.args.eax);
 }
 
+// ---- stdio: streams on the made-up files -------------------------------------------------------------
+// On top of io_setup: the static FILEs as the image starts them (stdin/stdout/stderr), empty open and
+// free lists, up to 5 streams fopen'd (originals) with random modes, then up to 30 random original calls
+// (getc, putc, reads, writes, seeks, ungets, flushes, a close or two) to leave buffers mid-way.
+static std::vector<uint32_t> g_streams, g_closed;
+static uint8_t g_iob0[0x208];
+static const char* const k_modes[] = {"r", "w", "a", "r+", "w+", "a+", "rb", "wb", "ab", "rt", "r+b", "w+b",
+                                      "rb+", "wt+", "at+", "rt+", "x", "", "R", "Wb", "a+t", "bw"};
+
+static uint32_t st_pick(Rng& r) {
+    int k = r.range(0, 99);
+    if (k < 75 && !g_streams.empty()) return g_streams[r.next() % g_streams.size()];
+    if (k < 85 && !g_closed.empty()) return g_closed[r.next() % g_closed.size()];
+    return 0x45ca54 + 0x1a * r.range(0, 2);
+}
+static char* st_text(Rng& r, FuzzCase& c, int n) {
+    char* s = (char*)c.buffer(n + 1, "a text", false);
+    for (int i = 0; i < n; i++) s[i] = r.chance(12) ? '\n' : r.chance(4) ? '\r' : r.chance(2) ? 0x1a : (char)r.range(' ', 'z');
+    s[n] = 0;
+    return s;
+}
+static void st_setup(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    static bool saved = false;
+    if (!saved) { memcpy(g_iob0, (void*)0x45ca54, sizeof g_iob0); saved = true; }
+    memcpy((void*)0x45ca54, g_iob0, sizeof g_iob0);
+    G(uint32_t, 0x4a606c) = 0;
+    G(uint32_t, 0x4a6064) = 0;
+    g_streams.clear();
+    g_closed.clear();
+    for (int k = r.range(0, 5); k > 0; k--) {
+        char* name = (char*)c.buffer(16, "a name", false);
+        strcpy(name, k_io_names[r.range(0, 6)]);
+        char* mode = (char*)c.buffer(8, "a mode", false);
+        strcpy(mode, k_modes[r.range(0, 21)]);
+        uint32_t fp = fuzz_original("fopen", (uint32_t)name, (uint32_t)mode);
+        if (fp) g_streams.push_back(fp);
+    }
+    // (C asks for a seek or flush between reading and writing a stream; Watcom's fwrite after an ungetc
+    // copies past the buffer's end, so the setup keeps to the rule -- the game does)
+    std::vector<std::pair<uint32_t, int>> dir;      // the stream's last direction: 1 read, 2 write
+    auto turn = [&](uint32_t fp, int want) {
+        for (auto& d : dir)
+            if (d.first == fp) {
+                if (d.second && d.second != want) fuzz_original("fseek", fp, 0, 1);
+                d.second = want;
+                return;
+            }
+        dir.push_back({fp, want});
+    };
+    for (int k = r.range(0, 30); k > 0 && !g_streams.empty(); k--) {
+        uint32_t fp = g_streams[r.next() % g_streams.size()];
+        int op = r.range(0, 9);
+        if (op == 0 || op == 1 || op == 3 || op == 6) turn(fp, 1);
+        if (op == 2 || op == 4) turn(fp, 2);
+        if (op == 5 || op == 7) turn(fp, 0);
+        switch (op) {
+        case 0: case 1: fuzz_original("fgetc", fp); break;
+        case 2: fuzz_original("fputc", r.chance(20) ? '\n' : (uint32_t)r.range(' ', 'z'), fp); break;
+        case 3: { uint8_t* b = c.buffer(600, "scratch", false); fuzz_original("fread", (uint32_t)b, 1, (uint32_t)r.range(0, 600), fp); break; }
+        case 4: { int n = r.range(0, 700); fuzz_original("fwrite", (uint32_t)st_text(r, c, n), 1, (uint32_t)n, fp); break; }
+        case 5: fuzz_original("fseek", fp, (uint32_t)r.range(-50, 600), (uint32_t)r.range(0, 2)); break;
+        case 6: fuzz_original("ungetc", (uint32_t)r.range('a', 'z'), fp); break;
+        case 7: fuzz_original("fflush", fp); break;
+        case 8: fuzz_original("ftell", fp); break;
+        case 9:
+            if (r.chance(30)) {
+                fuzz_original("fclose", fp);
+                g_closed.push_back(fp);
+                g_streams.erase(std::find(g_streams.begin(), g_streams.end(), fp));
+            }
+            break;
+        }
+    }
+}
+static void make_st_fp(Rng& r, FuzzCase& c) {       // one stream in EAX
+    st_setup(r, c);
+    c.args = {st_pick(r), (uint32_t)r.range(0, 1), 0, 0, c.stack};
+    c.describe = "stream";
+}
+static void make_st_none(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    c.args = {r.chance(70) ? 0xffffffff : r.next() & 0x3fff, 0, 0, 0, c.stack};
+    c.describe = "-";
+}
+static void make_st_open(Rng& r, FuzzCase& c) {     // fopen, _fsopen, __open_flags, freopen
+    st_setup(r, c);
+    char* name = (char*)c.buffer(16, "a name", false);
+    strcpy(name, k_io_names[r.range(0, 6)]);
+    char* mode = (char*)c.buffer(8, "a mode", false);
+    strcpy(mode, k_modes[r.range(0, 21)]);
+    c.args = {(uint32_t)name, (uint32_t)mode, (uint32_t)(r.chance(80) ? 0 : 0x20), 0, c.stack};
+    c.describe = std::string("\"") + name + "\" \"" + mode + "\"";
+}
+static void make_freopen(Rng& r, FuzzCase& c) {
+    make_st_open(r, c);
+    c.args.ebx = st_pick(r);
+}
+static void make_open_flags(Rng& r, FuzzCase& c) {
+    make_st_open(r, c);
+    c.args.eax = c.args.edx;
+}
+static void make_doopen(Rng& r, FuzzCase& c) {
+    make_st_open(r, c);
+    const char* mode = (const char*)c.args.edx;
+    c.args.edx = (uint8_t)mode[0];
+    c.args.ebx = fuzz_original("__open_flags", (uint32_t)mode);
+    c.args.ecx = r.chance(80) ? 0 : 0x20;
+    c.stack[0] = fuzz_original("__allocfp");
+    if (!c.args.ebx || !c.stack[0]) c.stack[0] = fuzz_original("__allocfp"), c.args.ebx = 1;
+}
+static void make_st_io(Rng& r, FuzzCase& c) {       // fgetc/fputc/ungetc(c, fp)/fputs/fgets/fread/fwrite
+    st_setup(r, c);
+    uint32_t fp = st_pick(r);
+    int n = r.range(0, r.chance(70) ? 100 : r.chance(70) ? 1200 : 12000);   // (past a 4 KB buffer: direct I/O)
+    uint8_t* buf = c.buffer(n + 16, "the buffer");
+    memset(buf, 0xcc, n + 16);
+    char* text = st_text(r, c, n);
+    uint32_t size = r.chance(80) ? 1 : (uint32_t)r.range(0, 7);
+    c.args = {(uint32_t)r.range(-1, 300), fp, (uint32_t)buf, (uint32_t)text, c.stack};
+    c.stack[0] = (uint32_t)n;
+    c.stack[1] = size;
+    c.describe = std::to_string(n) + " bytes";
+}
+#define ST_ADAPT(name, ...) static void make_##name(Rng& r, FuzzCase& c) { make_st_io(r, c); uint32_t c0 = c.args.eax, fp = c.args.edx, buf = c.args.ebx, text = c.args.ecx, n = c.stack[0], sz = c.stack[1]; (void)c0; (void)fp; (void)buf; (void)text; (void)n; (void)sz; c.args = {__VA_ARGS__, c.stack}; }
+ST_ADAPT(fgetc, fp, 0, 0, 0)
+ST_ADAPT(fputc, c0, fp, 0, 0)
+static void make_ungetc(Rng& r, FuzzCase& c) {
+    make_st_io(r, c);
+    uint32_t fp = c.args.edx, ch = c.args.eax;
+    const uint8_t* ptr = *(uint8_t**)fp;
+    const uint8_t* base = *(uint8_t**)(fp + 8);
+    if (r.chance(40) && ptr && base && ptr > base) ch = ptr[-1] + (r.chance(50) ? 256 : 0);   // the byte it would put back
+    c.args = {ch, fp, 0, 0, c.stack};
+}
+ST_ADAPT(fputs, text, fp, 0, 0)
+ST_ADAPT(fgets, buf, n, fp, 0)
+ST_ADAPT(fread, buf, sz, sz ? n / sz : n, fp)
+ST_ADAPT(fwrite, text, sz, sz ? n / sz : n, fp)
+static void make_fseek(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    c.args = {st_pick(r), (uint32_t)r.range(-80, 900), (uint32_t)(r.chance(95) ? r.range(0, 2) : 5), 0, c.stack};
+    c.describe = "fseek";
+}
+static void make_fseek_in_buffer(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    c.args = {(uint32_t)r.range(-600, 600), st_pick(r), 0, 0, c.stack};
+    c.describe = "in buffer";
+}
+static void make_mktmp(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    uint8_t* b = c.buffer(16, "the name");
+    memset(b, 0xcc, 16);
+    c.args = {(uint32_t)b, (uint32_t)r.range(0, 255), 0, 0, c.stack};
+    c.describe = "mktmp";
+}
+static void make_vfprintf(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    std::string fmt;
+    std::vector<uint32_t> args;
+    build_format(r, c, fmt, args);
+    char* f = (char*)c.buffer(fmt.size() + 1, "the format", false);
+    memcpy(f, fmt.c_str(), fmt.size() + 1);
+    uint32_t* va = (uint32_t*)c.buffer(4 * 34, "the va_list");
+    for (size_t i = 0; i < args.size() && i < 30; i++) va[1 + i] = args[i];
+    va[0] = (uint32_t)(va + 1);
+    c.args = {st_pick(r), (uint32_t)f, (uint32_t)va, 0, c.stack};
+    c.stack[0] = c.args.eax;                         // fprintf: fp, fmt, args...
+    c.stack[1] = (uint32_t)f;
+    for (size_t i = 0; i < args.size() && i < 30; i++) c.stack[2 + i] = args[i];
+    c.describe = "\"" + fmt + "\"";
+}
+static void make_printf(Rng& r, FuzzCase& c) {
+    make_vfprintf(r, c);
+    for (int i = 0; i < 38; i++) c.stack[i] = c.stack[i + 1];
+}
+static void make_prtf(Rng& r, FuzzCase& c) {        // __prtf into a sprintf buffer, or a bounded one
+    make_vfprintf(r, c);
+    uint8_t* out = c.buffer(4096, "the output");
+    memset(out, 0xcc, 4096);
+    if (r.chance(50)) {
+        c.args.eax = (uint32_t)out;                  // dest for __sprintf_putc: the buffer itself
+        c.args.ecx = 0x4518bd;
+    } else {
+        uint32_t* b = (uint32_t*)c.buffer(8, "the bounds");
+        b[0] = (uint32_t)out;
+        b[1] = (uint32_t)r.range(0, 40);
+        c.args.eax = (uint32_t)b;
+        c.args.ecx = 0x44e0a0;
+    }
+    c.args.edx = c.stack[1];
+    c.args.ebx = c.args.ebx;
+}
+static void make_vbprintf(Rng& r, FuzzCase& c) {
+    make_vfprintf(r, c);
+    uint8_t* out = c.buffer(4096, "the output");
+    memset(out, 0xcc, 4096);
+    uint32_t va = c.args.ebx;
+    c.args = {(uint32_t)out, (uint32_t)r.range(1, 60), c.stack[1], va, c.stack};
+}
+static void make_putc_cb(Rng& r, FuzzCase& c) {     // __sprintf_putc/__vsprintf_putc/__bprintf_putc(specs, c)
+    st_setup(r, c);
+    uint32_t* specs = (uint32_t*)c.buffer(0x24, "the specs");
+    uint8_t* out = c.buffer(16, "the output");
+    uint32_t* b = (uint32_t*)c.buffer(8, "the bounds");
+    b[0] = (uint32_t)out;
+    b[1] = (uint32_t)r.range(0, 3);
+    specs[0] = r.chance(50) ? (uint32_t)out : (uint32_t)b;
+    specs[4] = (uint32_t)r.range(0, 4);
+    c.args = {(uint32_t)specs, (uint32_t)r.range(0, 255), 0, 0, c.stack};
+    c.describe = "putc";
+}
+static void make_fprtf_putc(Rng& r, FuzzCase& c) {
+    st_setup(r, c);
+    uint32_t* specs = (uint32_t*)c.buffer(0x24, "the specs");
+    specs[0] = st_pick(r);
+    specs[4] = (uint32_t)r.range(0, 4);
+    c.args = {(uint32_t)specs, (uint32_t)r.range(0, 255), 0, 0, c.stack};
+    c.describe = "fprtf putc";
+}
+
 static const FuzzTarget k_targets[] = {
+    {"__allocfp", 0, make_st_none}, {"__freefp", 0, make_st_fp}, {"__purgefp", 0, make_st_none},
+    {"__open_flags", 0, make_open_flags}, {"__doopen", 0, make_doopen}, {"_fsopen", 0, make_st_open},
+    {"fopen", 0, make_st_open}, {"freopen", 0, make_freopen}, {"__freopen_reclaim_fp", 0, make_st_fp},
+    {"fclose", 0, make_st_fp}, {"__shutdown_stream", 0, make_st_fp}, {"__doclose", 0, make_st_fp},
+    {"__hexdigit", 0, make_st_none}, {"__MkTmpFile", 0, make_mktmp}, {"__ioalloc", 0, make_st_fp},
+    {"__chktty", 0, make_st_fp}, {"__get_std_stream", 0, make_st_none}, {"__fill_buffer", 0, make_st_fp},
+    {"__filbuf", 0, make_st_fp}, {"fgetc", 0, make_fgetc}, {"fgets", 0, make_fgets}, {"fread", 0, make_fread},
+    {"ungetc", 0, make_ungetc}, {"__flush", 0, make_st_fp}, {"fputc", 0, make_fputc}, {"fputs", 0, make_fputs},
+    {"fwrite", 0, make_fwrite}, {"__flushall", 0, make_st_none}, {"flushall", 0, make_st_none},
+    {"fflush", 0, make_st_fp}, {"__fseek_in_buffer", 0, make_fseek_in_buffer}, {"fseek", 0, make_fseek},
+    {"ftell", 0, make_st_fp}, {"rewind", 0, make_st_fp}, {"__prtf", 0, make_prtf},
+    {"__sprintf_putc", 0, make_putc_cb}, {"__vsprintf_putc", 0, make_putc_cb}, {"__bprintf_putc", 0, make_putc_cb},
+    {"__fprtf_putc", 0, make_fprtf_putc}, {"vfprintf", 0, make_vfprintf}, {"vfprintf_thunk", 0, make_vfprintf},
+    {"fprintf", 0, make_vfprintf}, {"printf", 0, make_printf}, {"_vbprintf", 0, make_vbprintf},
     {"sopen", 0, make_sopen}, {"open", 0, make_open},
     {"close", 0, make_io_fd}, {"__close", 0, make_io_fd}, {"tell", 0, make_io_fd}, {"filelength", 0, make_io_fd},
     {"isatty", 0, make_io_fd}, {"__GetIOMode", 0, make_io_fd}, {"__CloseFileSemaphore", 0, make_io_fd},

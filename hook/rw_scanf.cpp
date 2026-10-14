@@ -4,8 +4,8 @@
 // passed, and pushing a character back just steps the pointer back.
 //
 // Conversions: d i o u x X p c s [ n % e f g E G; modifiers * width N F h l w L. %e/%f/%g gather their
-// text and then call the runtime's converter hook, which in BM95 is the "Floating point support not
-// loaded" stub; %hf is Watcom's 16.16 fixed point and is done here. Character classes come from the
+// text and hand it to the runtime's converter hook (0x45c9d4), which the runtime's startup sets to
+// __cnvs2d; %hf is Watcom's 16.16 fixed point and is done here. Character classes come from the
 // runtime's own table (0x45b608).
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
@@ -313,7 +313,7 @@ done:
     double d = 0;
     bool measuring = sc.sink->regions != 0;         // (a footprint's dry run converts nothing)
     if (sc.flags & F_SHORT) { if (buf[0] == '-') fixed = 0u - fixed; }
-    else if (!measuring) watcall(G(uint32_t, 0x45c9d4), (uint32_t)buf, (uint32_t)&d);   // __cnvs2d, or the no-FP stub
+    else if (!measuring) watcall(G(uint32_t, 0x45c9d4), (uint32_t)buf, (uint32_t)&d);   // __cnvs2d
     uint8_t* p = sc.target();
     if (sc.flags & F_SHORT) sc.put32(p, fixed);
     else if (sc.flags & (F_LONG | F_LDOUBLE)) sc.sink->store(p, &d, 8);

@@ -90,6 +90,10 @@ static FuzzFs g_fs;
 static const uint32_t k_std_handle[3] = {0x10, 0x14, 0x18};
 static const uint32_t k_fs_handle0 = 0x100;
 
+static void fs_note(uint32_t kind, uint32_t a, uint32_t b) {   // the calls themselves are compared too
+    g_fs.calls++;
+    for (uint32_t v : {kind, a, b}) g_fs.trace = (g_fs.trace ^ v) * 16777619u;
+}
 static int fs_handle(uint32_t h) {                 // -1 bad, -2..-4 standard, else a slot
     for (int i = 0; i < 3; i++) if (h == k_std_handle[i]) return -2 - i;
     uint32_t k = (h - k_fs_handle0) / 4;
@@ -101,6 +105,7 @@ static int fs_find(const char* name) {
     return -1;
 }
 static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint32_t, void*, uint32_t disp, uint32_t, void*) {
+    fs_note(1, access, disp);
     int f = fs_find(name);
     if (disp < 1 || disp > 5) { g_fs.last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE; }
     if (f < 0 && (disp == OPEN_EXISTING || disp == TRUNCATE_EXISTING)) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE; }
@@ -128,6 +133,7 @@ static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint3
     return (void*)(k_fs_handle0 + 4 * h);
 }
 static int __stdcall fake_ReadFile(uint32_t h, uint8_t* buf, uint32_t n, uint32_t* got, void*) {
+    fs_note(2, h, n);
     int k = fs_handle(h);
     if (got) *got = 0;
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
@@ -148,6 +154,7 @@ static int __stdcall fake_ReadFile(uint32_t h, uint8_t* buf, uint32_t n, uint32_
     return 1;
 }
 static int __stdcall fake_WriteFile(uint32_t h, const uint8_t* buf, uint32_t n, uint32_t* put, void*) {
+    fs_note(3, h, n);
     int k = fs_handle(h);
     if (put) *put = 0;
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
@@ -167,6 +174,7 @@ static int __stdcall fake_WriteFile(uint32_t h, const uint8_t* buf, uint32_t n, 
     return 1;
 }
 static uint32_t __stdcall fake_SetFilePointer(uint32_t h, int32_t lo, int32_t* hi, uint32_t method) {
+    fs_note(4, h, (uint32_t)lo ^ (method << 28));
     int k = fs_handle(h);
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return INVALID_SET_FILE_POINTER; }
     if (k < -1) { g_fs.last_error = 0; return 0; }
@@ -182,6 +190,7 @@ static uint32_t __stdcall fake_SetFilePointer(uint32_t h, int32_t lo, int32_t* h
     return hd.pos;
 }
 static int __stdcall fake_CloseHandle(uint32_t h) {
+    fs_note(5, h, 0);
     int k = fs_handle(h);
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
     if (k >= 0) g_fs.handles[k].used = 0;
@@ -204,6 +213,7 @@ static uint32_t __stdcall fake_GetFileAttributesA(const char* name) {
     return FILE_ATTRIBUTE_ARCHIVE;
 }
 static uint32_t __stdcall fake_GetLastError() { return g_fs.last_error; }
+static uint32_t __stdcall fake_GetCurrentProcessId() { return 0x5a3c; }
 static uint32_t __stdcall fake_GetStdHandle(int32_t n) { return n >= -12 && n <= -10 ? k_std_handle[-10 - n] : (uint32_t)-1; }
 static int __stdcall fake_SetStdHandle(int32_t, uint32_t) { return 1; }
 
@@ -238,15 +248,24 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!CloseHandle", (void*)fake_CloseHandle}, {"!GetFileType", (void*)fake_GetFileType},
     {"!DeleteFileA", (void*)fake_DeleteFileA}, {"!GetFileAttributesA", (void*)fake_GetFileAttributesA},
     {"!GetLastError", (void*)fake_GetLastError}, {"!GetStdHandle", (void*)fake_GetStdHandle},
-    {"!SetStdHandle", (void*)fake_SetStdHandle},
+    {"!SetStdHandle", (void*)fake_SetStdHandle}, {"!GetCurrentProcessId", (void*)fake_GetCurrentProcessId},
 };
 
+static int caught(EXCEPTION_POINTERS* e);
+static bool setup_call(uint32_t fn, uint32_t a, uint32_t d, uint32_t b, uint32_t c, uint32_t* r) {
+    __try { *r = watcall(fn, a, d, b, c); return true; }
+    __except (caught(GetExceptionInformation())) { return false; }
+}
 // an original, called directly (a generator's setup)
 static PortFn* find(const char* name);
 uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) {
     static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
     if (trace) fprintf(stderr, "  setup: %s(0x%x, 0x%x, 0x%x, 0x%x)", name, eax, edx, ebx, ecx);
-    uint32_t r = watcall(find(name)->addr, eax, edx, ebx, ecx);
+    uint32_t r = 0;
+    if (!setup_call(find(name)->addr, eax, edx, ebx, ecx, &r)) {
+        fprintf(stderr, "a generator's setup call %s(0x%x, 0x%x, 0x%x, 0x%x) reached %s\n", name, eax, edx, ebx, ecx, g_trap_name);
+        ExitProcess(3);
+    }
     if (trace) fprintf(stderr, " = 0x%x\n", r);
     return r;
 }
@@ -306,9 +325,8 @@ static bool map_exe(const char* path) {
         }
     }
     // Game functions that are outside effects themselves, trapped at their first byte like an import:
-    // exit (its runtime teardown also unhooks the SEH chain the runs depend on) and printf (stdio isn't
-    // set up here).
-    static const struct { uint32_t addr; const char* name; } k_trapped[] = {{0x44c98b, "exit"}, {0x4528a6, "printf"}};
+    // exit (its runtime teardown also unhooks the SEH chain the runs depend on).
+    static const struct { uint32_t addr; const char* name; } k_trapped[] = {{0x44c98b, "exit"}};
     for (const auto& t : k_trapped) {
         int idx = (int)g_import_names.size();
         g_import_names.push_back(std::string("the game's ") + t.name);
@@ -319,6 +337,9 @@ static bool map_exe(const char* path) {
         fn[0] = 0xE9; *(int32_t*)(fn + 1) = (int32_t)(sp - (fn + 5));                    // jmp to the stub
         sp += 16;
     }
+    // what the runtime's startup does that the rewrites depend on: the float formatter and scanner
+    // installed in __prtf's and __scnf's hooks (__setEFGfmt, from the init table)
+    watcall(0x4534b9);
     printf("mapped %s at 0x%x (%u bytes, %zu imports trapped)\n", path, k_base, size, g_import_names.size());
     return true;
 }
