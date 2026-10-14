@@ -6,7 +6,8 @@
 // replaces game functions with new C++.
 //
 // M0 (proof): the arena cell lookup. M1: frame pacing (below), the display (display.cpp) and input
-// (input.cpp, which also holds the DirectInputCreateA export) and networking (net.cpp).
+// (input.cpp, which also holds the DirectInputCreateA export), sound (audio.cpp) and networking
+// (net.cpp).
 //
 // The arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
 // column x, row y of the arena grid, or 1 (solid) off the grid. Players, bombs, flames and the AI all
@@ -274,6 +275,7 @@ static void install() {
     pacing_init();
     display_init();
     input_init();
+    audio_init();
     net_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }

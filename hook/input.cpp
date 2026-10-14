@@ -161,11 +161,18 @@ static SDL_JoystickID g_pad_id[k_slots];
 static bool g_sdl;                                              // SDL2 loaded and the controllers up
 static uint64_t g_pumped_at;                                    // game frame of the last event pump
 
+// SDL2.dll is delay-loaded: is it there (next to the game)?
+bool sdl_available() {
+    static int have = -1;
+    if (have < 0) have = LoadLibraryA("SDL2.dll") != 0;
+    return have == 1;
+}
+
 static void pads_init() {
     static bool tried;
     if (tried) return;
     tried = true;
-    if (!LoadLibraryA("SDL2.dll")) { logf("input: no SDL2.dll next to the game, so no gamepads"); return; }
+    if (!sdl_available()) { logf("input: no SDL2.dll next to the game, so no gamepads"); return; }
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { logf("input: SDL_Init failed: %s", SDL_GetError()); return; }
     SDL_version v; SDL_GetVersion(&v);

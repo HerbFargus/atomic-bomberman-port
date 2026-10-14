@@ -28,6 +28,10 @@ bool display_in_front();         // the game's window has the focus (pads and mo
 
 // input.cpp: the mouse follows the Windows pointer; gamepads come from SDL2.
 void input_init();
+bool sdl_available();            // SDL2.dll (delay-loaded) is next to the game
+
+// audio.cpp: the game's DirectSound, mixed in software and played through SDL2 audio.
+void audio_init();
 
 uint64_t frame_count();          // passes through get_input so far
 
