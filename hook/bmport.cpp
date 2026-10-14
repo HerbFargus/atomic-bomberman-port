@@ -269,6 +269,12 @@ static LONG WINAPI crash_report(EXCEPTION_POINTERS* e) {
          c->Edi, c->Ebp, c->Esp);
     if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
         logf("CRASH: %s 0x%08lx", r->ExceptionInformation[0] ? "writing" : "reading", (unsigned long)r->ExceptionInformation[1]);
+    HMODULE mod = 0;
+    char mname[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)r->ExceptionAddress, &mod))
+        GetModuleFileNameA(mod, mname, sizeof mname);
+    logf("CRASH: in %s +0x%lx", mname, (unsigned long)((uintptr_t)r->ExceptionAddress - (uintptr_t)mod));
     const uint32_t* sp = (const uint32_t*)c->Esp;
     char line[256] = "CRASH: stack:";
     for (int i = 0; i < 12; i++) sprintf(line + strlen(line), " %08x", sp[i]);

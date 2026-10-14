@@ -21,7 +21,7 @@
 // The footprint (optional) lists memory outside the static data the function may write, from its
 // arguments (out-pointers, heap records): `int fp(const WatcomArgs&, PortRegion* out, int max)`.
 //
-// Flags: PORT_NO_SHADOW for functions with outside effects that can't run twice (I/O, messages, the
+// Flags: PORT_CDECL for __cdecl (varargs) functions. PORT_NO_SHADOW for functions with outside effects that can't run twice (I/O, messages, the
 // tickers); they can only be `new` or `original`, and the session replay is their check. PORT_VOID when
 // the return value means nothing (EAX left over), so it isn't compared.
 #pragma once
@@ -30,7 +30,10 @@
 struct PortRegion { void* p; uint32_t n; };
 typedef int (*PortFootprint)(const WatcomArgs&, PortRegion* out, int max);
 
-enum { PORT_NO_SHADOW = 1, PORT_VOID = 2 };
+enum { PORT_NO_SHADOW = 1, PORT_VOID = 2, PORT_CDECL = 4 };
+// PORT_CDECL: a __cdecl function (Watcom's varargs ones): everything on the stack, the caller pops (pops = 0).
+// Its shadow check passes the original k_cdecl_words of the caller's stack, enough for any of its formats.
+static const int k_cdecl_words = 32;
 
 struct PortFn {
     const char* name;

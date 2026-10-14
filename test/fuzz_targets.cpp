@@ -176,7 +176,105 @@ static void make_qsort(Rng& r, FuzzCase& c) {
     char d[64]; sprintf(d, "%u x %u bytes at +%u", n, size, off); c.describe = d;
 }
 
+// ---- stage 2.1b: the printf family ------------------------------------------------------------------
+// A random format with arguments to match: 1-4 conversions with any flags, widths and precisions
+// (numbers or *), modifiers, the whole conversion set weighted to what the game uses, literal text
+// between, now and then an unknown conversion letter.
+static double rand_double(Rng& r) {
+    switch (r.range(0, 7)) {
+    case 0: return (double)r.range(-1000, 1000);
+    case 1: return r.range(-100000, 100000) / 1000.0;
+    case 2: return (double)(int)r.next() / (double)(r.next() | 1);
+    case 3: return (r.next() / 4294967296.0) * 1e20 * (r.chance(50) ? 1 : -1);
+    case 4: return (r.next() / 4294967296.0) * 1e-6;
+    case 5: return r.chance(50) ? 0.0 : -0.0;
+    case 6: return 0.5 + r.range(-3, 3);              // halfway cases
+    default: return r.range(0, 99999) / 100.0 + 0.005;
+    }
+}
+static uint32_t rand_arg_int(Rng& r) {
+    switch (r.range(0, 4)) {
+    case 0: return (uint32_t)r.range(-20, 20);
+    case 1: return (uint32_t)r.range(0, 70000);
+    case 2: return 0x80000000u;
+    default: return r.next();
+    }
+}
+static void build_format(Rng& r, FuzzCase& c, std::string& fmt, std::vector<uint32_t>& args) {
+    static const char convs[] = "ssssuuuudddiioxxXXccpneEfgG%";
+    int nspec = r.range(1, 4);
+    for (int k = 0; k < nspec; k++) {
+        if (r.chance(60)) fmt += "ab:"[r.range(0, 2)];
+        fmt += '%';
+        while (r.chance(25)) fmt += "-+ #0"[r.range(0, 4)];
+        if (r.chance(15)) { fmt += '*'; args.push_back((uint32_t)r.range(-30, 30)); }
+        else if (r.chance(45)) fmt += std::to_string(r.range(0, 25));
+        if (r.chance(30)) {
+            fmt += '.';
+            if (r.chance(15)) { fmt += '*'; args.push_back((uint32_t)r.range(-5, 20)); }
+            else if (r.chance(85)) fmt += std::to_string(r.range(0, 20));
+        }
+        char mod = r.chance(20) ? "hlLNF"[r.range(0, 4)] : 0;
+        char conv = r.chance(3) ? "ykqZ"[r.range(0, 3)] : convs[r.next() % (sizeof convs - 1)];
+        if (conv == 's' && (mod == 'l' || mod == 'F')) mod = 0;   // %ls, %Fs: out of scope (not used)
+        if (mod == 'h' && strchr("eEgG", conv)) mod = 0;           // the original faults on %he/%hg
+        if (mod) fmt += mod;
+        if (mod && r.chance(10)) {                 // two modifiers: Watcom takes the second as the conversion
+            fmt += "hlLN"[r.range(0, 3)];           // (unknown: printed, no argument) and the rest as text
+            if (conv != '%') fmt += conv;            // (a '%' here would start a spec with the next one's)
+            continue;
+        }
+        fmt += conv;
+        switch (conv) {
+        case 's': {
+            if (r.chance(10)) { args.push_back(0); break; }
+            char* s = (char*)c.buffer(64, "a string", false);
+            rand_string(r, s, 40);
+            args.push_back((uint32_t)s);
+            break;
+        }
+        case 'n': args.push_back((uint32_t)c.buffer(4, "%n's int")); break;
+        case 'e': case 'E': case 'f': case 'g': case 'G': {
+            if (mod == 'h') { args.push_back(rand_arg_int(r)); break; }   // %hf: a 16.16 fixed-point long
+            double d = rand_double(r);
+            uint32_t w[2];
+            memcpy(w, &d, 8);
+            args.push_back(w[0]); args.push_back(w[1]);
+            break;
+        }
+        case '%': case 'y': case 'k': case 'q': case 'Z': break;   // these take no argument
+        default:
+            args.push_back(rand_arg_int(r));
+            if (conv == 'p' && mod == 'F') args.push_back(rand_arg_int(r));   // %Fp: offset, then segment
+        }
+    }
+    if (r.chance(30)) fmt += "!";
+}
+static void make_sprintf(Rng& r, FuzzCase& c) {
+    std::string fmt;
+    std::vector<uint32_t> args;
+    build_format(r, c, fmt, args);
+    char* f = (char*)c.buffer(fmt.size() + 1, "the format", false);
+    memcpy(f, fmt.c_str(), fmt.size() + 1);
+    uint8_t* out = c.buffer(4096, "the output");
+    memset(out, 0xcc, 4096);
+    c.stack[0] = (uint32_t)out;
+    c.stack[1] = (uint32_t)f;
+    for (size_t i = 0; i < args.size() && i < 30; i++) c.stack[2 + i] = args[i];
+    c.args.stack = c.stack;
+    c.describe = "\"" + fmt + "\"";
+}
+static void make_vsprintf(Rng& r, FuzzCase& c) {
+    make_sprintf(r, c);
+    uint32_t* va = (uint32_t*)c.buffer(4, "the va_list");
+    *va = (uint32_t)(c.stack + 2);
+    c.args.eax = c.stack[0];
+    c.args.edx = c.stack[1];
+    c.args.ebx = (uint32_t)va;
+}
+
 static const FuzzTarget k_targets[] = {
+    {"sprintf", 0, make_sprintf}, {"vsprintf", 0, make_vsprintf},
     {"abs", 0, make_int}, {"atoi", 0, make_atoi}, {"itoa", 0, make_itoa},
     {"memcmp", 0, make_memcmp},
     {"memcpy", 0, [](Rng& r, FuzzCase& c) { mem3(r, c, true); }},

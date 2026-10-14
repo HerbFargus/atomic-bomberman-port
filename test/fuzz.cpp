@@ -122,6 +122,7 @@ static int caught(EXCEPTION_POINTERS* e) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 static uint32_t call_original_raw(PortFn* f, const WatcomArgs& a) {
+    if (f->flags & PORT_CDECL) return cdecl_call(f->addr, k_cdecl_words, a.stack);
     return f->pops ? watcall_stack(f->addr, f->pops / 4, a.stack, a.eax, a.edx, a.ebx, a.ecx)
                    : watcall(f->addr, a.eax, a.edx, a.ebx, a.ecx);
 }
@@ -142,6 +143,8 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
     for (uint64_t it = 0; it < iterations; it++) {
         FuzzCase c;
         t.make(rng, c);
+        static bool trace = GetEnvironmentVariableA("FUZZ_TRACE", 0, 0) != 0;   // each case, before it runs
+        if (trace) fprintf(stderr, "%s %llu: %s\n", t.name, it, c.describe.c_str());
         for (uint32_t pg : dirty_pages()) memcpy(ref_page(pg), (void*)pg, k_page);   // the case's own setup
         std::vector<std::vector<uint8_t>> rstart, rorig;
         for (auto& r : c.regions) rstart.emplace_back((uint8_t*)r.p, (uint8_t*)r.p + r.n);
@@ -171,7 +174,8 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         std::string why;
         char m[200];
         if (!ran_new) { sprintf(m, "the rewrite reached %s, the original didn't", g_trap_name); why = m; }
-        else if (!(f->flags & PORT_VOID) && r_new != r_orig) { sprintf(m, "returned 0x%x, the original 0x%x", r_new, r_orig); why = m; }
+        std::string ret_why;
+        if (ran_new && !(f->flags & PORT_VOID) && r_new != r_orig) { sprintf(m, "returned 0x%x, the original 0x%x", r_new, r_orig); ret_why = m; }
         std::vector<uint32_t> pages = d1;
         for (uint32_t pg : d2) if (std::find(pages.begin(), pages.end(), pg) == pages.end()) pages.push_back(pg);
         std::sort(pages.begin(), pages.end());
@@ -195,7 +199,19 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
                 sprintf(m, "%s differs at +%zu: 0x%02x, the original 0x%02x", c.region_names[i].c_str(), k,
                         ((uint8_t*)c.regions[i].p)[k], rorig[i][k]);
                 why = m;
+                // text output: both sides, so a formatting difference reads at a glance
+                if (c.region_names[i] == "the output") {
+                    auto shown = [](const uint8_t* p, size_t n) {
+                        std::string s = "\"";
+                        for (size_t j = 0; j < n && p[j] && p[j] != 0xcc; j++) s += p[j] >= 32 && p[j] < 127 ? (char)p[j] : '?';
+                        return s + "\"";
+                    };
+                    why += "\n        ours " + shown((uint8_t*)c.regions[i].p, c.regions[i].n) +
+                           "\n        orig " + shown(rorig[i].data(), c.regions[i].n);
+                }
             }
+        if (why.empty()) why = ret_why;
+        else if (!ret_why.empty()) why = ret_why + "; " + why;
         if (!why.empty()) {
             bad++;
             if (shown++ < 5) printf("%-22s DIFFERS (iteration %llu: %s): %s\n", t.name, it, c.describe.c_str(), why.c_str());
@@ -245,6 +261,33 @@ int main(int argc, char** argv) {
         else only.push_back(argv[i]);
     }
     if (!map_exe(exe)) return 2;
+    // -probe "<format>" args...: Watcom's sprintf and ours, side by side. An argument is a number (0x.. hex),
+    // s:<text> for a string, null for a null pointer, or d:<value> for a double (two words).
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-probe") || i + 1 >= argc) continue;
+        static char text[64][128];
+        uint32_t st[40] = {0};
+        static char out_o[4096], out_n[4096];
+        int w = 2, nt = 0;
+        for (int k = i + 2; k < argc && w < 38; k++) {
+            const char* v = argv[k];
+            if (!strncmp(v, "s:", 2)) { strcpy(text[nt], v + 2); st[w++] = (uint32_t)text[nt++]; }
+            else if (!strcmp(v, "null")) st[w++] = 0;
+            else if (!strncmp(v, "d:", 2)) { double dv = atof(v + 2); memcpy(&st[w], &dv, 8); w += 2; }
+            else st[w++] = (uint32_t)strtoul(v, 0, 0);
+        }
+        st[1] = (uint32_t)argv[i + 1];
+        PortFn* sp = find("sprintf");
+        memset(out_o, 0, sizeof out_o); memset(out_n, 0, sizeof out_n);
+        st[0] = (uint32_t)out_o;
+        uint32_t ro = cdecl_call(sp->addr, k_cdecl_words, st);
+        st[0] = (uint32_t)out_n;
+        WatcomArgs wa{}; wa.stack = st;
+        uint32_t rn = sp->impl(wa);
+        printf("format \"%s\"\n  orig %3u \"%s\"\n  ours %3u \"%s\"%s\n", argv[i + 1], ro, out_o, rn, out_n,
+               ro == rn && !strcmp(out_o, out_n) ? "" : "   <-- differs");
+        return 0;
+    }
     g_ref.assign((uint8_t*)k_watch_lo, (uint8_t*)k_watch_hi);
     dirty_pages();
     int failed = 0, ran = 0;

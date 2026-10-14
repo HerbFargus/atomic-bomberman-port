@@ -20,7 +20,7 @@ struct Rng {
 // restored between the two runs), and a description for reports. Memory the case owns lives in `keep`.
 struct FuzzCase {
     WatcomArgs args{};
-    uint32_t stack[8]{};
+    uint32_t stack[40]{};          // (__cdecl calls pass k_cdecl_words of it)
     std::vector<PortRegion> regions;
     std::vector<std::string> region_names;
     std::vector<std::vector<uint8_t>> keep;

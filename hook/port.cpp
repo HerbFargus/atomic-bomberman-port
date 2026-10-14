@@ -31,8 +31,10 @@ static uint8_t* g_after;               // after the original
 static int g_depth;
 static PortFn* volatile g_current;            // the function a shadow check is running, for crash reports
 static const int k_max_regions = 16;
+static const uint32_t k_region_pool = 8u << 20;      // bytes of footprint a shadow check can save
 
 static uint32_t call_original(PortFn* f, const WatcomArgs& a) {
+    if (f->flags & PORT_CDECL) return cdecl_call((uint32_t)f->trampoline, k_cdecl_words, a.stack);
     if (f->pops)
         return watcall_stack((uint32_t)f->trampoline, f->pops / 4, a.stack, a.eax, a.edx, a.ebx, a.ecx);
     return watcall((uint32_t)f->trampoline, a.eax, a.edx, a.ebx, a.ecx);
@@ -79,12 +81,27 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     // thread data, outside the static data)
     PortRegion regions[k_max_regions + 1];
     int nr = f->footprint ? f->footprint(a, regions, k_max_regions) : 0;
-    regions[nr].p = (void*)game::__get_rand_state(0);
+    // (before the runtime has set up the thread data it's an offset from a null pointer)
+    uint32_t rs = watcall(game::__get_rand_state_addr);
+    regions[nr].p = rs >= 0x10000 ? (void*)rs : 0;
     regions[nr].n = regions[nr].p ? 4 : 0;
     nr++;
-    uint8_t region_before[k_max_regions + 1][64], region_after[k_max_regions + 1][64];
+    // whole regions: a partial copy would hand the rewrite a half-restored input (qsort sorting an array
+    // the original already half sorted). Checks don't nest (g_depth), so two static pools do.
+    static uint8_t* pool_before = (uint8_t*)VirtualAlloc(0, k_region_pool, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    static uint8_t* pool_after = (uint8_t*)VirtualAlloc(0, k_region_pool, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    uint8_t* region_before[k_max_regions + 1];
+    uint8_t* region_after[k_max_regions + 1];
+    uint32_t used = 0;
     for (int i = 0; i < nr; i++) {
-        if (regions[i].n > 64) regions[i].n = 64;
+        if (!regions[i].p) regions[i].n = 0;
+        if (regions[i].n > k_region_pool - used) {
+            logf("port: %s: a %u-byte footprint region is too big to check whole; cut short", f->name, regions[i].n);
+            regions[i].n = k_region_pool - used;
+        }
+        region_before[i] = pool_before + used;
+        region_after[i] = pool_after + used;
+        used += regions[i].n;
         if (regions[i].p) memcpy(region_before[i], regions[i].p, regions[i].n);
     }
     memcpy(g_before, (void*)k_static_lo, k_static_n);
