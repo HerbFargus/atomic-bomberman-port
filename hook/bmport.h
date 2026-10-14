@@ -55,3 +55,6 @@ void session_frame();              // once per get_input pass
 void session_exit();
 void session_net_opened();
 void session_messages(int delta);  // +1 / -1 around the window procedure
+
+// rw_*.cpp: the rewrites of the game's own functions (M2), one file per module.
+void rw_ani_install();

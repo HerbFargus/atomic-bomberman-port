@@ -23,6 +23,7 @@
 #include <math.h>
 #include <string.h>
 #include "SDL.h"
+#include "game_api.h"
 
 // ---- the mouse -----------------------------------------------------------------------------------
 #define mouse_x       G(int, 0x49d7cc)
@@ -321,8 +322,8 @@ static int __cdecl menu_key() {
         queued--;
         return k;
     }
-    ((int(__cdecl*)())0x429790)();                              // joystick poll (Watcom, no arguments)
-    return ((int(__cdecl*)())0x43a508)();                       // GNW get_input
+    game::joy_poll();                                           // kept: updates the pads' previous states
+    return (int)game::gnw_get_input(0);
 }
 
 // Watcom: no arguments, the key in EAX, every other register kept.
@@ -392,5 +393,5 @@ void input_init() {
          cur ? "redirected" : "NOT redirected");
     // push ebx; push ecx; push edx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0x24
     static const uint8_t menu_key_prologue[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x24, 0, 0, 0};
-    jmp_hook(0x4102b7, menu_key_prologue, sizeof menu_key_prologue, (void*)menu_key_thunk, "the menu-key routine");
+    jmp_hook(game::menu_get_key_addr, menu_key_prologue, sizeof menu_key_prologue, (void*)menu_key_thunk, "the menu-key routine");
 }

@@ -4,5 +4,5 @@ rem SDL2.dll is delay-loaded: the DLL works without it (no gamepads), and it is 
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x86 >nul || exit /b 1
 set SDL=%~dp0..\..\sdl2\SDL2-2.32.10
 if not exist "%~dp0build" mkdir "%~dp0build"
-cl /nologo /O2 /arch:IA32 /MT /LD /W3 /EHsc /std:c++17 /I"%SDL%\include" "%~dp0bmport.cpp" "%~dp0display.cpp" "%~dp0input.cpp" "%~dp0net.cpp" "%~dp0audio.cpp" "%~dp0session.cpp" /Fo"%~dp0build\\" /link /DEF:"%~dp0bmport.def" /OUT:"%~dp0build\dinput.dll" /MACHINE:X86 kernel32.lib user32.lib gdi32.lib opengl32.lib dxguid.lib winmm.lib ws2_32.lib "%SDL%\lib\x86\SDL2.lib" delayimp.lib /DELAYLOAD:SDL2.dll || exit /b 1
+cl /nologo /O2 /arch:IA32 /MT /LD /W3 /EHsc /std:c++17 /I"%SDL%\include" "%~dp0bmport.cpp" "%~dp0display.cpp" "%~dp0input.cpp" "%~dp0net.cpp" "%~dp0audio.cpp" "%~dp0session.cpp" "%~dp0rw_*.cpp" /Fo"%~dp0build\\" /link /DEF:"%~dp0bmport.def" /OUT:"%~dp0build\dinput.dll" /MACHINE:X86 kernel32.lib user32.lib gdi32.lib opengl32.lib dxguid.lib winmm.lib ws2_32.lib "%SDL%\lib\x86\SDL2.lib" delayimp.lib /DELAYLOAD:SDL2.dll || exit /b 1
 copy /y "%SDL%\lib\x86\SDL2.dll" "%~dp0build\SDL2.dll" >nul

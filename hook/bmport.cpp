@@ -22,6 +22,7 @@
 // starts with exactly the bytes it should. Otherwise it logs why and stays out of the way.
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
+#include "game_api.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -101,20 +102,9 @@ static int __cdecl map_cell(int x, int y) {
     return arena_cells[y * arena_w + x];
 }
 
-// Watcom (x in EAX, y in EDX) -> map_cell; keeps ECX and EDX, which MSVC code may clobber.
-static __declspec(naked) void map_cell_thunk() {
-    __asm {
-        push ecx
-        push edx
-        push edx
-        push eax
-        call map_cell
-        add esp, 8
-        pop edx
-        pop ecx
-        ret
-    }
-}
+// Entered from the game through a generated-style thunk (watcom.h): x in EAX, y in EDX.
+static uint32_t __cdecl map_cell_in(const WatcomArgs& a) { return (uint32_t)map_cell((int)a.eax, (int)a.edx); }
+WATCOM_ENTRY(map_cell_thunk, map_cell_in, 0)
 
 // ---- frame pacing --------------------------------------------------------------------------------
 // The game never limits its frame rate: on a modern PC it runs at ~800 fps and spins a core. It is a
@@ -275,7 +265,7 @@ static void install() {
     logf("host is BM95.EXE 1.0 (timestamp %08x)", k_timestamp);
     // push ebx; push ecx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0xc
     static const uint8_t cell_prologue[] = {0x53, 0x51, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x0c, 0, 0, 0};
-    jmp_hook(0x425fb9, cell_prologue, sizeof cell_prologue, (void*)map_cell_thunk, "the arena cell lookup");
+    jmp_hook(game::map_cell_addr, cell_prologue, sizeof cell_prologue, (void*)map_cell_thunk, "the arena cell lookup");
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
     char dir[MAX_PATH];
@@ -286,6 +276,7 @@ static void install() {
     display_init();
     input_init();
     audio_init();
+    rw_ani_install();
     net_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
