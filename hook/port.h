@@ -1,8 +1,8 @@
 // bmport -- the per-function switch: every rewrite registered once, run as `new`, `original` or `shadow`.
 //
-//   PORT_FN(map_cell, map_cell_in, 0, 0, 0,  0x53, 0x51, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x0c, 0, 0, 0)
-//           name      adapter      pops footprint flags  the original's first bytes (whole instructions, >= 5,
-//                                                        no relative jumps or calls: they're copied to run it)
+//   PORT_FN(map_cell, map_cell_in, 0, 0, 0,  0x53, 0x51, 0x56, 0x57, 0x55)
+//           name      adapter      pops footprint flags  the original's first bytes (at least 5): checked
+//                                                        before they're replaced (tools/prologue.py prints them)
 //
 // `name` must be the function's name in game_api.h (its address is game::<name>_addr). The adapter has
 // the uniform signature (`uint32_t adapter(const WatcomArgs&)`, watcom.h).
@@ -12,7 +12,7 @@
 //   original  nothing is hooked
 //   shadow    every call (or every Nth: <name>_every=N, default shadow_every=N) runs both. The game's
 //             static data (0x458000-0x4a6200) and the function's footprint are saved; the original runs
-//             (through a trampoline); its results are kept; the start is restored; the rewrite runs;
+//             (a relocated whole copy of it, port.cpp); its results are kept; the start is restored; the rewrite runs;
 //             everything is compared, byte for byte, and the return value; then the original's results
 //             are put back, so the game always carries on as the original would. A mismatch is logged
 //             with the nearest named global (game_globals.inc). Calls that aren't sampled, and calls

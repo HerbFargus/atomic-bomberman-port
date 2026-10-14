@@ -6111,9 +6111,9 @@ constexpr uint32_t __CHK_addr = 0x446641;
 inline uint32_t __CHK(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0) { const uint32_t args[1] = {s0}; return watcall_stack(__CHK_addr, 1, args, eax, edx, ebx, ecx); }
 
 // Watcom stack check body: compare against thread stack bottom, else Stack Overflow
-// 446651: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 446651: 1 register argument(s)
 constexpr uint32_t __STK_addr = 0x446651;
-inline uint32_t __STK() { return watcall(__STK_addr); }
+inline uint32_t __STK(uint32_t eax) { return watcall(__STK_addr, eax); }
 
 // "Stack Overflow!" fatal runtime error
 // 446670: 0 register argument(s)
@@ -6535,9 +6535,9 @@ constexpr uint32_t __exp87_err_addr = 0x44c8f6;
 inline uint32_t __exp87_err(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0, uint32_t s1, uint32_t s2) { const uint32_t args[3] = {s0, s1, s2}; return watcall_stack(__exp87_err_addr, 3, args, eax, edx, ebx, ecx); }
 
 // DeleteFileA, errno from GetLastError
-// 44c971: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44c971: 1 register argument(s)
 constexpr uint32_t remove_44c971_addr = 0x44c971;
-inline uint32_t remove_44c971() { return watcall(remove_44c971_addr); }
+inline uint32_t remove_44c971(uint32_t eax) { return watcall(remove_44c971_addr, eax); }
 
 // empty exit hook
 // 44c98a: 0 register argument(s)
@@ -7636,9 +7636,9 @@ constexpr uint32_t __doclose_addr = 0x4517f3;
 inline uint32_t __doclose(uint32_t eax, uint32_t edx) { return watcall(__doclose_addr, eax, edx); }
 
 // strcpy
-// 45189e: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 45189e: 2 register argument(s)
 constexpr uint32_t strcpy_addr = 0x45189e;
-inline uint32_t strcpy() { return watcall(strcpy_addr); }
+inline uint32_t strcpy(uint32_t eax, uint32_t edx) { return watcall(strcpy_addr, eax, edx); }
 
 // sprintf's __prtf output callback: store char, bump count
 // 4518bd: 2 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -7665,9 +7665,9 @@ constexpr uint32_t srand_addr = 0x45192e;
 inline uint32_t srand(uint32_t eax) { return watcall(srand_addr, eax); }
 
 // memset
-// 451940: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 451940: 3 register argument(s); Ghidra guessed 2 reg + 0 stack
 constexpr uint32_t memset_addr = 0x451940;
-inline uint32_t memset() { return watcall(memset_addr); }
+inline uint32_t memset(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(memset_addr, eax, edx, ebx); }
 
 // buffered write; text mode goes through fputc, binary copies blocks or writes directly
 // 451958: 4 register argument(s)
@@ -7828,9 +7828,9 @@ constexpr uint32_t system_addr = 0x452953;
 inline uint32_t system(uint32_t eax) { return watcall(system_addr, eax); }
 
 // SetCurrentDirectoryA
-// 4529b3: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 4529b3: 1 register argument(s)
 constexpr uint32_t chdir_addr = 0x4529b3;
-inline uint32_t chdir() { return watcall(chdir_addr); }
+inline uint32_t chdir(uint32_t eax) { return watcall(chdir_addr, eax); }
 
 // Watcom near-heap allocator: walks the heap list (0x45cc68), grows via VirtualAlloc
 // 4529cc: 1 register argument(s)

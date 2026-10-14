@@ -105,14 +105,26 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
 }
 
 // ---- installing ------------------------------------------------------------------------------------
+// The trampoline is a whole copy of the original function with its calls/jumps out of it re-aimed
+// (game_reloc.inc, from tools/gen_api.py); jumps within it are relative to each other and still work,
+// and jump tables or other absolute references into it simply continue in the original, which only
+// has its first 5 bytes changed.
+static const uint32_t k_reloc[] = {
+#include "game_reloc.inc"
+};
 static void* make_trampoline(PortFn* f) {
-    uint8_t* t = (uint8_t*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    const uint32_t* r = k_reloc;
+    const uint32_t* end = k_reloc + sizeof k_reloc / sizeof k_reloc[0];
+    while (r < end && r[0] != f->addr) r += 3 + r[2];
+    if (r >= end) { logf("port: %s has no relocation entry (a short jump leaves it): can't be shadowed", f->name); return 0; }
+    uint32_t size = r[1], nfix = r[2];
+    uint8_t* t = (uint8_t*)VirtualAlloc(0, size + 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return 0;
-    memcpy(t, f->prologue, f->prologue_len);
-    uint8_t* j = t + f->prologue_len;
-    j[0] = 0xE9;
-    *(int32_t*)(j + 1) = (int32_t)((f->addr + f->prologue_len) - (uint32_t)(j + 5));
-    FlushInstructionCache(GetCurrentProcess(), t, 64);
+    memcpy(t, f->prologue, f->prologue_len);                       // the bytes the hook replaces
+    memcpy(t + f->prologue_len, (uint8_t*)f->addr + f->prologue_len, size - f->prologue_len);
+    int32_t delta = (int32_t)(f->addr - (uint32_t)t);
+    for (uint32_t i = 0; i < nfix; i++) *(int32_t*)(t + r[3 + i]) += delta;
+    FlushInstructionCache(GetCurrentProcess(), t, size);
     return t;
 }
 
