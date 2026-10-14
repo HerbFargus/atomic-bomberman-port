@@ -482,6 +482,10 @@ static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;                                    // OpenGL covers the client area
     case WM_ACTIVATEAPP:
+        // A replay keeps focus changes from the game: GNW's handling of them (letting go of the input
+        // devices, taking them back, reading the lock keys) makes calls the recording was made without, and
+        // whether the window is in front during a replay is up to whatever else is running.
+        if (session_replaying()) return 0;
         // GNW stops the whole game while its window isn't in front (0x45c4e0 = 0): in a network game
         // that froze a player who switched away, and the host's relaying with them. It still does its
         // own switching out (lets go of the keyboard, unhooks it); then the game is set running again.

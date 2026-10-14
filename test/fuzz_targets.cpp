@@ -2135,7 +2135,633 @@ static void make_free_blend(Rng& r, FuzzCase& c) {
     c.describe = "colour " + std::to_string(c.args.eax & 0xff);
 }
 
+// ---- GNW 2.2b: memory (memchk), assoc arrays ------------------------------------------------------------
+// GNW's allocator as the startup leaves it (memchk), the counters part-way
+static void gnw_mem_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    G(uint32_t, 0x45c4f8) = 0x4444b8;               // gnw_my_malloc
+    G(uint32_t, 0x45c4fc) = 0x444550;               // memchk_realloc
+    G(uint32_t, 0x45c500) = 0x444638;               // memchk_free
+    G(uint32_t, 0x45c504) = (uint32_t)r.range(0, 50);
+    G(uint32_t, 0x45c508) = G(uint32_t, 0x45c504) + (uint32_t)r.range(0, 5);
+    G(uint32_t, 0x45c50c) = (uint32_t)r.range(0, 100000);
+    G(uint32_t, 0x45c510) = G(uint32_t, 0x45c50c) + (uint32_t)(r.chance(50) ? 0 : r.range(0, 1000));
+}
+static uint32_t gnw_block(Rng& r) {
+    uint32_t p = gnw_alloc((uint32_t)r.range(1, 200));
+    if (p && r.chance(10)) G(uint8_t, p - 4 + r.range(0, 3)) ^= 0xff;                  // the header stomped
+    if (p && r.chance(10)) G(uint8_t, p - 8 + G(uint32_t, p - 8) - 4) ^= 0x5a;         // the footer stomped
+    return p;
+}
+static void make_gnw_mem(Rng& r, FuzzCase& c) {    // EAX a size or a block, EDX a size
+    gnw_mem_setup(r, c);
+    uint32_t size = r.chance(10) ? 0 : (uint32_t)(r.chance(80) ? r.range(1, 300) : r.range(1, 20000));
+    uint32_t block = r.chance(15) ? 0 : gnw_block(r);
+    bool use_block = r.chance(50);
+    c.args = {use_block ? block : size, r.chance(15) ? 0 : (uint32_t)r.range(1, 400), r.next(), r.next(), c.stack};
+    c.describe = use_block ? "a block" : "size " + std::to_string(size);
+}
+static void make_gnw_mem_block(Rng& r, FuzzCase& c) { // memchk_realloc/free/validate: EAX a block (or 0)
+    gnw_mem_setup(r, c);
+    uint32_t block = r.chance(10) ? 0 : gnw_block(r);
+    c.args = {block, r.chance(15) ? 0 : (uint32_t)(r.chance(80) ? r.range(1, 400) : r.range(1, 20000)), r.next(), r.next(), c.stack};
+    c.describe = block ? "a block" : "null";
+}
+static void make_prep_block(Rng& r, FuzzCase& c) {  // (memory, size)
+    uint32_t n = (uint32_t)r.range(12, 200);
+    uint8_t* b = c.buffer(n, "the block");
+    c.args = {(uint32_t)b, n, r.next(), r.next(), c.stack};
+    c.describe = std::to_string(n) + " bytes";
+}
+
+// assoc arrays: sorted keys (malloc'd), optional values
+static const char* const k_assoc_words[] = {"apple", "Apple (2)", "apple [x]", "apple/TL", "applesauce", "banana",
+    "BANANA", "cherry", "cherry pie", "date", "elder", "fig", "grape", "grape (red)", "kiwi", "lemon", "lime", "mango",
+    "", "a", "z", "zz top"};
+static void assoc_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    G(uint32_t, 0x45c5a8) = 0x449ed0;
+    G(uint32_t, 0x45c5ac) = 0x449ed8;
+    G(uint32_t, 0x45c5b0) = 0x449ee0;
+}
+static uint32_t* make_assoc(Rng& r, FuzzCase& c, bool valid = true) {
+    uint32_t* a = (uint32_t*)c.buffer(0x28, "the array");
+    for (int i = 0; i < 10; i++) a[i] = r.next();
+    if (!valid && r.chance(50)) return a;
+    std::vector<std::string> keys;
+    int n = r.range(0, 12);
+    for (int i = 0; i < n; i++) {
+        std::string k = k_assoc_words[r.range(0, 21)];
+        bool dup = false;
+        for (auto& x : keys) if (!_stricmp(x.c_str(), k.c_str())) dup = true;
+        if (!dup) keys.push_back(k);
+    }
+    std::sort(keys.begin(), keys.end(), [](const std::string& x, const std::string& y) { return _stricmp(x.c_str(), y.c_str()) < 0; });
+    uint32_t vsize = r.chance(40) ? 0 : (uint32_t)r.range(1, 16);
+    int cap = (int)keys.size() + r.range(0, 4);
+    a[0] = 0xfebafeba; a[1] = (uint32_t)keys.size(); a[2] = (uint32_t)cap; a[3] = vsize;
+    for (int i = 4; i < 9; i++) a[i] = 0;
+    a[9] = cap ? fuzz_original("malloc", (uint32_t)cap * 8) : 0;
+    for (size_t i = 0; i < keys.size(); i++) {
+        uint32_t k = fuzz_original("malloc", (uint32_t)keys[i].size() + 1);
+        strcpy((char*)k, keys[i].c_str());
+        G(uint32_t, a[9] + i * 8) = k;
+        uint32_t v = 0;
+        if (vsize && r.chance(80)) { v = fuzz_original("malloc", vsize); memset((void*)v, 0x5c, vsize); }
+        G(uint32_t, a[9] + i * 8 + 4) = v;
+    }
+    return a;
+}
+static void make_assoc_init(Rng& r, FuzzCase& c) {      // (array, capacity, value size, hooks)
+    assoc_setup(r, c);
+    uint32_t* a = (uint32_t*)c.buffer(0x28, "the array");
+    for (int i = 0; i < 10; i++) a[i] = r.next();
+    uint32_t* hooks = 0;
+    if (r.chance(50)) { hooks = (uint32_t*)c.buffer(20, "hooks", false); for (int i = 0; i < 5; i++) hooks[i] = r.next(); }
+    c.args = {(uint32_t)a, (uint32_t)(r.chance(80) ? r.range(0, 30) : r.range(0, 5000)), (uint32_t)r.range(0, 32), (uint32_t)hooks, c.stack};
+    c.describe = "capacity " + std::to_string((int)c.args.edx);
+}
+static void make_assoc_ops(Rng& r, FuzzCase& c) {       // free, search, find_index (EBX the index's place)
+    assoc_setup(r, c);
+    uint32_t* a = make_assoc(r, c, r.chance(90));
+    char* key = (char*)c.buffer(32, "the key", false);
+    std::string k = k_assoc_words[r.range(0, 21)];
+    if (r.chance(30)) for (auto& ch : k) ch = (char)toupper((unsigned char)ch);
+    if (r.chance(20) && !k.empty()) k.resize(r.range(0, (int)k.size()));
+    strcpy(key, k.c_str());
+    c.args = {(uint32_t)a, (uint32_t)key, (uint32_t)c.buffer(4, "the index"), r.next(), c.stack};
+    c.describe = "\"" + k + "\" in " + std::to_string((int)a[1]) + " keys";
+}
+// a file of big-endian ints and entries for the readers; EAX the stream
+static uint32_t g_iob_saved[0x1a * 20 / 4];
+static void stdio_reset() {                           // Watcom's FILEs as the image starts: no open list, no free list
+    static bool saved = false;
+    if (!saved) { memcpy(g_iob_saved, (void*)0x45ca54, sizeof g_iob_saved); saved = true; }
+    memcpy((void*)0x45ca54, g_iob_saved, sizeof g_iob_saved);
+    G(uint32_t, 0x4a606c) = 0;
+    G(uint32_t, 0x4a6064) = 0;
+}
+static uint32_t open_file_with(Rng& r, FuzzCase& c, const std::vector<uint8_t>& bytes) {
+    stdio_reset();
+    FuzzFs& fs = const_cast<FuzzFs&>(fuzz_fs());
+    FuzzFs::File& f = fs.files[0];
+    f.used = 1;
+    strcpy(f.name, "a.txt");
+    f.attrs = 0x20;
+    f.size = (uint32_t)std::min(bytes.size(), sizeof f.data);
+    memcpy(f.data, bytes.data(), f.size);
+    char* name = (char*)c.buffer(8, "a name", false);
+    strcpy(name, "a.txt");
+    char* mode = (char*)c.buffer(4, "a mode", false);
+    strcpy(mode, "rb");
+    return fuzz_original("fopen", (uint32_t)name, (uint32_t)mode);
+}
+static void be32(std::vector<uint8_t>& v, uint32_t x) { for (int s = 24; s >= 0; s -= 8) v.push_back((uint8_t)(x >> s)); }
+static void make_assoc_file(Rng& r, FuzzCase& c) {      // read_header(f, a), load(f, a, arg); read_int32(f, &out)
+    assoc_setup(r, c);
+    std::vector<uint8_t> d;
+    int n = r.range(0, 8), vsize = r.chance(40) ? 0 : r.range(1, 12);
+    be32(d, (uint32_t)n);
+    be32(d, (uint32_t)(n + r.range(0, 3) - (r.chance(5) ? n + 1 : 0)));
+    be32(d, (uint32_t)vsize);
+    be32(d, r.next());
+    for (int i = 0; i < n; i++) {
+        std::string k = k_assoc_words[r.range(0, 21)];
+        d.push_back((uint8_t)k.size());
+        for (char ch : k) d.push_back((uint8_t)ch);
+        for (int j = 0; j < vsize; j++) d.push_back((uint8_t)r.next());
+    }
+    if (r.chance(15)) d.resize(r.range(0, (int)d.size()));
+    io_setup(r, c);
+    G(uint32_t, 0x45c5a8) = 0x449ed0; G(uint32_t, 0x45c5ac) = 0x449ed8; G(uint32_t, 0x45c5b0) = 0x449ee0;
+    uint32_t fp = open_file_with(r, c, d);
+    uint32_t* a = make_assoc(r, c, r.chance(95));
+    c.args = {fp, (uint32_t)a, r.next(), r.next(), c.stack};
+    c.describe = std::to_string(n) + " entries, value size " + std::to_string(vsize) + ", " + std::to_string(d.size()) + " bytes";
+}
+static void make_assoc_prefix(Rng& r, FuzzCase& c) {    // find_prefix(a, prefix, from)
+    make_assoc_ops(r, c);
+    int32_t n = (int32_t)G(uint32_t, c.args.eax + 4);
+    c.args.ebx = (uint32_t)(r.chance(50) ? -1 : r.range(-1, n < 0 || n > 64 ? 0 : n));
+}
+static void make_assoc_int(Rng& r, FuzzCase& c) {
+    make_assoc_file(r, c);
+    c.args.edx = (uint32_t)c.buffer(4, "the int");
+}
+
+static void make_raw_realloc(Rng& r, FuzzCase& c) {    // the C heap's realloc(block or 0, size)
+    heap_setup(r, c);
+    uint32_t b = r.chance(15) ? 0 : fuzz_original("malloc", (uint32_t)r.range(1, 200));
+    c.args = {b, r.chance(10) ? 0 : (uint32_t)r.range(1, 500), r.next(), r.next(), c.stack};
+    c.describe = b ? "a block" : "null";
+}
+
+static void make_validate_block(Rng& r, FuzzCase& c) {  // EAX the block's header (8 before the data)
+    gnw_mem_setup(r, c);
+    uint32_t p = gnw_block(r);
+    if (!p) p = gnw_alloc(8);
+    c.args = {p - 8, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "a block";
+}
+
+// ---- GNW 2.2b: the db file layer --------------------------------------------------------------------------
+// A DAT built here: the directory tree as GNW's assoc dumps (directories, then each one's files with
+// 16-byte entries {flags, offset, size, packed}), then the files' bytes: stored (0x20), LZSS whole (0x10,
+// or flags 0), or LZSS in blocks (0x40: big-endian block heads, bit 15 for a stored block)
+struct LzssOut { std::vector<uint8_t> packed; uint32_t size; std::vector<uint32_t> ends; };   // ends: where each group stops
+static LzssOut lzss_encode(Rng& r, int groups) {      // valid streams of whole groups: the decoded size known
+    LzssOut o{{}, 0, {}};
+    for (int g = 0; g < groups; g++) {
+        uint8_t flags = (uint8_t)r.next();
+        if (r.chance(30)) flags = 0xff;
+        o.packed.push_back(flags);
+        for (int b = 0; b < 8; b++) {
+            if (flags >> b & 1) {
+                o.packed.push_back((uint8_t)(r.chance(15) ? 13 : r.chance(15) ? 10 : r.chance(60) ? r.range('a', 'z') : r.next()));
+                o.size++;
+                continue;
+            }
+            uint32_t off = (uint32_t)r.range(0, 0xfff), len = (uint32_t)r.range(0, 15);
+            o.packed.push_back((uint8_t)off);
+            o.packed.push_back((uint8_t)((off >> 4 & 0xf0) | len));
+            o.size += len + 3;
+        }
+        o.ends.push_back((uint32_t)o.packed.size());
+    }
+    return o;
+}
+struct DatEntry { std::string dir, name; uint32_t flags, size; std::vector<uint8_t> data; uint32_t offset; };
+static const char* const k_dat_dirs[] = {".", "ART", "SND"};
+static const char* const k_dat_names[] = {"A.TXT", "B.BIN", "LONGNAME.DAT", "X", "ZZ.PAL"};
+static std::vector<uint8_t> build_dat(Rng& r, std::vector<DatEntry>& files) {
+    files.clear();
+    int ndirs = r.range(1, 3);
+    for (int d = 0; d < ndirs; d++) {
+        int nf = r.range(0, 3);
+        std::vector<std::string> names;
+        for (int k = 0; k < nf; k++) {
+            std::string n = k_dat_names[r.range(0, 4)];
+            if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(n);
+        }
+        std::sort(names.begin(), names.end(), [](const std::string& x, const std::string& y) { return _stricmp(x.c_str(), y.c_str()) < 0; });
+        for (auto& n : names) {
+            DatEntry e{k_dat_dirs[d], n, 0, 0, {}, 0};
+            int kind = r.range(0, 3);
+            if (kind == 0) {                                    // stored
+                e.flags = 0x20;
+                e.size = (uint32_t)r.range(0, 300);
+                for (uint32_t i = 0; i < e.size; i++) e.data.push_back((uint8_t)(r.chance(10) ? '\r' : r.chance(10) ? '\n' : r.range('0', 'z')));
+            } else if (kind == 1 || kind == 2) {                // LZSS whole (flags 0 means the same)
+                e.flags = kind == 1 ? 0x10 : 0;
+                LzssOut z = lzss_encode(r, r.range(0, 12));
+                e.data = z.packed;
+                e.size = z.size;
+            } else {                                            // LZSS blocks
+                e.flags = 0x40;
+                e.size = 0;
+                for (int b = r.range(1, 3); b > 0; b--) {
+                    if (r.chance(40)) {
+                        uint32_t n = (uint32_t)r.range(1, 200);
+                        e.data.push_back((uint8_t)((0x8000 | n) >> 8)); e.data.push_back((uint8_t)n);
+                        for (uint32_t i = 0; i < n; i++) e.data.push_back((uint8_t)r.next());
+                        e.size += n;
+                    } else {
+                        LzssOut z = lzss_encode(r, r.chance(30) ? r.range(60, 110) : r.range(1, 8));   // (110 groups: < 0x4000 out)
+                        e.data.push_back((uint8_t)(z.packed.size() >> 8)); e.data.push_back((uint8_t)z.packed.size());
+                        e.data.insert(e.data.end(), z.packed.begin(), z.packed.end());
+                        e.size += z.size;
+                    }
+                }
+            }
+            files.push_back(e);
+        }
+    }
+    // the header, then the data (offsets known once the header's length is)
+    auto header = [&](uint32_t data_at) {
+        std::vector<uint8_t> h;
+        be32(h, (uint32_t)ndirs); be32(h, (uint32_t)ndirs); be32(h, 0x28); be32(h, 0x12345678);
+        for (int d = 0; d < ndirs; d++) {
+            std::string n = k_dat_dirs[d];
+            h.push_back((uint8_t)n.size());
+            for (char ch : n) h.push_back((uint8_t)ch);
+            for (int k = 0; k < 0x28; k++) h.push_back((uint8_t)k);
+        }
+        uint32_t at = data_at;
+        for (int d = 0; d < ndirs; d++) {
+            std::vector<DatEntry*> in;
+            for (auto& e : files) if (e.dir == k_dat_dirs[d]) in.push_back(&e);
+            be32(h, (uint32_t)in.size()); be32(h, (uint32_t)in.size()); be32(h, 0x10); be32(h, 0);
+            for (auto* e : in) {
+                h.push_back((uint8_t)e->name.size());
+                for (char ch : e->name) h.push_back((uint8_t)ch);
+                e->offset = at;
+                be32(h, e->flags); be32(h, at); be32(h, e->size); be32(h, (uint32_t)e->data.size());
+                at += (uint32_t)e->data.size();
+            }
+        }
+        return h;
+    };
+    std::vector<uint8_t> h = header(0);
+    h = header((uint32_t)h.size());
+    for (auto& e : files) h.insert(h.end(), e.data.begin(), e.data.end());
+    h.insert(h.end(), 256, 0);                      // (room past the end: a read with the progress callback on
+    return h;                                       //  loops forever at the end of a file, in the original too)
+}
+// the fake disk: "B.DAT" the archive, two loose files (the patches directory is the current one)
+static std::vector<DatEntry> g_dat;
+static void put_fake_file(int slot, const char* name, const std::vector<uint8_t>& bytes) {
+    FuzzFs& fs = const_cast<FuzzFs&>(fuzz_fs());
+    FuzzFs::File& f = fs.files[slot];
+    f.used = 1;
+    strcpy(f.name, name);
+    f.attrs = 0x20;
+    f.size = (uint32_t)std::min(bytes.size(), sizeof f.data);
+    memcpy(f.data, bytes.data(), f.size);
+}
+static uint32_t* g_progress_calls;                  // (a compared buffer of the case's)
+static uint32_t __cdecl db_progress_in(const WatcomArgs& a) { (void)a; ++*g_progress_calls; return 0; }
+WATCOM_ENTRY(db_progress_thunk, db_progress_in, 0)
+static void db_normalize() {                        // init_database's fifth dir hook: the original's stack garbage
+    for (int i = 0; i < 10; i++) {
+        uint32_t db = G(uint32_t, 0x4a39b0 + i * 4);
+        if (db < 0x10000 || db == 0xffffffff || G(uint32_t, db + 0x3c) < 0x10000) continue;   // (the generators' fake slots)
+        for (uint32_t k = 0; k < G(uint32_t, db + 0x18) && k < 16; k++) G(uint32_t, G(uint32_t, db + 0x3c) + k * 0x28 + 0x20) = 0;
+    }
+}
+static char* db_text(FuzzCase& c, const std::string& s) {
+    char* t = (char*)c.buffer((uint32_t)s.size() + 1, "a name", false);
+    strcpy(t, s.c_str());
+    return t;
+}
+static std::string db_some_name(Rng& r) {
+    if (!g_dat.empty() && r.chance(60)) {
+        const DatEntry& e = g_dat[r.next() % g_dat.size()];
+        std::string n = (e.dir == "." ? (r.chance(50) ? "" : ".\\") : e.dir + "\\") + e.name;
+        if (r.chance(20)) for (auto& ch : n) ch = (char)tolower((unsigned char)ch);
+        return n;
+    }
+    static const char* const loose[] = {"a.txt", "loose.bin", "nothere", "@a.txt", "ART\\NONE", "c\\deep"};
+    return loose[r.range(0, 5)];
+}
+// The world before a db call: GNW's allocators, a DAT and loose files on the fake disk, a database (or
+// not) made by the original, streams open on it with some reading done
+static uint32_t db_setup(Rng& r, FuzzCase& c, bool with_db = true, int streams = -1) {
+    io_setup(r, c);
+    stdio_reset();
+    gnw_stub_platform();
+    G(uint32_t, 0x45c4f8) = 0x4444b8; G(uint32_t, 0x45c4fc) = 0x444550; G(uint32_t, 0x45c500) = 0x444638;
+    G(uint32_t, 0x45c5a8) = 0x449ed0; G(uint32_t, 0x45c5ac) = 0x449ed8; G(uint32_t, 0x45c5b0) = 0x449ee0;
+    G(uint32_t, 0x45c494) = 0x442084; G(uint32_t, 0x45c498) = 0x44208c; G(uint32_t, 0x45c49c) = 0x442094;
+    for (int i = 0; i < 10; i++) G(uint32_t, 0x4a39b0 + i * 4) = 0;
+    G(uint32_t, 0x45c48c) = 0;
+    G(uint32_t, 0x45c4a0) = r.chance(50) ? 1 : 0;
+    G(uint32_t, 0x45c4a8) = (uint32_t)r.range(1, 64);
+    G(uint32_t, 0x45c4a4) = (uint32_t)r.range(0, (int)G(uint32_t, 0x45c4a8) - 1);
+    G(uint32_t, 0x45c4ac) = r.chance(40) ? (uint32_t)db_progress_thunk : 0;
+    g_progress_calls = (uint32_t*)c.buffer(4, "progress calls");
+    *g_progress_calls = 0;
+    put_fake_file(1, "B.DAT", build_dat(r, g_dat));
+    std::vector<uint8_t> loose;
+    for (int i = r.range(400, 800); i > 0; i--) loose.push_back((uint8_t)(r.chance(8) ? '\r' : r.chance(8) ? '\n' : r.range(' ', 'z')));
+    put_fake_file(0, "a.txt", loose);
+    put_fake_file(2, "loose.bin", std::vector<uint8_t>(loose.rbegin(), loose.rend()));
+    c.normalize = db_normalize;
+    if (!with_db) return 0;
+    char* dat = db_text(c, "B.DAT");
+    char* patches = db_text(c, r.chance(80) ? "" : "c");
+    uint32_t db = fuzz_original_at(0x43e750, r.chance(90) ? (uint32_t)dat : 0, r.chance(50) ? 0 : (uint32_t)db_text(c, r.chance(50) ? "ART" : "\\SND"),
+                                   r.chance(90) ? (uint32_t)patches : 0, 0, "gnw_db_init");
+    for (int k = streams < 0 ? r.range(0, 4) : streams; k > 0; k--) {
+        static const char* const modes[] = {"rb", "rt", "r", "wb", "a", "r+"};
+        uint32_t s = fuzz_original_at(0x43f134, (uint32_t)db_text(c, db_some_name(r)), (uint32_t)db_text(c, modes[r.range(0, 5)]), 0, 0, "gnw_db_fopen");
+        if (!s || (G(uint32_t, s + 4) & 1 && G(uint32_t, s + 4) & 4)) continue;
+        for (int op = r.range(0, 4); op > 0; op--) {
+            if (r.chance(60)) fuzz_original_at(0x43fa10, s, 0, 0, 0, "gnw_db_fgetc");
+            else fuzz_original_at(0x43fd08, s, (uint32_t)r.range(0, 40), (uint32_t)r.range(0, 1), 0, "gnw_db_fseek");
+        }
+    }
+    return db;
+}
+static uint32_t db_some_stream(Rng& r) {             // an open stream of the current database, or 0
+    uint32_t db = G(uint32_t, 0x45c48c);
+    if (!db || r.chance(5)) return 0;
+    std::vector<uint32_t> open;
+    for (int i = 0; i < 10; i++) if (G(uint8_t, db + 0x4c + i * 0x24)) open.push_back(db + 0x44 + i * 0x24);
+    return open.empty() ? 0 : open[r.next() % open.size()];
+}
+static void make_db_stream(Rng& r, FuzzCase& c) {      // fgetc/ftell/rewind/fclose/filelength/preload(s); fputc(c, s)
+    db_setup(r, c, true, r.range(1, 4));
+    uint32_t s = db_some_stream(r);
+    c.args = {s, s, r.next() & 0x1ff, r.next(), c.stack};
+    c.describe = s ? "a stream, flags 0x" + std::to_string(G(uint32_t, s + 4)) : "no stream";
+}
+static void make_db_fputc(Rng& r, FuzzCase& c) {
+    make_db_stream(r, c);
+    c.args.eax = (uint32_t)r.range(0, 255);
+}
+static void make_db_fread(Rng& r, FuzzCase& c) {       // (buf, size, count, s); read(s, buf, n)
+    db_setup(r, c, true, r.range(1, 4));
+    uint32_t s = db_some_stream(r);
+    uint32_t size = (uint32_t)(r.chance(60) ? 1 : r.range(1, 8)), count = (uint32_t)r.range(0, 80);
+    if (G(uint32_t, 0x45c4ac) && s && (G(uint32_t, s + 4) & 0x24) && size * count > 100) count = 100 / size;   // (see build_dat)
+    if (s && (G(uint32_t, s + 4) & 4)) G(uint32_t, 0x45c4ac) = 0;   // (a disk file's end loops with it on: make_db_fread_disk)
+    uint8_t* buf = c.buffer(size * count + 16, "the read");
+    if (r.chance(3)) buf = 0;
+    c.args = {(uint32_t)buf, size, count, s, c.stack};
+    char t[120];
+    uint32_t file = s && (G(uint32_t, s + 4) & 4) ? G(uint32_t, s + 0xc) : 0;
+    sprintf(t, "%u x %u, stream flags 0x%x left %u, progress %s every %u, FILE flags 0x%x handle %d", size, count,
+            s ? G(uint32_t, s + 4) : 0, s ? G(uint32_t, s + 0x10) : 0, G(uint32_t, 0x45c4ac) ? "on" : "off",
+            G(uint32_t, 0x45c4a8), file ? G(uint16_t, file + 0xc) : 0, file ? (int)G(uint32_t, file + 0x10) : -1);
+    c.describe = t;
+}
+static void make_db_read(Rng& r, FuzzCase& c) {
+    make_db_fread(r, c);
+    uint32_t buf = c.args.eax, n = c.args.edx * c.args.ebx, s = c.args.ecx;
+    c.args = {s, buf, n, r.next(), c.stack};
+}
+static void make_db_fgets(Rng& r, FuzzCase& c) {       // (buf, n, s)
+    db_setup(r, c, true, r.range(1, 4));
+    uint32_t s = db_some_stream(r);
+    uint32_t n = (uint32_t)r.range(1, 60);         // (0: n - 1 wraps, and both sides copy the rest of the line past it)
+    c.args = {(uint32_t)c.buffer(n + 8, "the line"), n, s, r.next(), c.stack};
+    c.describe = "n " + std::to_string(n);
+}
+static void make_db_fseek(Rng& r, FuzzCase& c) {       // (s, offset, whence)
+    db_setup(r, c, true, r.range(1, 4));
+    uint32_t s = db_some_stream(r);
+    int32_t off = r.chance(70) ? r.range(-20, 400) : (int32_t)r.next();
+    if (s && !(G(uint32_t, s + 4) & 4) && r.chance(50)) off = r.range(-20, (int32_t)G(uint32_t, s + 0xc) + 20);   // across the file
+    c.args = {s, (uint32_t)off, (uint32_t)r.range(0, 3), r.next(), c.stack};
+    c.describe = "offset " + std::to_string(off) + " whence " + std::to_string((int)c.args.ebx);
+}
+static void make_db_typed(Rng& r, FuzzCase& c) {       // fread_short/int(s, &out); fwrite_byte/short/long(s, v)
+    db_setup(r, c, true, r.range(1, 4));
+    uint32_t s = db_some_stream(r);
+    c.args = {s, r.chance(50) ? (uint32_t)c.buffer(4, "the value") : r.next(), r.next(), r.next(), c.stack};
+    c.describe = "typed";
+}
+static void make_db_typed_read(Rng& r, FuzzCase& c) { make_db_typed(r, c); c.args.edx = (uint32_t)c.buffer(4, "the value"); }
+static void make_db_open(Rng& r, FuzzCase& c) {        // fopen(name, mode); fopen_flags(name, flags)
+    db_setup(r, c, r.chance(95), r.range(0, 9));
+    static const char* const modes[] = {"rb", "rt", "r", "wb", "a", "r+", "", "x", "br"};
+    c.args = {(uint32_t)db_text(c, db_some_name(r)), (uint32_t)db_text(c, modes[r.range(0, 8)]), r.next(), r.next(), c.stack};
+    c.describe = std::string((char*)c.args.eax) + " \"" + (char*)c.args.edx + "\"";
+}
+static void make_db_open_flags(Rng& r, FuzzCase& c) {
+    make_db_open(r, c);
+    static const uint32_t fl[] = {0, 1, 0x10, 0x100, 0x200, 0x201, 0x110, 0x300};
+    c.args.edx = fl[r.range(0, 7)];
+}
+static void make_db_lifecycle(Rng& r, FuzzCase& c) {   // db_init(dat, path, patches); close/close_database/
+    uint32_t db = db_setup(r, c, r.chance(70), r.range(0, 3));   // patches(db); create_hash_table/reset(db)
+    char* dat = db_text(c, r.chance(85) ? "B.DAT" : "none.dat");
+    (void)dat;
+    c.args = {db, r.chance(40) ? 0 : (uint32_t)db_text(c, r.chance(50) ? "ART" : "\\"),
+              r.chance(30) ? 0 : (uint32_t)db_text(c, r.chance(70) ? "" : "c\\"), r.next(), c.stack};
+    c.args.eax = db;
+    c.describe = db ? "a database" : "none";
+}
+static void make_db_init(Rng& r, FuzzCase& c) {        // the db_init itself: (dat, path, patches)
+    db_setup(r, c, r.chance(40), 0);
+    c.args = {r.chance(85) ? (uint32_t)db_text(c, r.chance(85) ? "B.DAT" : "none.dat") : 0,
+              r.chance(40) ? 0 : (uint32_t)db_text(c, r.chance(50) ? "ART" : "\\"),
+              r.chance(30) ? 0 : (uint32_t)db_text(c, r.chance(70) ? "" : "c"), r.next(), c.stack};
+    c.describe = "init";
+}
+static void make_db_init_database(Rng& r, FuzzCase& c) {   // (db, dat, path) on a fresh database
+    db_setup(r, c, false);
+    uint32_t* out = (uint32_t*)c.buffer(4, "the database", false);
+    fuzz_original_at(0x441318, (uint32_t)out, 0, 0, 0, "gnw_db_create_database");
+    c.args = {*out, r.chance(85) ? (uint32_t)db_text(c, r.chance(85) ? "B.DAT" : "none.dat") : 0,
+              r.chance(40) ? 0 : (uint32_t)db_text(c, r.chance(50) ? "ART" : "\\"), r.next(), c.stack};
+    c.describe = "init_database";
+}
+static void make_db_create_database(Rng& r, FuzzCase& c) {
+    db_setup(r, c, false);
+    for (int i = 0; i < 10; i++) if (r.chance(30)) G(uint32_t, 0x4a39b0 + i * 4) = 1;   // (some slots taken)
+    c.args = {(uint32_t)c.buffer(4, "the database"), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "slots";
+}
+static void make_db_hash(Rng& r, FuzzCase& c) {        // add_hash_entry/search(db, name, sep, &out); string_to_index(name, sep, &out)
+    uint32_t db = db_setup(r, c, true, 0);
+    static const char* const names[] = {"a.txt", "A.TXT", "c\\deep\\file.ext", "", "x/y", "longer_name_here.dat"};
+    c.args = {db, (uint32_t)db_text(c, names[r.range(0, 5)]), r.chance(70) ? '\\' : (uint32_t)r.range(0, 255),
+              (uint32_t)c.buffer(4, "the result"), c.stack};
+    c.describe = std::string((char*)c.args.edx);
+}
+static void make_db_hash_index(Rng& r, FuzzCase& c) {
+    make_db_hash(r, c);
+    c.args = {c.args.edx, c.args.ebx, c.args.ecx, r.next(), c.stack};
+}
+static void make_db_set_bit(Rng& r, FuzzCase& c) {     // (db, index, on)
+    uint32_t db = db_setup(r, c, true, 0);
+    if (db && db != 0xffffffff && G(uint32_t, db + 0x1ac))
+        for (int i = 0; i < 0xfff; i++) G(uint8_t, G(uint32_t, db + 0x1ac) + i) = (uint8_t)r.next();
+    c.args = {db, (uint32_t)(r.chance(80) ? r.range(0, 0x7fff) : r.range(-20, 0x8010)), (uint32_t)(r.chance(60) ? 1 : r.range(0, 3)), r.next(), c.stack};
+    c.describe = "bit " + std::to_string((int)c.args.edx);
+}
+static void make_db_build_hash(Rng& r, FuzzCase& c) {  // (db, dir)
+    uint32_t db = db_setup(r, c, true, 0);
+    c.args = {db, (uint32_t)db_text(c, r.chance(70) ? "" : "c\\"), r.next(), r.next(), c.stack};
+    c.describe = "build";
+}
+static void make_db_find_dir_entry(Rng& r, FuzzCase& c) {  // (name, &entry): an upper-case path
+    db_setup(r, c, true, 0);
+    std::string n = db_some_name(r);
+    for (auto& ch : n) ch = (char)toupper((unsigned char)ch);
+    char* t = (char*)c.buffer((uint32_t)n.size() + 1, "the name");
+    strcpy(t, n.c_str());
+    c.args = {(uint32_t)t, (uint32_t)c.buffer(16, "the entry"), r.next(), r.next(), c.stack};
+    uint32_t db = G(uint32_t, 0x45c48c);
+    c.describe = n + (db && G(uint32_t, db) ? " (a DAT open)" : " (no DAT)");
+}
+static void make_db_add_fp_rec(Rng& r, FuzzCase& c) {  // (FILE, buf, size, flags)
+    db_setup(r, c, true, r.range(0, 9));
+    char* dat = db_text(c, "B.DAT");
+    char* rb = db_text(c, "rb");
+    uint32_t f = fuzz_original("fopen", (uint32_t)dat, (uint32_t)rb);
+    static const uint32_t fl[] = {1, 2, 5, 6, 0x11, 0x12, 0x21, 0x22, 0x41, 0x4a, 0x31, 0x1d};
+    c.args = {f, fuzz_original("malloc", 0x4000), (uint32_t)r.range(0, 500), fl[r.range(0, 11)], c.stack};
+    c.describe = "flags " + std::to_string(c.args.ecx);
+}
+static void make_db_find_empty(Rng& r, FuzzCase& c) {
+    db_setup(r, c, true, r.range(0, 10));
+    c.args = {r.chance(5) ? 0 : (uint32_t)c.buffer(4, "the index"), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "slots";
+}
+static void make_db_raw(Rng& r, FuzzCase& c) {         // fread_long/short_raw(FILE, &out); fwrite_long_raw(FILE, v); dir entries
+    db_setup(r, c, false);
+    static const char* const modes[] = {"rb", "r+b", "wb", "ab"};
+    uint32_t f = fuzz_original("fopen", (uint32_t)db_text(c, r.chance(50) ? "a.txt" : "B.DAT"), (uint32_t)db_text(c, modes[r.range(0, 3)]));
+    for (int k = r.range(0, 30); k > 0 && f; k--) fuzz_original("fgetc", f);
+    uint32_t* v = (uint32_t*)c.buffer(16, "the value");
+    for (int i = 0; i < 4; i++) v[i] = r.next();
+    c.args = {f, (uint32_t)v, (uint32_t)(r.chance(85) ? 0x10 : r.range(0, 32)), r.next(), c.stack};
+    c.describe = f ? "a FILE" : "no FILE";
+}
+static void make_db_raw_value(Rng& r, FuzzCase& c) { make_db_raw(r, c); c.args.edx = r.next(); }
+static void make_db_thunk(Rng& r, FuzzCase& c) {       // db_malloc/free and the defaults: a size, a block or a string
+    db_setup(r, c, false);
+    uint32_t b = fuzz_original("malloc", (uint32_t)r.range(1, 100));
+    if (b) strcpy((char*)b, "a string");
+    c.args = {r.chance(50) ? (uint32_t)r.range(0, 500) : b, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "thunk";
+}
+static void make_db_free_thunk(Rng& r, FuzzCase& c) {
+    db_setup(r, c, false);
+    c.args = {r.chance(10) ? 0 : fuzz_original("malloc", (uint32_t)r.range(1, 100)), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "block";
+}
+static void make_db_strdup(Rng& r, FuzzCase& c) {
+    db_setup(r, c, false);
+    c.args = {(uint32_t)db_text(c, r.chance(50) ? "hello" : ""), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "string";
+}
+// the LZSS decoder on its own: a FILE at a stream's start, the output buffer big enough for it
+static void make_lzss(Rng& r, FuzzCase& c) {
+    db_setup(r, c, false);
+    LzssOut z = lzss_encode(r, r.chance(40) ? r.range(100, 600) : r.range(0, 30));
+    std::vector<uint8_t> bytes = z.packed;
+    uint32_t packed = (uint32_t)bytes.size();
+    if (r.chance(15) && !z.ends.empty()) packed = z.ends[r.next() % z.ends.size()];   // cut short, at a group's end
+    for (int i = 0; i < 64; i++) bytes.push_back((uint8_t)r.next());        // (what follows in the file)
+    put_fake_file(3, "z.lz", bytes);
+    uint32_t f = fuzz_original("fopen", (uint32_t)db_text(c, "z.lz"), (uint32_t)db_text(c, "rb"));
+    uint8_t* out = c.buffer(z.size + 18 * 16 + 64, "the output");
+    c.args = {f, (uint32_t)out, packed, r.next(), c.stack};
+    c.describe = std::to_string(packed) + " packed of " + std::to_string(z.packed.size()) + ", " + std::to_string(z.size) + " out";
+}
+
+// fread on a file from disk with the progress callback on: a fresh stream on a 2 KB file, short reads
+static void make_db_fread_disk(Rng& r, FuzzCase& c) {
+    db_setup(r, c, true, 0);
+    std::vector<uint8_t> big;
+    for (int i = 0; i < 2048; i++) big.push_back((uint8_t)(r.chance(8) ? 13 : r.chance(8) ? 10 : r.range(' ', 'z')));
+    put_fake_file(0, "a.txt", big);
+    uint32_t s = fuzz_original_at(0x43f134, (uint32_t)db_text(c, "a.txt"), (uint32_t)db_text(c, r.chance(50) ? "rb" : "rt"), 0, 0, "gnw_db_fopen");
+    G(uint32_t, 0x45c4ac) = (uint32_t)db_progress_thunk;
+    uint32_t size = (uint32_t)r.range(1, 4), count = (uint32_t)r.range(0, 200 / size);
+    c.args = {(uint32_t)c.buffer(size * count + 16, "the read"), size, count, s, c.stack};
+    c.describe = std::to_string(size) + " x " + std::to_string(count) + " from disk, progress every " + std::to_string(G(uint32_t, 0x45c4a8));
+}
+
+// fseek on a block-compressed file over 0x2000 bytes, freshly opened: the slow path (whole blocks, then the rest).
+// Its own DAT: one directory ".", one file BIG.BIN of 2-3 compressed blocks of 0x2800..0x3f00 bytes each
+static void make_db_fseek_blocks(Rng& r, FuzzCase& c) {
+    db_setup(r, c, false);
+    std::vector<uint8_t> data;
+    uint32_t size = 0;
+    for (int b = r.range(2, 3); b > 0; b--) {
+        LzssOut z;
+        do {                                         // whole groups until it lands in 0x2800..0x3f00
+            z = lzss_encode(r, 0);
+            while (z.size < 0x2800) {
+                LzssOut g = lzss_encode(r, 1);
+                z.packed.insert(z.packed.end(), g.packed.begin(), g.packed.end());
+                z.size += g.size;
+            }
+        } while (z.size > 0x3f00);
+        data.push_back((uint8_t)(z.packed.size() >> 8)); data.push_back((uint8_t)z.packed.size());
+        data.insert(data.end(), z.packed.begin(), z.packed.end());
+        size += z.size;
+    }
+    std::vector<uint8_t> d;
+    auto dat = [&](uint32_t at) {
+        d.clear();
+        be32(d, 1); be32(d, 1); be32(d, 0x28); be32(d, 0);
+        d.push_back(1); d.push_back('.');
+        for (int k = 0; k < 0x28; k++) d.push_back(0);
+        be32(d, 1); be32(d, 1); be32(d, 0x10); be32(d, 0);
+        d.push_back(7); for (char ch : std::string("BIG.BIN")) d.push_back((uint8_t)ch);
+        be32(d, 0x40); be32(d, at); be32(d, size); be32(d, (uint32_t)data.size());
+    };
+    dat(0);
+    dat((uint32_t)d.size());
+    d.insert(d.end(), data.begin(), data.end());
+    d.insert(d.end(), 64, 0);
+    put_fake_file(1, "B.DAT", d);
+    g_dat.clear();
+    uint32_t db = fuzz_original_at(0x43e750, (uint32_t)db_text(c, "B.DAT"), 0, (uint32_t)db_text(c, ""), 0, "gnw_db_init");
+    uint32_t s = db && db != 0xffffffff ? fuzz_original_at(0x43f134, (uint32_t)db_text(c, "BIG.BIN"), (uint32_t)db_text(c, "rb"), 0, 0, "gnw_db_fopen") : 0;
+    if (s && r.chance(40)) fuzz_original_at(0x43fa10, s, 0, 0, 0, "gnw_db_fgetc");
+    int32_t off = r.range(0, (int32_t)size);
+    c.args = {s, (uint32_t)off, r.chance(80) ? 0u : 1u, r.next(), c.stack};
+    c.describe = std::string(s ? "" : "(not opened) ") + "block file of " + std::to_string(size) + ", to " + std::to_string(off);
+}
+
 static const FuzzTarget k_targets[] = {
+    {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
+    {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
+    {"gnw_db_fputc", 0, make_db_fputc}, {"gnw_db_fread", 0, make_db_fread}, {"gnw_db_fread@disk", 0, make_db_fread_disk}, {"gnw_db_read", 0, make_db_read},
+    {"gnw_db_fgets", 0, make_db_fgets}, {"gnw_db_fseek", 0, make_db_fseek}, {"gnw_db_fseek@blocks", 300, make_db_fseek_blocks},
+    {"gnw_db_fread_short", 0, make_db_typed_read}, {"gnw_db_fread_int", 0, make_db_typed_read},
+    {"gnw_db_fwrite_byte", 0, make_db_typed}, {"gnw_db_fwrite_short", 0, make_db_typed}, {"gnw_db_fwrite_long", 0, make_db_typed},
+    {"gnw_db_fopen", 0, make_db_open}, {"gnw_db_fopen_flags", 0, make_db_open_flags},
+    {"gnw_db_close", 0, make_db_lifecycle}, {"gnw_db_close_database", 0, make_db_lifecycle},
+    {"gnw_db_init_patches", 0, make_db_lifecycle}, {"gnw_db_close_patches", 0, make_db_lifecycle},
+    {"gnw_db_create_hash_table", 0, make_db_lifecycle}, {"gnw_db_reset_hash_table", 0, make_db_lifecycle},
+    {"gnw_db_total", 0, make_db_lifecycle}, {"gnw_db_init", 0, make_db_init}, {"gnw_db_init_database", 0, make_db_init_database},
+    {"gnw_db_create_database", 0, make_db_create_database},
+    {"gnw_db_add_hash_entry_to_database", 0, make_db_hash}, {"gnw_db_search_hash_table", 0, make_db_hash},
+    {"gnw_db_hash_string_to_index", 0, make_db_hash_index}, {"gnw_db_hash_set_bit", 0, make_db_set_bit},
+    {"gnw_db_build_hash_table", 0, make_db_build_hash}, {"gnw_db_find_dir_entry", 0, make_db_find_dir_entry},
+    {"gnw_db_add_fp_rec", 0, make_db_add_fp_rec}, {"gnw_db_find_empty_position", 0, make_db_find_empty},
+    {"gnw_db_fread_long_raw", 0, make_db_raw}, {"gnw_db_fread_short_raw", 0, make_db_raw},
+    {"gnw_db_fwrite_long_raw", 0, make_db_raw_value}, {"gnw_db_assoc_load_dir_entry", 0, make_db_raw},
+    {"gnw_db_assoc_save_dir_entry", 0, make_db_raw},
+    {"gnw_db_malloc", 0, make_db_thunk}, {"gnw_db_default_malloc", 0, make_db_thunk},
+    {"gnw_db_free", 0, make_db_free_thunk}, {"gnw_db_default_free", 0, make_db_free_thunk},
+    {"gnw_db_default_strdup", 0, make_db_strdup}, {"gnw_lzss_decode_to_buf", 0, make_lzss},
+    {"gnw_mem_malloc", 0, make_gnw_mem}, {"gnw_my_malloc", 0, make_gnw_mem}, {"gnw_internal_free", 0, make_gnw_mem_block},
+    {"memchk_realloc", 0, make_gnw_mem_block}, {"memchk_free", 0, make_gnw_mem_block},
+    {"memchk_validate_block", 0, make_validate_block}, {"memchk_prep_block", 0, make_prep_block},
+    {"gnw_assoc_default_malloc", 0, make_gnw_mem}, {"gnw_assoc_default_realloc", 0, make_raw_realloc},
+    {"gnw_assoc_default_free", 0, make_free_default},
+    {"gnw_assoc_init", 0, make_assoc_init}, {"gnw_assoc_free", 0, make_assoc_ops}, {"gnw_assoc_search", 0, make_assoc_ops},
+    {"gnw_assoc_find_index_for_key", 0, make_assoc_ops}, {"gnw_assoc_find_prefix", 0, make_assoc_prefix},
+    {"gnw_assoc_read_int32", 0, make_assoc_int}, {"gnw_assoc_read_header", 0, make_assoc_file},
+    {"gnw_assoc_load", 0, make_assoc_file},
     {"gnw_rect_intersection", 0, make_rect_pair}, {"gnw_rect_clip", 0, make_rect_pair},
     {"gnw_rect_clip_list", 0, make_rect_clip_list}, {"gnw_rect_malloc", 0, make_rect_regs},
     {"gnw_rect_free", 0, make_rect_regs}, {"gnw_rect_exit", 0, make_rect_regs},

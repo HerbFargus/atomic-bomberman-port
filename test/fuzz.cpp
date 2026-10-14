@@ -524,7 +524,10 @@ static std::string x87_differs(const X87Io& n, const X87Io& o) {
 }
 
 static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) {
-    PortFn* f = find(t.name);
+    // "name@variant": another generator for the same function
+    std::string base = t.name;
+    if (base.find('@') != std::string::npos) base.resize(base.find('@'));
+    PortFn* f = find(base.c_str());
     if (!f) { printf("%-22s no PORT_FN rewrite of that name\n", t.name); return 1; }
     Rng rng(seed ^ (uint64_t)std::hash<std::string>()(t.name));
     uint64_t bad = 0, shown = 0, impure = 0;
@@ -544,6 +547,8 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         const bool asm_fn = (f->flags & PORT_ASM) != 0;
         X87Io x_orig = c.x87;
         bool ran = asm_fn ? run_x87(&x_orig, f->addr) : run_original(f, c.args, &r_orig);
+        if (ran && c.normalize) c.normalize();
+        if (trace) fprintf(stderr, "  the original %s\n", ran ? "ran" : "stopped");
         std::vector<uint32_t> d1 = dirty_pages();
         std::vector<std::vector<uint8_t>> after1;
         for (uint32_t pg : d1) {
@@ -564,6 +569,7 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         uint32_t r_new = 0;
         X87Io x_new = c.x87;
         bool ran_new = asm_fn ? run_x87(&x_new, (uint32_t)f->thunk_new) : run_rewrite(f, c.args, &r_new);
+        if (ran_new && c.normalize) c.normalize();
         __asm fldcw cw0
         std::vector<uint32_t> d2 = dirty_pages();
         std::string why;

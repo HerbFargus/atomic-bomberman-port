@@ -95,11 +95,25 @@ Done:
 |---|---|---|
 | 2.2a pixels, colour (2026-10-14) | `hook/rw_gnw_draw.cpp` (lines, boxes, fills, texture tiling, lighten/swap, the blit wrappers, the rect lists, MMX on/off), `hook/rw_gnw_color.cpp` (palette load, system palette, intensity and blend tables, the inverse-table search); `hook/gnw_asm.asm` from `tools/gnw_asm.spec` (the MMX blits, the CPUID probe, the two x87 colour functions) | 20k fuzz cases per function (the table builds capped), planted bugs caught; both sessions, every 2.2a C++ rewrite shadowed (0 differences) |
 
+| 2.2b files, memory (2026-10-14) | `hook/rw_gnw_db.cpp` (the db file layer: DAT archives -- stored, LZSS whole, LZSS in 16 KB blocks -- and the patches directory, streams, typed reads/writes, the patches name hash), `hook/rw_gnw_lzss.cpp`, `hook/rw_gnw_assoc.cpp` (the assoc arrays' reachable half), `hook/rw_gnw_mem.cpp` (GNW's allocator hooks and memchk) | 3k fuzz cases per function on DAT archives built by the fuzz (with its own LZSS encoder) and loose files; planted bugs caught; both sessions, the 2.2b rewrites shadowed with the OS replayed |
+
 Found on the way (kept, as the original does them): the transparent blit's non-MMX path doesn't check for a
 height of 0 and runs off the buffers; the MMX probe's CPUID changes EBX unsaved, and `mmx_set_enabled` keeps
 its argument in EBX, so its first call stores CPUID's EBX (never 0) as the MMX flag. Tooling: `x87asm.py`
 refuses a range that doesn't end on a `ret`/`jmp` (functions.csv's ends can be one short), the fuzz pins
 itself to one core (CPUID's APIC ID), and `fuzz_original_at` calls an original that has no rewrite yet.
+
+2.2b kept: `hash_string_to_index` takes the length of what's left at each step (only about half the name
+counts); clearing a hash bit clears its whole byte (the mask is built from 0); `reset_hash_table` on a database
+without a table makes one and returns -1 (or clears address 0 when out of memory); a stored DAT file read with
+the progress callback on reads count*size whatever is left and counts its allowance on top; `db_fgets` with
+n = 0 copies the rest of the line; reads with the progress callback loop forever at a file's end;
+`init_database`'s directory hooks leave a fifth dword of stack garbage (the fuzz clears it on both sides).
+Replays: a focus change reaching the game mid-replay (GNW lets go of its input devices, takes them back,
+reads the lock keys) made calls the recording didn't have, so a replay launched behind another window could
+diverge (the session's exit code 3); a replay now keeps WM_ACTIVATEAPP from the game (display.cpp).
+The game itself opens no DAT: `db_init(0, 0, patches)`, every file from disk. Fuzz tooling: `name@variant`
+targets (another generator for the same function), a per-case `normalize`.
 
 ## Decisions (the user, 2026-10-13)
 

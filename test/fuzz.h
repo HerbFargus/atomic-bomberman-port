@@ -42,6 +42,7 @@ struct FuzzCase {
     std::vector<std::string> region_names;
     std::vector<std::vector<uint8_t>> keep;
     std::string describe;
+    void (*normalize)() = nullptr;     // run after each side: clears what the original leaves undefined (stack garbage)
     // a buffer owned by the case, compared as a footprint region when `watch`
     uint8_t* buffer(size_t n, const char* name, bool watch = true) {
         keep.emplace_back(n + 16);
