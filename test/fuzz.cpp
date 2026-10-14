@@ -487,6 +487,36 @@ static bool run_rewrite(PortFn* f, const WatcomArgs& a, uint32_t* ret) {
     __try { *ret = f->impl(a); return true; }
     __except (caught(GetExceptionInformation())) { return false; }
 }
+// an assembly rewrite: the same call shim for both, to the original's address or the rewrite's symbol
+static bool run_x87(X87Io* io, uint32_t target) {
+    io->target = target;
+    __try { x87_call(io); return true; }
+    __except (caught(GetExceptionInformation())) {
+        __asm fninit
+        return false;
+    }
+}
+// what two x87 calls left that differs, or "": the registers, ESP, and the FPU's control, status and tag
+// words and its eight registers (not the last instruction and operand addresses, which are the code's own)
+static std::string x87_differs(const X87Io& n, const X87Io& o) {
+    static const char* const reg[] = {"EAX", "EDX", "EBX", "ECX", "ESI", "EDI", "EBP"};
+    char m[200];
+    for (int i = 0; i < 7; i++)
+        if (n.out[i] != o.out[i]) { sprintf(m, "%s 0x%x, the original 0x%x", reg[i], n.out[i], o.out[i]); return m; }
+    if (n.esp_moved != o.esp_moved) { sprintf(m, "ESP moved %d, the original %d", (int)n.esp_moved, (int)o.esp_moved); return m; }
+    static const char* const word[] = {"control word", "status word", "tag word"};
+    for (int i = 0; i < 3; i++) {
+        uint16_t a = *(const uint16_t*)(n.fpu + 4 * i), b = *(const uint16_t*)(o.fpu + 4 * i);
+        if (a != b) { sprintf(m, "FPU %s 0x%04x, the original 0x%04x", word[i], a, b); return m; }
+    }
+    for (int r = 0; r < 8; r++)
+        if (memcmp(n.fpu + 28 + 10 * r, o.fpu + 28 + 10 * r, 10)) {
+            auto hex = [](const uint8_t* p) { char t[24]; sprintf(t, "%04x:%016llx", *(const uint16_t*)(p + 8), *(const uint64_t*)p); return std::string(t); };
+            sprintf(m, "ST%d %s, the original %s", r, hex(n.fpu + 28 + 10 * r).c_str(), hex(o.fpu + 28 + 10 * r).c_str());
+            return m;
+        }
+    return "";
+}
 
 static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) {
     PortFn* f = find(t.name);
@@ -506,7 +536,9 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         uint16_t cw0;
         __asm fnstcw cw0
         uint32_t r_orig = 0;
-        bool ran = run_original(f, c.args, &r_orig);
+        const bool asm_fn = (f->flags & PORT_ASM) != 0;
+        X87Io x_orig = c.x87;
+        bool ran = asm_fn ? run_x87(&x_orig, f->addr) : run_original(f, c.args, &r_orig);
         std::vector<uint32_t> d1 = dirty_pages();
         std::vector<std::vector<uint8_t>> after1;
         for (uint32_t pg : d1) {
@@ -525,7 +557,8 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         // the rewrite, and the comparison
         __asm fldcw cw0
         uint32_t r_new = 0;
-        bool ran_new = run_rewrite(f, c.args, &r_new);
+        X87Io x_new = c.x87;
+        bool ran_new = asm_fn ? run_x87(&x_new, (uint32_t)f->thunk_new) : run_rewrite(f, c.args, &r_new);
         __asm fldcw cw0
         std::vector<uint32_t> d2 = dirty_pages();
         std::string why;
@@ -533,6 +566,7 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         if (!ran_new) { sprintf(m, "the rewrite reached %s, the original didn't", g_trap_name); why = m; }
         std::string ret_why;
         if (ran_new && !(f->flags & PORT_VOID) && r_new != r_orig) { sprintf(m, "returned 0x%x, the original 0x%x", r_new, r_orig); ret_why = m; }
+        if (ran_new && asm_fn) ret_why = x87_differs(x_new, x_orig);
         std::vector<uint32_t> pages = d1;
         for (uint32_t pg : d2) if (std::find(pages.begin(), pages.end(), pg) == pages.end()) pages.push_back(pg);
         std::sort(pages.begin(), pages.end());

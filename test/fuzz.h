@@ -18,8 +18,25 @@ struct Rng {
 
 // One case: the arguments, the memory the target may write outside the static data (compared and
 // restored between the two runs), and a description for reports. Memory the case owns lives in `keep`.
+// An x87 call (test/x87shim.asm): the FPU set up with `cw` and the inputs (st[0] in ST0), the stack words
+// and registers set; what comes back is the registers, how far ESP moved, and FNSAVE's image.
+#pragma pack(push, 1)
+struct X87Io {
+    uint32_t cw, nst;
+    uint8_t st[8][10];
+    uint32_t eax, edx, ebx, ecx, esi, edi, ebp;
+    uint32_t nstack, stack[8];
+    uint32_t out[7], esp_moved;
+    uint8_t fpu[108];
+    uint32_t target;
+};
+#pragma pack(pop)
+static_assert(sizeof(X87Io) == 296, "x87shim.asm's offsets");
+extern "C" void __cdecl x87_call(X87Io* io);
+
 struct FuzzCase {
     WatcomArgs args{};
+    X87Io x87{};                   // (PORT_ASM targets)
     uint32_t stack[40]{};          // (__cdecl calls pass k_cdecl_words of it)
     std::vector<PortRegion> regions;
     std::vector<std::string> region_names;

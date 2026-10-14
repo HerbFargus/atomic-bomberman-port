@@ -1391,7 +1391,428 @@ static void make_control87(Rng& r, FuzzCase& c) {
     c.describe = "_control87";
 }
 
+// ---- the x87 maths (PORT_ASM: test/x87shim.asm calls the original and the rewrite the same way) ---------
+static void to_ext(double d, uint8_t* t) {
+    __asm {
+        fld d
+        mov eax, t
+        fstp tbyte ptr [eax]
+    }
+}
+static double from_bits(uint64_t b) { double d; memcpy(&d, &b, 8); return d; }
+static uint64_t rand64(Rng& r) { return (uint64_t)r.next() << 32 | r.next(); }
+static double x87_double(Rng& r) {
+    static const double pi = 3.14159265358979323846;
+    static const uint64_t specials[] = {0, 0x8000000000000000ull, 0x3ff0000000000000ull, 0xbff0000000000000ull,
+        0x3fe0000000000000ull, 0x4000000000000000ull, 0x7ff0000000000000ull, 0xfff0000000000000ull,
+        0x7ff8000000000000ull, 0xfff8000000000000ull, 0x7ff0000000000001ull, 0x0010000000000000ull,
+        0x0000000000000001ull, 0x800fffffffffffffull, 0x7fefffffffffffffull, 0xffefffffffffffffull,
+        0x43e0000000000000ull, 0x43f0000000000000ull, 0x40862e42fefa39efull, 0xc0874385446d71c3ull};
+    switch (r.range(0, 11)) {
+    case 0: return from_bits(specials[r.range(0, 19)]);
+    case 1: return from_bits(rand64(r));
+    case 2: return (double)r.range(-40, 40);
+    case 3: return ((int32_t)r.next() / 2147483648.0) * 10;
+    case 4: return from_bits((uint64_t)r.range(0x43c, 0x7fe) << 52 | (rand64(r) & 0xfffffffffffffull)) * (r.chance(50) ? -1 : 1);
+    case 5: return from_bits((uint64_t)r.range(0, 0x3c0) << 52 | (rand64(r) & 0xfffffffffffffull)) * (r.chance(50) ? -1 : 1);
+    case 6: return r.range(-12, 12) * pi / 2 + (r.chance(50) ? 0 : ((int32_t)r.next() / 2147483648.0) * 1e-9);
+    case 7: return ((int32_t)r.next() / 2147483648.0) * 800;
+    case 8: return from_bits(0x3ff0000000000000ull | (rand64(r) & 0xfffffffffffffull)) * (r.chance(30) ? -1 : 1);
+    default: return ((int32_t)r.next() / 2147483648.0) * 1000;
+    }
+}
+static void x87_ext(Rng& r, uint8_t* t) {
+    if (r.chance(8)) {                                         // any 80 bits (unnormals, pseudo-NaNs, ...)
+        uint64_t m = rand64(r);
+        memcpy(t, &m, 8);
+        uint16_t e = (uint16_t)(r.chance(50) ? r.next() : (r.range(0x3fb0, 0x4050) | (r.chance(50) ? 0x8000 : 0)));
+        memcpy(t + 8, &e, 2);
+    } else to_ext(x87_double(r), t);
+}
+static void x87_setup(Rng& r, FuzzCase& c, int nst) {
+    io_setup(r, c);
+    G(uint8_t, 0x45c564) = (uint8_t)(r.chance(50) ? 1 : 0);   // the FDIV bug's checks on
+    X87Io& x = c.x87;
+    static const uint32_t pcs[] = {0, 2, 3, 3};
+    uint32_t masks = r.chance(95) ? 0x3f : 0x3f & ~(1u << r.range(0, 5));
+    x.cw = 0x40 | masks | pcs[r.range(0, 3)] << 8 | (uint32_t)r.range(0, 3) << 10;
+    x.nst = (uint32_t)nst;
+    for (int i = 0; i < nst; i++) x87_ext(r, x.st[i]);
+    uint32_t* regs = &x.eax;
+    for (int i = 0; i < 7; i++) regs[i] = r.next();
+    char t[200];
+    sprintf(t, "cw 0x%x eax 0x%x", x.cw, x.eax);
+    c.describe = t;
+    for (int i = 0; i < nst; i++) {
+        sprintf(t, " st%d %04x:%016llx", i, *(uint16_t*)(x.st[i] + 8), *(uint64_t*)x.st[i]);
+        c.describe += t;
+    }
+}
+static void x87_stack_double(Rng& r, FuzzCase& c, double d) {
+    memcpy(&c.x87.stack[c.x87.nstack], &d, 8);
+    c.x87.nstack += 2;
+    char t[64];
+    sprintf(t, " arg %.17g", d);
+    c.describe += t;
+}
+static void make_x87_st(Rng& r, FuzzCase& c) { x87_setup(r, c, r.range(1, 3)); }      // ST0 (and what's under it)
+static void make_x87_st2(Rng& r, FuzzCase& c) { x87_setup(r, c, r.range(2, 4)); }     // ST0, ST1
+static void make_x87_st8(Rng& r, FuzzCase& c) {                                       // the FDIV stubs' pairings
+    x87_setup(r, c, r.range(2, 8));
+    c.x87.eax = (uint32_t)r.range(0, 63);
+}
+static void make_x87_log_chk(Rng& r, FuzzCase& c) {
+    make_x87_st(r, c);
+    static const uint8_t al[] = {9, 10, 11, 11};   // (the callers' three; 0 names no function, and matherr reads past its table)
+    c.x87.eax = (c.x87.eax & ~0xffu) | al[r.range(0, 3)];
+}
+static void make_x87_exp_chk(Rng& r, FuzzCase& c) {
+    make_x87_st(r, c);
+    c.x87.eax = (c.x87.eax & ~0xffu) | (r.chance(50) ? 4 : 7);
+}
+static void make_x87_pow_int(Rng& r, FuzzCase& c) {
+    make_x87_st(r, c);
+    c.x87.eax = (c.x87.eax & ~0xffffu) | (uint32_t)(r.chance(70) ? r.range(0, 70) : r.range(0, 0xffff));
+}
+static void make_x87_arg(Rng& r, FuzzCase& c) { x87_setup(r, c, r.range(0, 2)); x87_stack_double(r, c, x87_double(r)); }
+static void make_x87_pow(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, r.range(0, 2));
+    double x = x87_double(r), y = r.chance(40) ? (double)r.range(-70, 70) : r.chance(20) ? r.range(-9, 9) + 0.5 : x87_double(r);
+    if (r.chance(20)) x = -x;
+    x87_stack_double(r, c, x);
+    x87_stack_double(r, c, y);
+}
+// a divisor whose top mantissa bits are the ones the FDIV bug's check looks at, half the time
+static uint32_t fdiv_hi(Rng& r, uint32_t hi) { return r.chance(50) ? hi | 0x07000000 : hi; }
+static void make_x87_fdiv_m32(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, r.range(1, 4));
+    uint32_t f = r.chance(50) ? (uint32_t)r.range(0, 1) << 31 | (uint32_t)r.range(0, 255) << 23 | (r.next() & 0x7fffff) : r.next();
+    if (r.chance(50)) f |= 0x003c0000;
+    c.x87.stack[0] = f;
+    c.x87.nstack = 1;
+}
+static void make_x87_fdiv_m64(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, r.range(1, 4));
+    double d = x87_double(r);
+    uint64_t b;
+    memcpy(&b, &d, 8);
+    if (r.chance(50)) b |= 0x0007800000000000ull;
+    memcpy(&d, &b, 8);
+    x87_stack_double(r, c, d);
+}
+static void make_x87_fdiv_operands(Rng& r, FuzzCase& c) {      // two 80-bit operands on the stack
+    x87_setup(r, c, r.range(0, 2));
+    uint8_t a[12] = {0}, b[12] = {0};
+    x87_ext(r, a);
+    x87_ext(r, b);
+    uint32_t hi;
+    memcpy(&hi, b + 4, 4);
+    hi = fdiv_hi(r, hi);
+    memcpy(b + 4, &hi, 4);
+    memcpy(&c.x87.stack[0], b, 12);                             // the divisor at +4, the dividend at +0x10
+    memcpy(&c.x87.stack[3], a, 12);
+    c.x87.nstack = 6;
+}
+static void make_x87_fdfs(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, 0);
+    double d = x87_double(r);
+    uint64_t b;
+    memcpy(&b, &d, 8);
+    if (r.chance(30)) {                       // exponents at a float's edges: flushed, denormal, normal, overflow
+        static const int edges[] = {0x369, 0x380, 0x47f};
+        b = (uint64_t)(edges[r.range(0, 2)] + r.range(-3, 3)) << 52 | (rand64(r) & 0x800fffffffffffffull);
+    }
+    c.x87.eax = (uint32_t)b;
+    c.x87.edx = (uint32_t)(b >> 32);
+    char t[40];
+    sprintf(t, " edx:eax %016llx", b);
+    c.describe += t;
+}
+
+// rand, srand: the state is the thread data's +0xc, so the thread data is a compared region
+static void make_rand(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    G(uint32_t, G(uint32_t, 0x4a5e28) + 0xc) = r.chance(10) ? 1 : r.next();
+    c.args = {r.next(), 0, 0, 0, c.stack};
+    c.describe = "seed " + std::to_string(c.args.eax);
+}
+
+// ---- floating-point text: printf's side (_FtoS, __CvtDbl and their helpers) and strtod -----------------
+static double* double_buffer(FuzzCase& c, const char* name, bool watch, double v) {
+    double* d = (double*)c.buffer(8, name, watch);
+    memcpy(d, &v, 8);
+    return d;
+}
+static int x87_prec(Rng& r) { return r.chance(70) ? r.range(0, 20) : r.chance(70) ? r.range(21, 60) : r.range(-1, 300); }
+static void make_ftos(Rng& r, FuzzCase& c) {        // _FtoS(buf, &v, prec, flags; width, scale, exp digits, letter, conv)
+    x87_setup(r, c, r.range(0, 2));
+    uint8_t* buf = c.buffer(0x400, "the text");
+    memset(buf, 0xcc, 0x400);
+    double v = x87_double(r);
+    double* d = double_buffer(c, "the double", false, v);
+    static const char convs[] = "EFG";
+    char conv = convs[r.range(0, 2)];
+    char letter = conv == 'F' ? 'F' : 'E';
+    if (r.chance(50)) letter += 0x20;
+    int prec = x87_prec(r);
+    if (prec > 120 && r.chance(80)) prec = 120;
+    c.x87.eax = (uint32_t)buf;
+    c.x87.edx = (uint32_t)d;
+    c.x87.ebx = (uint32_t)prec;
+    c.x87.ecx = r.next();
+    uint32_t* st = c.x87.stack;
+    st[0] = r.chance(80) ? 0xff : (uint32_t)r.range(1, 60);
+    st[1] = (uint32_t)(r.chance(80) ? r.range(0, 1) : r.range(-4, 4));
+    st[2] = (uint32_t)(r.chance(70) ? 3 : r.range(0, 4));
+    st[3] = (uint8_t)letter;
+    st[4] = (uint8_t)conv;
+    c.x87.nstack = 5;
+    char t[160];
+    sprintf(t, " %%%c (%c) %.17g prec %d width %u scale %d", conv, letter, v, prec, st[0], (int)st[1]);
+    c.describe += t;
+}
+static void make_cvtdbl(Rng& r, FuzzCase& c) {      // __CvtDbl(v, digits, &exp, &sign, letter, buf)
+    x87_setup(r, c, r.range(0, 2));
+    x87_stack_double(r, c, x87_double(r));
+    uint32_t* st = c.x87.stack;
+    st[2] = (uint32_t)(r.chance(80) ? r.range(0, 20) : r.range(-10, 40));
+    st[3] = (uint32_t)c.buffer(4, "the exponent");
+    st[4] = (uint32_t)c.buffer(4, "the sign");
+    st[5] = r.chance(50) ? 'E' : 'F';
+    uint8_t* buf = c.buffer(0x40, "the digits");
+    memset(buf, 0xcc, 0x40);
+    st[6] = (uint32_t)buf;
+    c.x87.nstack = 7;
+    c.describe += " digits " + std::to_string((int)st[2]) + " " + (char)st[5];
+}
+static void make_fp_double_arg(Rng& r, FuzzCase& c) {   // __fp_floor_log10(v)
+    x87_setup(r, c, r.range(0, 3));
+    x87_stack_double(r, c, x87_double(r));
+}
+static void make_fp_double_out(Rng& r, FuzzCase& c) {   // __fp_round_store(v, &out), __fp_binexp(v, &exp)
+    make_fp_double_arg(r, c);
+    c.x87.stack[2] = (uint32_t)c.buffer(8, "the result");
+    c.x87.nstack = 3;
+}
+static void make_fp_scale10(Rng& r, FuzzCase& c) {      // __fp_scale10(v, power of ten)
+    make_fp_double_arg(r, c);
+    c.x87.stack[2] = (uint32_t)(r.chance(60) ? r.range(-40, 40) : r.range(-700, 700));
+    c.x87.nstack = 3;
+    c.describe += " by 10^" + std::to_string((int)c.x87.stack[2]);
+}
+static void make_fp_scale_round(Rng& r, FuzzCase& c) {  // __fp_scale_round(have, v, want, &u64)
+    make_fp_double_arg(r, c);
+    c.x87.stack[2] = (uint32_t)r.range(0, 17);
+    c.x87.stack[3] = (uint32_t)c.buffer(8, "the integer");
+    c.x87.nstack = 4;
+    c.x87.eax = r.chance(30) ? c.x87.stack[2] : (uint32_t)(r.chance(70) ? r.range(-25, 25) : r.range(-330, 330));
+}
+static void make_modf(Rng& r, FuzzCase& c) {            // modf(&v -> fraction, &whole)
+    x87_setup(r, c, 0);
+    double* v = double_buffer(c, "the value", true, x87_double(r));
+    c.x87.eax = (uint32_t)v;
+    c.x87.edx = r.chance(10) ? (uint32_t)v : (uint32_t)double_buffer(c, "the whole part", true, 0);
+}
+static void make_digits_to_double(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, 0);
+    int n = r.range(0, 26);
+    char* s = (char*)c.buffer(32, "the digits", false);
+    for (int i = 0; i < n; i++) s[i] = r.chance(95) ? (char)('0' + r.range(0, 9)) : (char)r.range(1, 255);
+    s[n] = 0;
+    c.x87.eax = (uint32_t)s;
+    c.x87.edx = (uint32_t)c.buffer(8, "the double");
+    c.describe += std::string(" \"") + s + "\"";
+}
+static void make_normalize_mantissa(Rng& r, FuzzCase& c) {   // EDX:EAX, EDI the exponent's bits
+    x87_setup(r, c, 0);
+    uint64_t m = rand64(r) >> r.range(0, 63);
+    if (r.chance(5)) m = 0;
+    c.x87.eax = (uint32_t)m;
+    c.x87.edx = (uint32_t)(m >> 32);
+    c.x87.edi = r.chance(70) ? (uint32_t)r.range(0, 0x7ff) << 20 : r.next();
+}
+static uint64_t* u64_buffer(FuzzCase& c, const char* name, bool watch, uint64_t v) {
+    uint64_t* p = (uint64_t*)c.buffer(8, name, watch);
+    *p = v;
+    return p;
+}
+static uint64_t decimal_u64(Rng& r) {
+    static const uint64_t p10[] = {1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull, 10000000ull,
+        100000000ull, 1000000000ull, 10000000000ull, 100000000000ull, 1000000000000ull, 10000000000000ull,
+        100000000000000ull, 1000000000000000ull, 10000000000000000ull, 100000000000000000ull,
+        1000000000000000000ull, 10000000000000000000ull};
+    switch (r.range(0, 3)) {
+    case 0: return p10[r.range(0, 19)] + (uint64_t)(int64_t)r.range(-1, 1);
+    case 1: return rand64(r);
+    default: return rand64(r) % p10[r.range(1, 19)];
+    }
+}
+static void make_pow10_index(Rng& r, FuzzCase& c) {     // (index, &u64): the index of the power at or under it
+    x87_setup(r, c, 0);
+    uint64_t v = decimal_u64(r);
+    c.x87.eax = (uint32_t)r.range(0, 19);
+    c.x87.edx = (uint32_t)u64_buffer(c, "the integer", false, v);
+}
+static void make_double_to_u64(Rng& r, FuzzCase& c) {   // (&v, &u64), v at most 2^64
+    x87_setup(r, c, 0);
+    double v = x87_double(r);
+    uint64_t b;
+    memcpy(&b, &v, 8);
+    if (r.chance(60)) b = (uint64_t)r.range(0x380, 0x43e) << 52 | (rand64(r) & 0xfffffffffffffull);
+    memcpy(&v, &b, 8);
+    c.x87.eax = (uint32_t)double_buffer(c, "the double", false, v);
+    c.x87.edx = (uint32_t)c.buffer(8, "the integer");
+}
+static void make_u64_to_digits(Rng& r, FuzzCase& c) {   // (&u64, buf, how many digits)
+    x87_setup(r, c, 0);
+    c.x87.eax = (uint32_t)u64_buffer(c, "the integer", false, decimal_u64(r));
+    uint8_t* buf = c.buffer(32, "the digits");
+    memset(buf, 0xcc, 32);
+    c.x87.edx = (uint32_t)buf;
+    c.x87.ebx = (uint32_t)r.range(1, 20);
+}
+// number text for strtod: signs, digits, points, exponents, inf/nan, blanks, and the odd wrong character
+static char* number_text(Rng& r, FuzzCase& c) {
+    char* s = (char*)c.buffer(128, "the text", false);
+    std::string t;
+    for (int i = r.chance(20) ? r.range(1, 3) : 0; i > 0; i--) t += " \t\n"[r.range(0, 2)];
+    if (r.chance(30)) t += r.chance(50) ? '-' : '+';
+    if (r.chance(8)) {
+        static const char* const words[] = {"inf", "INF", "infinity", "nan", "NAN", "nan(123)", "in", "na"};
+        t += words[r.range(0, 7)];
+    } else {
+        int whole = r.chance(15) ? 0 : r.chance(80) ? r.range(1, 6) : r.range(7, 40);
+        for (int i = 0; i < whole; i++) t += (char)('0' + (r.chance(20) ? 0 : r.range(0, 9)));
+        if (r.chance(60)) {
+            t += '.';
+            int frac = r.chance(80) ? r.range(0, 8) : r.range(9, 40);
+            for (int i = 0; i < frac; i++) t += (char)('0' + r.range(0, 9));
+        }
+        if (r.chance(35)) {
+            t += r.chance(50) ? 'e' : 'E';
+            if (r.chance(50)) t += r.chance(50) ? '-' : '+';
+            int e = r.chance(70) ? r.range(0, 40) : r.range(0, 99999);
+            if (!r.chance(5)) t += std::to_string(e);
+        }
+    }
+    if (r.chance(20)) t += "x.5e9 "[r.range(0, 5)];
+    strcpy(s, t.c_str());
+    c.describe += " \"" + t + "\"";
+    return s;
+}
+static void make_strtod(Rng& r, FuzzCase& c) {          // strtod(text, &end)
+    x87_setup(r, c, r.range(0, 2));
+    c.x87.eax = (uint32_t)number_text(r, c);
+    c.x87.edx = r.chance(15) ? 0 : (uint32_t)c.buffer(4, "the end");
+}
+static void make_cnvs2d(Rng& r, FuzzCase& c) {          // __cnvs2d(text, &double): scanf's converter
+    x87_setup(r, c, r.range(0, 2));
+    c.x87.eax = (uint32_t)number_text(r, c);
+    c.x87.edx = (uint32_t)c.buffer(8, "the double");
+}
+
+// the C side (rw_efg.cpp)
+static uint8_t* efg_specs(Rng& r, FuzzCase& c, char conv) {
+    uint8_t* sp = c.buffer(0x24, "the specs");
+    for (int i = 0; i < 0x24; i++) sp[i] = (uint8_t)r.next();
+    int prec = x87_prec(r);
+    *(int32_t*)(sp + 8) = r.chance(20) ? -1 : prec > 120 ? 120 : prec;
+    sp[0x14] = (uint8_t)(r.chance(50) ? 0 : r.next());
+    sp[0x15] = (uint8_t)conv;
+    sp[0x16] = r.chance(80) ? ' ' : '0';
+    return sp;
+}
+static void make_efg_format(Rng& r, FuzzCase& c) {      // _EFG_Format(buf, &arg pointer, specs)
+    io_setup(r, c);
+    static const char convs[] = "eEfFgGgxd";
+    uint8_t* buf = c.buffer(0x100, "the text");
+    memset(buf, 0xcc, 0x100);
+    double v = x87_double(r);
+    double* arg = double_buffer(c, "the argument", false, v);
+    uint32_t* ap = (uint32_t*)c.buffer(4, "the argument pointer");
+    *ap = (uint32_t)arg;
+    uint8_t* sp = efg_specs(r, c, convs[r.range(0, 8)]);
+    c.args = {(uint32_t)buf, (uint32_t)ap, (uint32_t)sp, r.next(), c.stack};
+    char t[100];
+    sprintf(t, "%%%c prec %d flags 0x%x: %.17g", sp[0x15], *(int32_t*)(sp + 8), sp[0x14], v);
+    c.describe = t;
+}
+static void make_efg_trim_zeros(Rng& r, FuzzCase& c) {  // (text, specs)
+    static const char* const texts[] = {"1.2300e+05", "100.000", "0.", "0.000", "5.", "1.5", "120", "1.000E-10",
+                                         "-0.0100", "9e+00", "", "1.0e", ".0", "100"};
+    char* s = (char*)c.buffer(24, "the text", false);
+    strcpy(s, texts[r.range(0, 13)]);
+    c.regions.push_back({s, (uint32_t)strlen(s) + 1});
+    c.region_names.push_back("the text");
+    static const char convs[] = "gGeEf";
+    uint8_t* sp = efg_specs(r, c, convs[r.range(0, 4)]);
+    c.args = {(uint32_t)s, (uint32_t)sp, r.next(), r.next(), c.stack};
+    c.describe = std::string("\"") + s + "\" %" + (char)sp[0x15];
+}
+static void make_fmt_exponent(Rng& r, FuzzCase& c) {    // (out, exponent, digits wanted, room)
+    uint8_t* out = c.buffer(16, "the text");
+    memset(out, 0xcc, 16);
+    int e = r.chance(60) ? r.range(-120, 120) : r.chance(90) ? r.range(-999, 999) : (int)r.next();
+    c.args = {(uint32_t)out, (uint32_t)e, (uint32_t)r.range(0, 4), (uint32_t)r.range(-1, 6), c.stack};
+    c.describe = "exponent " + std::to_string(e) + " want " + std::to_string((int)c.args.ebx) + " room " + std::to_string((int)c.args.ecx);
+}
+static void make_fmt_digits(Rng& r, FuzzCase& c) {      // (out, digits, before the point, after)
+    uint8_t* out = c.buffer(0x100, "the text");
+    memset(out, 0xcc, 0x100);
+    char* d = (char*)c.buffer(24, "the digits", false);
+    int n = r.range(0, 18);
+    for (int i = 0; i < n; i++) d[i] = (char)('0' + r.range(0, 9));
+    d[n] = 0;
+    c.args = {(uint32_t)out, (uint32_t)d, (uint32_t)r.range(-30, 40), (uint32_t)r.range(-3, 60), c.stack};
+    c.describe = std::string("\"") + d + "\" " + std::to_string((int)c.args.ebx) + "." + std::to_string((int)c.args.ecx);
+}
+static void make_right_justify(Rng& r, FuzzCase& c) {   // (buf, length, width)
+    int len = r.range(1, 30), width = len + (r.chance(10) ? 0 : r.range(1, 30));
+    uint8_t* buf = c.buffer(64, "the text");
+    memset(buf, 0xcc, 64);
+    for (int i = 0; i < len; i++) buf[i] = (uint8_t)('0' + r.range(0, 9));
+    if (r.chance(60)) buf[0] = ".+-"[r.range(0, 2)];
+    if (len > 1 && r.chance(50)) buf[1] = '.';
+    c.args = {(uint32_t)buf, (uint32_t)len, (uint32_t)width, r.next(), c.stack};
+    c.describe = std::to_string(len) + " to " + std::to_string(width);
+}
+static void make_fmt_inf_nan(Rng& r, FuzzCase& c) {     // (v on the stack, out)
+    double v = r.chance(50) ? from_bits((r.chance(50) ? 0x7ff0000000000000ull : 0xfff0000000000000ull) |
+                                        (r.chance(40) ? 0 : rand64(r) >> r.range(12, 63))) : x87_double(r);
+    memcpy(c.stack, &v, 8);
+    uint8_t* out = c.buffer(8, "the text");
+    memset(out, 0xcc, 8);
+    c.stack[2] = (uint32_t)out;
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+    char t[40];
+    sprintf(t, "%.17g", v);
+    c.describe = t;
+}
+
 static const FuzzTarget k_targets[] = {
+    {"_FtoS", 0, make_ftos}, {"__cnvs2d", 0, make_cnvs2d}, {"strtod", 0, make_strtod},
+    {"__fp_floor_log10", 0, make_fp_double_arg}, {"__fp_scale_round", 0, make_fp_scale_round},
+    {"__fp_scale10", 0, make_fp_scale10}, {"__CvtDbl", 0, make_cvtdbl}, {"modf", 0, make_modf},
+    {"__digits_to_double", 0, make_digits_to_double}, {"__normalize_mantissa", 0, make_normalize_mantissa},
+    {"__fp_round_store", 0, make_fp_double_out}, {"__pow10_index", 0, make_pow10_index},
+    {"__double_to_u64", 0, make_double_to_u64}, {"__u64_to_digits", 0, make_u64_to_digits},
+    {"__fp_binexp", 0, make_fp_double_out},
+    {"_EFG_Format", 0, make_efg_format}, {"__efg_trim_zeros", 0, make_efg_trim_zeros},
+    {"__fmt_exponent", 0, make_fmt_exponent}, {"__fmt_digits", 0, make_fmt_digits},
+    {"__right_justify", 0, make_right_justify}, {"__fmt_inf_nan", 0, make_fmt_inf_nan},
+    {"__setEFGfmt", 0, make_regs},
+    {"x87_cos", 0, make_x87_arg}, {"x87_sin", 0, make_x87_arg}, {"x87_tan", 0, make_x87_arg},
+    {"x87_round", 0, make_x87_st}, {"log", 0, make_x87_arg}, {"x87_log10", 0, make_x87_arg},
+    {"x87_log2", 0, make_x87_arg}, {"__pow_x87", 0, make_x87_st2}, {"pow", 0, make_x87_pow},
+    {"exp", 0, make_x87_arg}, {"__adj_fdiv_m64", 0, make_x87_fdiv_m64}, {"__FDFS", 0, make_x87_fdfs},
+    {"x87_fcos_reduce", 0, make_x87_st}, {"x87_fsin_reduce", 0, make_x87_st}, {"x87_tan_st0", 0, make_x87_st},
+    {"__log_x87", 0, make_x87_st}, {"__log_x87_chk", 0, make_x87_log_chk}, {"x87_log2_st0", 0, make_x87_st},
+    {"__log_x87_chk_thunk", 0, make_x87_st}, {"__pow_int_x87", 0, make_x87_pow_int},
+    {"x87_exp_nochk", 0, make_x87_st}, {"__exp_x87_entry", 0, make_x87_st}, {"__exp_x87", 0, make_x87_exp_chk},
+    {"x87_fptan_chk", 0, make_x87_st}, {"x87_fdiv_chk_operands", 0, make_x87_fdiv_operands},
+    {"x87_fdiv_dispatch", 0, make_x87_st8}, {"x87_fdivp_sti_st", 0, make_x87_st2},
+    {"x87_fdivrp_sti_st", 0, make_x87_st2}, {"__adj_fdiv_m32", 0, make_x87_fdiv_m32},
+    {"__adj_fdivr_m32", 0, make_x87_fdiv_m32}, {"__adj_fdivr_m64", 0, make_x87_fdiv_m64},
     {"atexit", 0, make_exit_regs}, {"__run_atexit", 0, make_exit_regs}, {"__FiniRtns", 0, make_exit_regs},
     {"__sig_need_ctrl_handler", 0, make_exit_regs}, {"__install_ctrl_handler", 0, make_exit_regs},
     {"__remove_ctrl_handler", 0, make_exit_regs}, {"raise", 0, make_exit_regs}, {"__sigfpe_handler", 0, make_exit_regs},
@@ -1478,7 +1899,7 @@ static const FuzzTarget k_targets[] = {
     {"strcpy", 0, make_strcpy}, {"strncpy", 0, make_strncpy}, {"strlen", 0, [](Rng& r, FuzzCase& c) { str1(r, c); }},
     {"strstr", 0, make_strstr}, {"strupr", 0, [](Rng& r, FuzzCase& c) { str1(r, c); }},
     {"tolower", 0, make_char}, {"toupper", 0, make_char},
-    {"rand", 0, [](Rng&, FuzzCase&) {}}, {"srand", 0, make_int},
+    {"rand", 0, make_rand}, {"srand", 0, make_rand},
     {"qsort", 200000, make_qsort},
     {"map_cell", 0, make_map_cell},
     {"ani_frame_info", 0, make_ani_frame_info},

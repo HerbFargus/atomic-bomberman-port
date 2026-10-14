@@ -193,7 +193,7 @@ void port_install_all() {
         ini_str("port", f->name, def, mode, sizeof mode);
         f->mode = !_stricmp(mode, "original") ? 0 : !_stricmp(mode, "shadow") ? 2 : 1;
         if (f->mode == 2 && (f->flags & PORT_NO_SHADOW)) {
-            logf("port: %s can't be shadowed (outside effects): new instead", f->name);
+            logf("port: %s can't be shadowed (%s): new instead", f->name, f->flags & PORT_ASM ? "assembly, no adapter" : "outside effects");
             f->mode = 1;
         }
         _snprintf(key, sizeof key, "%s_every", f->name);

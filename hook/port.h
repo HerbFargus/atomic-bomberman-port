@@ -30,7 +30,7 @@
 struct PortRegion { void* p; uint32_t n; };
 typedef int (*PortFootprint)(const WatcomArgs&, PortRegion* out, int max);
 
-enum { PORT_NO_SHADOW = 1, PORT_VOID = 2, PORT_CDECL = 4 };
+enum { PORT_NO_SHADOW = 1, PORT_VOID = 2, PORT_CDECL = 4, PORT_ASM = 8 };
 // PORT_CDECL: a __cdecl function (Watcom's varargs ones): everything on the stack, the caller pops (pops = 0).
 // Its shadow check passes the original k_cdecl_words of the caller's stack, enough for any of its formats.
 static const int k_cdecl_words = 32;
@@ -88,3 +88,9 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f);
     PortFn name##_port = {#name, game::name##_addr, name##_prologue, (int)sizeof name##_prologue,            \
                           (void*)name##_thunk_new, (void*)name##_thunk_shadow, adapter, pops, footprint, flags}; \
     static struct name##_registrar { name##_registrar() { port_register(&name##_port); } } name##_registrar_;
+
+// PORT_ASM(name, addr, symbol, the original's first bytes...): a rewrite written in assembly (the x87 maths,
+// hook/x87_*.asm): the original's first bytes jump straight to `symbol`, which takes the original's
+// registers, stack and FPU stack as they are. No adapter, so `new` or `original` only (the fuzz program and
+// the session replay are its check). `addr` is given, since some of these have no name in game_api.h.
+#define PORT_ASM(name, addr, symbol, ...)                                                                        extern "C" void symbol();                                                                                    static const uint8_t name##_prologue[] = {__VA_ARGS__};                                                     PortFn name##_port = {#name, addr, name##_prologue, (int)sizeof name##_prologue, (void*)symbol, 0, 0, 0,                           0, PORT_NO_SHADOW | PORT_ASM};                                                         static struct name##_registrar { name##_registrar() { port_register(&name##_port); } } name##_registrar_;

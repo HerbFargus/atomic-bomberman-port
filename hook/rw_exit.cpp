@@ -102,11 +102,10 @@ uint32_t done_exception_filter_() {
         __asm mov dword ptr fs:[0], eax
     }
     td()[0x54 / 4] = 0;
-    if (watcall(game::__sig_need_ctrl_handler_addr)) {
-        watcall(game::__remove_ctrl_handler_addr);
-        sig_handler(4) = 2;
-        sig_handler(7) = 2;
-    }
+    if (!watcall(game::__sig_need_ctrl_handler_addr)) return 0;   // (EAX is what that said)
+    watcall(game::__remove_ctrl_handler_addr);
+    sig_handler(4) = 2;
+    sig_handler(7) = 2;
     return u(td());
 }
 uint32_t control87_(uint32_t value, uint32_t mask) {
