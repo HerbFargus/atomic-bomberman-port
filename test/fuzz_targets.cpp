@@ -557,7 +557,143 @@ static void make_mem_print_error(Rng& r, FuzzCase& c) {
     c.describe = "mem_print_error";
 }
 
+// ---- low-level I/O: made-up files, the runtime's handle tables ---------------------------------------
+// A random heap, fresh made-up files, the POSIX handle table built by the original __initPOSIXHandles,
+// the I/O modes as the image starts them, then up to 6 files opened by the original sopen with random
+// modes (the fds that worked are kept).
+static std::vector<uint32_t> g_fds;
+static const char* const k_io_names[] = {"a.txt", "B.DAT", "scheme.sch", "c", "new.txt", "A.TXT", "missing"};
+
+static uint32_t io_open_mode(Rng& r) {
+    uint32_t m = (uint32_t)r.range(0, 2);
+    if (r.chance(5)) m = 3;
+    if (r.chance(20)) m |= 0x10;
+    if (r.chance(40)) m |= 0x20;
+    if (r.chance(20)) m |= 0x40;
+    if (r.chance(35)) m |= 0x100;
+    if (r.chance(35)) m |= 0x200;
+    if (r.chance(10)) m |= 0x400;
+    return m;
+}
+static uint32_t io_open(Rng& r, FuzzCase& c, bool original, uint32_t* stack) {
+    char* name = (char*)c.buffer(16, "a name", false);
+    strcpy(name, k_io_names[r.range(0, 6)]);
+    static const uint32_t shares[] = {0, 0x10, 0x20, 0x30, 0x40};
+    static const uint32_t perms[] = {0, 0x80, 0x100, 0x180};
+    stack[0] = (uint32_t)name;
+    stack[1] = io_open_mode(r);
+    stack[2] = shares[r.range(0, 4)];
+    stack[3] = perms[r.range(0, 3)];
+    return original ? fuzz_original_cdecl("sopen", 4, stack) : 0;
+}
+static void io_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    fuzz_fs_reset(r);
+    fuzz_fs_regions(c);
+    static const uint32_t modes[20] = {1, 2, 2, 3, 2};
+    memcpy((void*)0x45c9e8, modes, sizeof modes);
+    G(uint32_t, 0x45ca38) = 0x45c9e8;
+    G(uint32_t, 0x45cc5d) = r.chance(80) ? 0x100 : 0x200;   // _fmode
+    G(uint32_t, 0x45cc7c) = r.chance(80) ? 0 : 0x80;        // umask
+    fuzz_original("__initPOSIXHandles");
+    g_fds.clear();
+    for (int k = r.range(0, 6); k > 0; k--) {
+        uint32_t st[4];
+        uint32_t fd = io_open(r, c, true, st);
+        if (fd != 0xffffffff) {
+            g_fds.push_back(fd);
+            if (r.chance(35)) fuzz_original("lseek", fd, (uint32_t)r.range(3000, 4095), 0);   // near the 4 KB end
+        }
+    }
+    if (r.chance(5)) for (int k = 0; k < 20; k++) fuzz_original("__allocPOSIXHandle", 0x500 + k);   // a full table
+}
+static uint32_t io_fd(Rng& r) {
+    int k = r.range(0, 99);
+    if (k < 70 && !g_fds.empty()) return g_fds[r.next() % g_fds.size()];
+    if (k < 85) return (uint32_t)r.range(0, 2);
+    return (uint32_t)r.range(0, 22);
+}
+static uint32_t io_count(Rng& r) { return r.chance(10) ? 0 : (uint32_t)r.range(1, r.chance(80) ? 200 : 1500); }
+
+static void make_sopen(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    io_open(r, c, false, c.stack);
+    c.args.stack = c.stack;
+    c.describe = std::string("sopen(\"") + (char*)c.stack[0] + "\", 0x" + std::to_string(c.stack[1]) + ")";
+}
+static void make_open(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    io_open(r, c, false, c.stack);
+    c.stack[2] = c.stack[3];
+    c.args.stack = c.stack;
+    c.describe = std::string("open(\"") + (char*)c.stack[0] + "\")";
+}
+static void make_io_fd(Rng& r, FuzzCase& c) {      // close, __close, tell, filelength, isatty, __GetIOMode, ...
+    io_setup(r, c);
+    c.args.eax = io_fd(r);
+    c.args.stack = c.stack;
+    c.describe = "fd " + std::to_string(c.args.eax);
+}
+static void make_io_read(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    uint32_t n = io_count(r);
+    uint8_t* b = c.buffer(n + 16, "the buffer");
+    memset(b, 0xcc, n + 16);
+    c.args = {io_fd(r), (uint32_t)b, n, 0, c.stack};
+    c.describe = "fd " + std::to_string(c.args.eax) + ", " + std::to_string(n) + " bytes";
+}
+static void make_io_write(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    uint32_t n = r.chance(40) ? (uint32_t)r.range(1000, 2500) : io_count(r);   // (long ones fill the disk)
+    uint8_t* b = c.buffer(n + 16, "the data", false);
+    for (uint32_t i = 0; i < n; i++) b[i] = r.chance(15) ? '\n' : r.chance(5) ? '\r' : (uint8_t)r.range(' ', 'z');
+    c.args = {io_fd(r), (uint32_t)b, n, 0, c.stack};
+    c.describe = "fd " + std::to_string(c.args.eax) + ", " + std::to_string(n) + " bytes";
+}
+static void make_lseek(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    c.args = {io_fd(r), (uint32_t)r.range(-300, 5000), (uint32_t)(r.chance(95) ? r.range(0, 2) : r.range(3, 9)), 0, c.stack};
+    c.describe = "lseek";
+}
+static void make_io_name(Rng& r, FuzzCase& c) {    // remove, access, chdir
+    io_setup(r, c);
+    char* name = (char*)c.buffer(16, "a name", false);
+    strcpy(name, k_io_names[r.range(0, 6)]);
+    c.args = {(uint32_t)name, (uint32_t)r.range(0, 7), 0, 0, c.stack};
+    c.describe = std::string("\"") + name + "\"";
+}
+static void make_io_regs(Rng& r, FuzzCase& c) {    // the errno setters, the table helpers
+    io_setup(r, c);
+    c.args = {r.chance(50) ? (uint32_t)r.range(-2, 300) : r.next(), (uint32_t)r.range(-2, 30), 0, 0, c.stack};
+    c.describe = "registers " + std::to_string(c.args.eax) + ", " + std::to_string(c.args.edx);
+}
+static void make_set_io_mode(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 19), r.next(), 0, 0, c.stack};
+    c.describe = "__SetIOMode";
+}
+static void make_nt_attr(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    uint8_t* p = c.buffer(8, "the attributes");
+    memset(p, 0xcc, 8);
+    static const uint32_t v[] = {0, 1, 2, 3, 7, 0x10, 0x20, 0x30, 0x40, 0x41};
+    c.args = {v[r.range(0, 9)], (uint32_t)p, (uint32_t)(p + 4), 0, c.stack};
+    c.describe = "attr " + std::to_string(c.args.eax);
+}
+
 static const FuzzTarget k_targets[] = {
+    {"sopen", 0, make_sopen}, {"open", 0, make_open},
+    {"close", 0, make_io_fd}, {"__close", 0, make_io_fd}, {"tell", 0, make_io_fd}, {"filelength", 0, make_io_fd},
+    {"isatty", 0, make_io_fd}, {"__GetIOMode", 0, make_io_fd}, {"__CloseFileSemaphore", 0, make_io_fd},
+    {"read", 0, make_io_read}, {"__qread", 0, make_io_read}, {"write", 0, make_io_write}, {"__qwrite", 0, make_io_write},
+    {"lseek", 0, make_lseek}, {"remove", 0, make_io_name}, {"remove_44c971", 0, make_io_name},
+    {"access", 0, make_io_name}, {"chdir", 0, make_io_name},
+    {"__set_errno", 0, make_io_regs}, {"__set_doserrno", 0, make_io_regs}, {"__set_errno_dos", 0, make_io_regs},
+    {"__set_errno_nt", 0, make_io_regs}, {"__set_EDOM", 0, make_io_regs}, {"__set_ERANGE", 0, make_io_regs},
+    {"getpid", 0, make_io_regs}, {"__next_file_id", 0, make_io_regs}, {"__POSIXHandles_full", 0, make_io_regs},
+    {"__allocPOSIXHandle", 0, make_io_regs}, {"__setOSHandle", 0, make_io_regs}, {"__freePOSIXHandle", 0, make_io_regs},
+    {"__initPOSIXHandles", 0, make_io_regs}, {"__SetIOMode", 0, make_set_io_mode},
+    {"__GetNTAccessAttr", 0, make_nt_attr}, {"__GetNTShareAttr", 0, make_nt_attr},
     {"mem_malloc", 0, make_mem_malloc}, {"mem_internal_malloc", 0, make_mem_internal_malloc},
     {"mem_calloc", 0, make_mem_calloc}, {"mem_realloc", 0, make_mem_realloc}, {"mem_free", 0, make_mem_free},
     {"mem_strdup", 0, make_mem_strdup}, {"mem_check_total", 0, make_mem_check_total},

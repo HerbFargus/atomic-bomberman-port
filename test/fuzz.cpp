@@ -120,7 +120,10 @@ static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint3
         if (disp == CREATE_ALWAYS || disp == OPEN_ALWAYS) err = ERROR_ALREADY_EXISTS;
         if (disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) g_fs.files[f].size = 0;
     }
-    g_fs.handles[h] = {1, (uint8_t)f, (uint8_t)(access >> 30), 0};   // access: bit 1 read, bit 0 write
+    memset(&g_fs.handles[h], 0, sizeof g_fs.handles[h]);                // (the padding too: it's compared)
+    g_fs.handles[h].used = 1;
+    g_fs.handles[h].file = (uint8_t)f;
+    g_fs.handles[h].access = (uint8_t)(access >> 30);                    // bit 1 read, bit 0 write
     g_fs.last_error = err;
     return (void*)(k_fs_handle0 + 4 * h);
 }
@@ -128,7 +131,13 @@ static int __stdcall fake_ReadFile(uint32_t h, uint8_t* buf, uint32_t n, uint32_
     int k = fs_handle(h);
     if (got) *got = 0;
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (k < -1) return 1;
+    if (k < -1) {                                   // the console: a short line per read
+        static const char line[] = "ab\r\ncd";
+        uint32_t c = n < 6 ? n : 6;
+        memcpy(buf, line, c);
+        if (got) *got = c;
+        return 1;
+    }
     FuzzFs::Handle& hd = g_fs.handles[k];
     if (!(hd.access & 2)) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }
     FuzzFs::File& f = g_fs.files[hd.file];
@@ -153,7 +162,8 @@ static int __stdcall fake_WriteFile(uint32_t h, const uint8_t* buf, uint32_t n, 
     hd.pos += c;
     if (hd.pos > f.size) f.size = hd.pos > cap ? cap : hd.pos;
     if (put) *put = c;
-    if (c < n) { g_fs.last_error = ERROR_DISK_FULL; return 0; }
+    // full: files 1, 3 and 5 take what fits and say so (as a pipe can), the others fail like a disk
+    if (c < n && !(hd.file & 1)) { g_fs.last_error = ERROR_DISK_FULL; return 0; }
     return 1;
 }
 static uint32_t __stdcall fake_SetFilePointer(uint32_t h, int32_t lo, int32_t* hi, uint32_t method) {
@@ -239,6 +249,10 @@ uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t eb
     uint32_t r = watcall(find(name)->addr, eax, edx, ebx, ecx);
     if (trace) fprintf(stderr, " = 0x%x\n", r);
     return r;
+}
+
+uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args) {
+    return cdecl_call(find(name)->addr, n, args);
 }
 
 static bool map_exe(const char* path) {

@@ -56,5 +56,6 @@ void fuzz_fs_regions(FuzzCase& c);
 uint32_t fuzz_fs_std_handle(int n);
 const FuzzFs& fuzz_fs();
 uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0);
+uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
 
 #define G(type, addr) (*(type*)(addr))
