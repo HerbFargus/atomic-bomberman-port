@@ -54,6 +54,10 @@ def analyse(entry, end):
         if x.mnemonic in ('xor', 'sub') and len(x.operands) == 2 and x.operands[0].type == X86_OP_REG and \
                 x.operands[1].type == X86_OP_REG and x.operands[0].reg == x.operands[1].reg:
             r = set()
+        # a call passes on every argument register not yet saved or written (vsprintf hands EDX and EBX
+        # straight to the formatter): counted as read -- an extra argument is harmless, a missing one isn't
+        if x.mnemonic == 'call':
+            r = r | {reg for reg in ARGS if reg not in saved}
         for reg in ARGS:
             if reg in first: continue
             if reg in r: first[reg] = 'r'

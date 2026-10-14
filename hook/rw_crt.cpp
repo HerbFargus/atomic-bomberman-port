@@ -136,13 +136,13 @@ int toupper_(int c) { return c > 0x60 && c < 0x7b ? c - 0x20 : c; }
 
 // The runtime keeps the random state per thread; the game's main thread is the only one that draws.
 int rand_() {
-    uint32_t* x = (uint32_t*)game::__get_rand_state(0);
+    uint32_t* x = (uint32_t*)watcall(game::__get_rand_state_addr);
     if (!x) return 0;
     *x = *x * 1103515245u + 12345u;
     return (int)((*x >> 16) & 0x7fff);
 }
 void srand_(uint32_t seed) {
-    uint32_t* x = (uint32_t*)game::__get_rand_state(0);
+    uint32_t* x = (uint32_t*)watcall(game::__get_rand_state_addr);
     if (x) *x = seed;
 }
 

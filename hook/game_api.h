@@ -12,9 +12,9 @@ constexpr uint32_t campaign_free_list_addr = 0x401010;
 inline uint32_t campaign_free_list() { return watcall(campaign_free_list_addr); }
 
 // atexit handler: frees the campaign table
-// 40104c: 0 register argument(s)
+// 40104c: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t campaign_shutdown_addr = 0x40104c;
-inline uint32_t campaign_shutdown() { return watcall(campaign_shutdown_addr); }
+inline uint32_t campaign_shutdown(uint32_t eax) { return watcall(campaign_shutdown_addr, eax); }
 
 // registers campaign_shutdown with the exit list
 // 401066: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -27,14 +27,14 @@ constexpr uint32_t campaign_load_addr = 0x401085;
 inline uint32_t campaign_load(uint32_t eax) { return watcall(campaign_load_addr, eax); }
 
 // leaves campaign mode: stops aliens, stage index = -1
-// 401312: 0 register argument(s)
+// 401312: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t campaign_end_addr = 0x401312;
-inline uint32_t campaign_end() { return watcall(campaign_end_addr); }
+inline uint32_t campaign_end(uint32_t eax) { return watcall(campaign_end_addr, eax); }
 
 // advance stage: load its scheme+field, show stage message, shuffle starts; done -> state 10
-// 40133f: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 40133f: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t campaign_next_stage_addr = 0x40133f;
-inline uint32_t campaign_next_stage() { return watcall(campaign_next_stage_addr); }
+inline uint32_t campaign_next_stage(uint32_t eax) { return watcall(campaign_next_stage_addr, eax); }
 
 // resets players, adds the stage's AI opponents, respawns ghosts and rovers
 // 40151b: 0 register argument(s)
@@ -87,9 +87,9 @@ constexpr uint32_t aliens_stop_addr = 0x40197f;
 inline uint32_t aliens_stop() { return watcall(aliens_stop_addr); }
 
 // clear all aliens, alien count = 1, clear timer = 0
-// 401994: 0 register argument(s)
+// 401994: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t aliens_reset_addr = 0x401994;
-inline uint32_t aliens_reset() { return watcall(aliens_reset_addr); }
+inline uint32_t aliens_reset(uint32_t eax) { return watcall(aliens_reset_addr, eax); }
 
 // alloc an alien on a random non-solid cell clear of players (200 tries)
 // 4019c2: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -177,9 +177,9 @@ constexpr uint32_t editor_edit_scheme_addr = 0x4028d2;
 inline uint32_t editor_edit_scheme(uint32_t eax) { return watcall(editor_edit_scheme_addr, eax); }
 
 // scheme editor menu: 1 edit existing, 2 new, Esc/Q quit
-// 403184: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 403184: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t editor_menu_addr = 0x403184;
-inline uint32_t editor_menu() { return watcall(editor_menu_addr); }
+inline uint32_t editor_menu(uint32_t eax) { return watcall(editor_menu_addr, eax); }
 
 // runs the editor menu with team play turned off (main-menu secret)
 // 40330e: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -267,9 +267,9 @@ constexpr uint32_t scheme_set_default_addr = 0x4049c0;
 inline uint32_t scheme_set_default() { return watcall(scheme_set_default_addr); }
 
 // default scheme then empty rows: 'All Clear', density 100
-// 404b76: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 404b76: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t scheme_set_all_clear_addr = 0x404b76;
-inline uint32_t scheme_set_all_clear() { return watcall(scheme_set_all_clear_addr); }
+inline uint32_t scheme_set_all_clear(uint32_t eax) { return watcall(scheme_set_all_clear_addr, eax); }
 
 // reads a .SCH file's -N name into a static buffer
 // 404be9: 1 register argument(s)
@@ -382,9 +382,9 @@ constexpr uint32_t options_draw_field_preview_addr = 0x406aa3;
 inline uint32_t options_draw_field_preview() { return watcall(options_draw_field_preview_addr); }
 
 // pre-match screen: choose field and wins needed; mirrors the host's choice on clients
-// 406dde: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 406dde: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t options_match_setup_addr = 0x406dde;
-inline uint32_t options_match_setup() { return watcall(options_match_setup_addr); }
+inline uint32_t options_match_setup(uint32_t eax) { return watcall(options_match_setup_addr, eax); }
 
 // text dialog to edit the network node name
 // 4074dc: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -422,9 +422,9 @@ constexpr uint32_t options_wait_key_addr = 0x407ad9;
 inline uint32_t options_wait_key(uint32_t eax) { return watcall(options_wait_key_addr, eax); }
 
 // redefine the 2 x 6 keyboard keys; button 999 restores defaults
-// 407b9d: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 407b9d: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t options_keyboard_config_addr = 0x407b9d;
-inline uint32_t options_keyboard_config() { return watcall(options_keyboard_config_addr); }
+inline uint32_t options_keyboard_config(uint32_t eax) { return watcall(options_keyboard_config_addr, eax); }
 
 // picker for the network protocol (0..3)
 // 407f4f: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -432,14 +432,14 @@ constexpr uint32_t options_choose_protocol_addr = 0x407f4f;
 inline uint32_t options_choose_protocol() { return watcall(options_choose_protocol_addr); }
 
 // confirm and toggle the small-memory option
-// 407fee: 0 register argument(s)
+// 407fee: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t options_toggle_memory_addr = 0x407fee;
-inline uint32_t options_toggle_memory() { return watcall(options_toggle_memory_addr); }
+inline uint32_t options_toggle_memory(uint32_t eax) { return watcall(options_toggle_memory_addr, eax); }
 
 // main options menu: 19 settings, toggled with Enter/Left/Right
-// 4080dc: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 4080dc: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t options_menu_addr = 0x4080dc;
-inline uint32_t options_menu() { return watcall(options_menu_addr); }
+inline uint32_t options_menu(uint32_t eax) { return watcall(options_menu_addr, eax); }
 
 // writes a value into the column-major search grid (0x45e0e4, 20 rows per column)
 // 40902a: 3 register argument(s)
@@ -657,9 +657,9 @@ constexpr uint32_t net1_is_our_session_addr = 0x40c497;
 inline uint32_t net1_is_our_session(uint32_t eax) { return watcall(net1_is_our_session_addr, eax); }
 
 // atexit: frees queues and name buffers, saves node name, writes critlog.txt
-// 40c4db: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 40c4db: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t net1_shutdown_addr = 0x40c4db;
-inline uint32_t net1_shutdown() { return watcall(net1_shutdown_addr); }
+inline uint32_t net1_shutdown(uint32_t eax) { return watcall(net1_shutdown_addr, eax); }
 
 // debug: dumps traffic history to netstats.txt
 // 40c678: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -697,9 +697,9 @@ constexpr uint32_t net1_clear_out_packet_addr = 0x40cc87;
 inline uint32_t net1_clear_out_packet() { return watcall(net1_clear_out_packet_addr); }
 
 // sends the outgoing packet through the driver and clears it
-// 40ccc1: 0 register argument(s)
+// 40ccc1: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t net1_flush_addr = 0x40ccc1;
-inline uint32_t net1_flush() { return watcall(net1_flush_addr); }
+inline uint32_t net1_flush(uint32_t eax) { return watcall(net1_flush_addr, eax); }
 
 // adds a typed message to the outgoing packet, flushing when full; updates header
 // 40cd1c: 3 register argument(s); Ghidra guessed 2 reg + 0 stack
@@ -1387,9 +1387,9 @@ constexpr uint32_t menu_queue_key_addr = 0x410401;
 inline uint32_t menu_queue_key(uint32_t eax) { return watcall(menu_queue_key_addr, eax); }
 
 // flush GNW input and the replay key queue
-// 41043c: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 41043c: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t menu_flush_input_addr = 0x41043c;
-inline uint32_t menu_flush_input() { return watcall(menu_flush_input_addr); }
+inline uint32_t menu_flush_input(uint32_t eax) { return watcall(menu_flush_input_addr, eax); }
 
 // match clock: limit from VALUELST 100 + 1
 // 410465: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -1402,9 +1402,9 @@ constexpr uint32_t clock_set_limit_addr = 0x410494;
 inline uint32_t clock_set_limit(uint32_t eax) { return watcall(clock_set_limit_addr, eax); }
 
 // stop the clock, zero elapsed, remaining = limit
-// 4104c2: 0 register argument(s)
+// 4104c2: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t clock_reset_addr = 0x4104c2;
-inline uint32_t clock_reset() { return watcall(clock_reset_addr); }
+inline uint32_t clock_reset(uint32_t eax) { return watcall(clock_reset_addr, eax); }
 
 // start the clock (records timeGetTime)
 // 4104f0: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -1512,9 +1512,9 @@ constexpr uint32_t misc_free_values_messages_addr = 0x41271f;
 inline uint32_t misc_free_values_messages() { return watcall(misc_free_values_messages_addr); }
 
 // load VALUELST and messages, read env KWD, register the free
-// 4127ff: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 4127ff: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t misc_init_addr = 0x4127ff;
-inline uint32_t misc_init() { return watcall(misc_init_addr); }
+inline uint32_t misc_init(uint32_t eax) { return watcall(misc_init_addr, eax); }
 
 // debug 'clue: %s' message (opens the debug log on first use)
 // 41284a: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -1532,9 +1532,9 @@ constexpr uint32_t misc_fatal_exit_addr = 0x4128c9;
 inline uint32_t misc_fatal_exit(uint32_t eax) { return watcall(misc_fatal_exit_addr, eax); }
 
 // yes/no quit box (msg 10); on yes plays the exit tune and quits
-// 412987: 0 register argument(s)
+// 412987: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t misc_confirm_quit_addr = 0x412987;
-inline uint32_t misc_confirm_quit() { return watcall(misc_confirm_quit_addr); }
+inline uint32_t misc_confirm_quit(uint32_t eax) { return watcall(misc_confirm_quit_addr, eax); }
 
 // lowercase a string in place
 // 4129fb: 1 register argument(s)
@@ -1807,9 +1807,9 @@ constexpr uint32_t graf_flush_queue_addr = 0x415b22;
 inline uint32_t graf_flush_queue() { return watcall(graf_flush_queue_addr); }
 
 // flush the draw queue and refresh the main window
-// 415c1f: 0 register argument(s)
+// 415c1f: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t graf_present_addr = 0x415c1f;
-inline uint32_t graf_present() { return watcall(graf_present_addr); }
+inline uint32_t graf_present(uint32_t eax) { return watcall(graf_present_addr, eax); }
 
 // set the palette at 0x46059c
 // 415c49: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -1917,9 +1917,9 @@ constexpr uint32_t graf_remap_window_close_addr = 0x416591;
 inline uint32_t graf_remap_window_close() { return watcall(graf_remap_window_close_addr); }
 
 // toggles the remap debug window open/closed
-// 4165d2: 0 register argument(s)
+// 4165d2: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t graf_remap_window_toggle_addr = 0x4165d2;
-inline uint32_t graf_remap_window_toggle() { return watcall(graf_remap_window_toggle_addr); }
+inline uint32_t graf_remap_window_toggle(uint32_t eax) { return watcall(graf_remap_window_toggle_addr, eax); }
 
 // loads the arena background image into 0x460bc0; fatal if size != field w/h (0x464a70/0x464a6c)
 // 4165fc: 1 register argument(s)
@@ -2235,9 +2235,9 @@ constexpr uint32_t soundInit_addr = 0x418ff7;
 inline uint32_t soundInit(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0) { const uint32_t args[1] = {s0}; return watcall_stack(soundInit_addr, 1, args, eax, edx, ebx, ecx); }
 
 // deletes all sounds, frees fade list, releases DirectSound buffers/object = fallout2-ce soundExit
-// 419512: 0 register argument(s)
+// 419512: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t sound_exit_addr = 0x419512;
-inline uint32_t sound_exit() { return watcall(sound_exit_addr); }
+inline uint32_t sound_exit(uint32_t eax) { return watcall(sound_exit_addr, eax); }
 
 // allocates and initialises a Sound (0x94 bytes, WAVEFORMAT), links it = fallout2-ce soundAllocate
 // 4195bc: 2 register argument(s)
@@ -2535,9 +2535,9 @@ constexpr uint32_t sound_continue_all_addr = 0x41b919;
 inline uint32_t sound_continue_all() { return watcall(sound_continue_all_addr); }
 
 // per-frame sound service (wraps sound_continue_all)
-// 41b961: 0 register argument(s)
+// 41b961: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t sound_update_addr = 0x41b961;
-inline uint32_t sound_update() { return watcall(sound_update_addr); }
+inline uint32_t sound_update(uint32_t eax) { return watcall(sound_update_addr, eax); }
 
 // overrides the default IO procs (non-null args) = fallout2-ce soundSetDefaultFileIO
 // 41b97b: 4 register argument(s), 12 stack bytes (callee pops)
@@ -2820,9 +2820,9 @@ constexpr uint32_t you_free_addr = 0x421319;
 inline uint32_t you_free() { return watcall(you_free_addr); }
 
 // allocates per-player tables, sets default teams (n&1), effect table, registers you_free
-// 4213e0: 0 register argument(s)
+// 4213e0: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t you_init_addr = 0x4213e0;
-inline uint32_t you_init() { return watcall(you_init_addr); }
+inline uint32_t you_init(uint32_t eax) { return watcall(you_init_addr, eax); }
 
 // per-round player reset: spawn cells, state, speed, starting powerups (VALUELST 0x32+n), cure
 // 4214bc: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -3545,9 +3545,9 @@ constexpr uint32_t tunes_cull_series_addr = 0x427f1b;
 inline uint32_t tunes_cull_series(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(tunes_cull_series_addr, eax, edx, ebx); }
 
 // loads SOUNDLST.RES into the id->file table; dup/unref checks; culls series in low memory
-// 42814b: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 42814b: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t tunes_load_list_addr = 0x42814b;
-inline uint32_t tunes_load_list() { return watcall(tunes_load_list_addr); }
+inline uint32_t tunes_load_list(uint32_t eax) { return watcall(tunes_load_list_addr, eax); }
 
 // loads every sound of a series into the cache
 // 42876b: 1 register argument(s)
@@ -3575,14 +3575,14 @@ constexpr uint32_t tunes_reload_list_addr = 0x428aef;
 inline uint32_t tunes_reload_list() { return watcall(tunes_reload_list_addr); }
 
 // wrapper for tunes_reload_list
-// 428b97: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 428b97: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t tunes_reload_list_2_addr = 0x428b97;
-inline uint32_t tunes_reload_list_2() { return watcall(tunes_reload_list_2_addr); }
+inline uint32_t tunes_reload_list_2(uint32_t eax) { return watcall(tunes_reload_list_2_addr, eax); }
 
 // wrapper for tunes_reload_list
-// 428bb1: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 428bb1: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t tunes_reload_list_3_addr = 0x428bb1;
-inline uint32_t tunes_reload_list_3() { return watcall(tunes_reload_list_3_addr); }
+inline uint32_t tunes_reload_list_3(uint32_t eax) { return watcall(tunes_reload_list_3_addr, eax); }
 
 // bytes used by the sound cache (463078)
 // 428bcb: 0 register argument(s)
@@ -3690,9 +3690,9 @@ constexpr uint32_t misc_draw_watermark_addr = 0x429f1a;
 inline uint32_t misc_draw_watermark() { return watcall(misc_draw_watermark_addr); }
 
 // forces the frame counter to 0x40 and draws the watermark (splash screens)
-// 429ff1: 0 register argument(s)
+// 429ff1: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t misc_draw_watermark_now_addr = 0x429ff1;
-inline uint32_t misc_draw_watermark_now() { return watcall(misc_draw_watermark_now_addr); }
+inline uint32_t misc_draw_watermark_now(uint32_t eax) { return watcall(misc_draw_watermark_now_addr, eax); }
 
 // once: pauses and shows The server seems to have bailed out on this game!
 // 42a015: 0 register argument(s)
@@ -3750,9 +3750,9 @@ constexpr uint32_t misc_noop_addr = 0x42be0b;
 inline uint32_t misc_noop() { return watcall(misc_noop_addr); }
 
 // init, intro, main menu, exit
-// 42be22: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 42be22: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t game_main_addr = 0x42be22;
-inline uint32_t game_main() { return watcall(game_main_addr); }
+inline uint32_t game_main(uint32_t eax) { return watcall(game_main_addr, eax); }
 
 // registers gnw_debug_exit with atexit (= fallout2-ce _GNW_debug_init)
 // 42be50: 0 register argument(s)
@@ -3760,9 +3760,9 @@ constexpr uint32_t gnw_debug_init_addr = 0x42be50;
 inline uint32_t gnw_debug_init() { return watcall(gnw_debug_init_addr); }
 
 // debug output to the mono adapter (= fallout2-ce debugRegisterMono)
-// 42be5c: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 42be5c: 2 register argument(s)
 constexpr uint32_t gnw_debug_register_mono_addr = 0x42be5c;
-inline uint32_t gnw_debug_register_mono() { return watcall(gnw_debug_register_mono_addr); }
+inline uint32_t gnw_debug_register_mono(uint32_t eax, uint32_t edx) { return watcall(gnw_debug_register_mono_addr, eax, edx); }
 
 // debug output to a log file opened wt/at (= fallout2-ce debugRegisterLog)
 // 42be98: 2 register argument(s)
@@ -3889,9 +3889,9 @@ constexpr uint32_t gnw_set_mix_tables_addr = 0x42c9e4;
 inline uint32_t gnw_set_mix_tables() { return watcall(gnw_set_mix_tables_addr); }
 
 // loads COLOR.PAL (palette + RGB555 lookup) and rebuilds tables (= fallout2-ce colorPaletteLoad)
-// 42c9fc: 0 register argument(s)
+// 42c9fc: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_color_palette_load_addr = 0x42c9fc;
-inline uint32_t gnw_color_palette_load() { return watcall(gnw_color_palette_load_addr); }
+inline uint32_t gnw_color_palette_load(uint32_t eax) { return watcall(gnw_color_palette_load_addr, eax); }
 
 // reads one colour palette entry from 45c000 (6-bit RGB)
 // 42cc38: 4 register argument(s)
@@ -3949,9 +3949,9 @@ constexpr uint32_t gnw_color_inv_maxfill_addr = 0x42d918;
 inline uint32_t gnw_color_inv_maxfill(uint32_t eax, uint32_t edx) { return watcall(gnw_color_inv_maxfill_addr, eax, edx); }
 
 // pushes palette + tables (16 deep) (= fallout2-ce colorPushColorPalette)
-// 42d93c: 0 register argument(s)
+// 42d93c: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_color_push_palette_addr = 0x42d93c;
-inline uint32_t gnw_color_push_palette() { return watcall(gnw_color_push_palette_addr); }
+inline uint32_t gnw_color_push_palette(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_color_push_palette_addr, eax, edx, ebx); }
 
 // pops palette + tables and rebuilds (= fallout2-ce colorPopColorPalette)
 // 42d9f4: 0 register argument(s)
@@ -4074,9 +4074,9 @@ constexpr uint32_t gnw_intr_init_addr = 0x4308ac;
 inline uint32_t gnw_intr_init() { return watcall(gnw_intr_init_addr); }
 
 // remove tm_watch_msgs ticker and kill all timed messages (= fallout2-ce _GNW_intr_exit)
-// 430964: 0 register argument(s)
+// 430964: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_intr_exit_addr = 0x430964;
-inline uint32_t gnw_intr_exit() { return watcall(gnw_intr_exit_addr); }
+inline uint32_t gnw_intr_exit(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_intr_exit_addr, eax, edx, ebx, ecx); }
 
 // pop up a self-closing, clickable message window (= fallout2-ce win_timed_msg)
 // 430988: 2 register argument(s)
@@ -4084,9 +4084,9 @@ constexpr uint32_t gnw_win_timed_msg_addr = 0x430988;
 inline uint32_t gnw_win_timed_msg(uint32_t eax, uint32_t edx) { return watcall(gnw_win_timed_msg_addr, eax, edx); }
 
 // ticker: close timed messages older than the timeout (= fallout2-ce tm_watch_msgs)
-// 430b28: 0 register argument(s)
+// 430b28: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_tm_watch_msgs_addr = 0x430b28;
-inline uint32_t gnw_tm_watch_msgs() { return watcall(gnw_tm_watch_msgs_addr); }
+inline uint32_t gnw_tm_watch_msgs(uint32_t eax, uint32_t edx) { return watcall(gnw_tm_watch_msgs_addr, eax, edx); }
 
 // close the oldest timed message (= fallout2-ce tm_kill_msg)
 // 430b7c: 0 register argument(s)
@@ -4109,14 +4109,14 @@ constexpr uint32_t gnw_tm_index_active_addr = 0x430d28;
 inline uint32_t gnw_tm_index_active(uint32_t eax) { return watcall(gnw_tm_index_active_addr, eax); }
 
 // init mouse: default cursor, DirectInput mouse, centre position (= fallout2-ce mouseInit)
-// 430d70: 0 register argument(s)
+// 430d70: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_mouse_init_addr = 0x430d70;
-inline uint32_t gnw_mouse_init() { return watcall(gnw_mouse_init_addr); }
+inline uint32_t gnw_mouse_init(uint32_t eax) { return watcall(gnw_mouse_init_addr, eax); }
 
 // release mouse device, free cursor buffer and anim ticker (= fallout2-ce mouseFree)
-// 430e08: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 430e08: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t gnw_mouse_exit_addr = 0x430e08;
-inline uint32_t gnw_mouse_exit() { return watcall(gnw_mouse_exit_addr); }
+inline uint32_t gnw_mouse_exit(uint32_t eax) { return watcall(gnw_mouse_exit_addr, eax); }
 
 // map the 8x8 default arrow's 0/1/15 values to palette colours (= fallout2-ce mousePrepareDefaultCursor)
 // 430e4c: 0 register argument(s)
@@ -4154,9 +4154,9 @@ constexpr uint32_t gnw_mouse_show_addr = 0x431178;
 inline uint32_t gnw_mouse_show() { return watcall(gnw_mouse_show_addr); }
 
 // hide the cursor and refresh the area under it (= fallout2-ce mouseHideCursor)
-// 431360: 0 register argument(s)
+// 431360: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_mouse_hide_addr = 0x431360;
-inline uint32_t gnw_mouse_hide() { return watcall(gnw_mouse_hide_addr); }
+inline uint32_t gnw_mouse_hide(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_mouse_hide_addr, eax, edx, ebx); }
 
 // read the mouse, scale by sensitivity, move the cursor
 // 4313c8: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -4229,9 +4229,9 @@ constexpr uint32_t gnw_mouse_enable_addr = 0x431a4c;
 inline uint32_t gnw_mouse_enable() { return watcall(gnw_mouse_enable_addr); }
 
 // ms since the mouse went idle while visible and enabled, else 0
-// 431a98: 0 register argument(s)
+// 431a98: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_mouse_elapsed_time_addr = 0x431a98;
-inline uint32_t gnw_mouse_elapsed_time() { return watcall(gnw_mouse_elapsed_time_addr); }
+inline uint32_t gnw_mouse_elapsed_time(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_mouse_elapsed_time_addr, eax, edx, ebx, ecx); }
 
 // clear the mouse idling flag 0x45c350
 // 431ad8: 0 register argument(s)
@@ -4434,14 +4434,14 @@ constexpr uint32_t gnw_button_press_and_release_addr = 0x4339fc;
 inline uint32_t gnw_button_press_and_release(uint32_t eax) { return watcall(gnw_button_press_and_release_addr, eax); }
 
 // FCOS, reducing the argument with FPREM until in range
-// 433ac0: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 433ac0: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t x87_fcos_reduce_addr = 0x433ac0;
-inline uint32_t x87_fcos_reduce() { return watcall(x87_fcos_reduce_addr); }
+inline uint32_t x87_fcos_reduce(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(x87_fcos_reduce_addr, eax, edx, ebx, ecx); }
 
 // FSIN, reducing the argument with FPREM until in range
-// 433aca: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 433aca: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t x87_fsin_reduce_addr = 0x433aca;
-inline uint32_t x87_fsin_reduce() { return watcall(x87_fsin_reduce_addr); }
+inline uint32_t x87_fsin_reduce(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(x87_fsin_reduce_addr, eax, edx, ebx, ecx); }
 
 // spin on the FPU status C2 (partial-remainder) bit
 // 433ad4: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -4563,24 +4563,24 @@ constexpr uint32_t gnw_kb_map_ascii_english_us_addr = 0x435ec8;
 inline uint32_t gnw_kb_map_ascii_english_us() { return watcall(gnw_kb_map_ascii_english_us_addr); }
 
 // build French key table (= fallout2-ce keyboardBuildFrenchConfiguration)
-// 438500: 0 register argument(s)
+// 438500: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_kb_map_ascii_french_addr = 0x438500;
-inline uint32_t gnw_kb_map_ascii_french() { return watcall(gnw_kb_map_ascii_french_addr); }
+inline uint32_t gnw_kb_map_ascii_french(uint32_t eax) { return watcall(gnw_kb_map_ascii_french_addr, eax); }
 
 // build German key table (= fallout2-ce keyboardBuildGermanConfiguration)
-// 438c6c: 0 register argument(s)
+// 438c6c: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_kb_map_ascii_german_addr = 0x438c6c;
-inline uint32_t gnw_kb_map_ascii_german() { return watcall(gnw_kb_map_ascii_german_addr); }
+inline uint32_t gnw_kb_map_ascii_german(uint32_t eax) { return watcall(gnw_kb_map_ascii_german_addr, eax); }
 
 // build Italian key table (= fallout2-ce keyboardBuildItalianConfiguration)
-// 4395f8: 0 register argument(s)
+// 4395f8: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_kb_map_ascii_italian_addr = 0x4395f8;
-inline uint32_t gnw_kb_map_ascii_italian() { return watcall(gnw_kb_map_ascii_italian_addr); }
+inline uint32_t gnw_kb_map_ascii_italian(uint32_t eax) { return watcall(gnw_kb_map_ascii_italian_addr, eax); }
 
 // build Spanish key table (= fallout2-ce keyboardBuildSpanishConfiguration)
-// 439c34: 0 register argument(s)
+// 439c34: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_kb_map_ascii_spanish_addr = 0x439c34;
-inline uint32_t gnw_kb_map_ascii_spanish() { return watcall(gnw_kb_map_ascii_spanish_addr); }
+inline uint32_t gnw_kb_map_ascii_spanish(uint32_t eax) { return watcall(gnw_kb_map_ascii_spanish_addr, eax); }
 
 // read Caps/Num/Scroll lock via GetKeyState (= fallout2-ce _kb_init_lock_status)
 // 43a288: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -4623,9 +4623,9 @@ constexpr uint32_t gnw_get_input_position_addr = 0x43a558;
 inline uint32_t gnw_get_input_position(uint32_t eax, uint32_t edx) { return watcall(gnw_get_input_position_addr, eax, edx); }
 
 // runs the background ticker list
-// 43a56c: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 43a56c: 4 register argument(s)
 constexpr uint32_t gnw_run_tickers_addr = 0x43a56c;
-inline uint32_t gnw_run_tickers(uint32_t eax) { return watcall(gnw_run_tickers_addr, eax); }
+inline uint32_t gnw_run_tickers(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_run_tickers_addr, eax, edx, ebx, ecx); }
 
 // queue an input code with mouse pos; handles pause/screendump keys (= fallout2-ce enqueueInputEvent)
 // 43a594: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -4693,9 +4693,9 @@ constexpr uint32_t gnw_default_screendump_addr = 0x43a9d0;
 inline uint32_t gnw_default_screendump(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_default_screendump_addr, eax, edx, ebx, ecx); }
 
 // timeGetTime
-// 43acf8: 0 register argument(s)
+// 43acf8: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_get_time_addr = 0x43acf8;
-inline uint32_t gnw_get_time() { return watcall(gnw_get_time_addr); }
+inline uint32_t gnw_get_time(uint32_t eax) { return watcall(gnw_get_time_addr, eax); }
 
 // wait N ms, running the tickers
 // 43ad04: 1 register argument(s)
@@ -4763,9 +4763,9 @@ constexpr uint32_t gnw_keyboard_event_addr = 0x43b700;
 inline uint32_t gnw_keyboard_event(uint32_t eax) { return watcall(gnw_keyboard_event_addr, eax); }
 
 // loop pumping messages while the window isn't active (0x45c4e0 == 0)
-// 43b7d8: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 43b7d8: 4 register argument(s)
 constexpr uint32_t gnw_wait_while_inactive_addr = 0x43b7d8;
-inline uint32_t gnw_wait_while_inactive() { return watcall(gnw_wait_while_inactive_addr); }
+inline uint32_t gnw_wait_while_inactive(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_wait_while_inactive_addr, eax, edx, ebx, ecx); }
 
 // activate network driver N into a 0x3c driver struct (returns 3 if already open)
 // 43b81d: 2 register argument(s)
@@ -4818,14 +4818,14 @@ constexpr uint32_t ipx_close_addr = 0x43bb4f;
 inline uint32_t ipx_close(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(ipx_close_addr, eax, edx, ebx, ecx); }
 
 // sendto: a 6-byte header (sequence, length) and up to 512 bytes, to a node or broadcast
-// 43bb83: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 43bb83: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t ipx_send_addr = 0x43bb83;
-inline uint32_t ipx_send(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(ipx_send_addr, eax, edx, ebx); }
+inline uint32_t ipx_send(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(ipx_send_addr, eax, edx, ebx, ecx); }
 
 // take the next packet from the receive ring
-// 43bcaf: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 43bcaf: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t ipx_receive_addr = 0x43bcaf;
-inline uint32_t ipx_receive(uint32_t eax, uint32_t edx) { return watcall(ipx_receive_addr, eax, edx); }
+inline uint32_t ipx_receive(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(ipx_receive_addr, eax, edx, ebx); }
 
 // IPX driver table entry 6 (between receive and get_address)
 // 43bd8a: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -4868,9 +4868,9 @@ constexpr uint32_t gnw_win_reinit_addr = 0x43c4b4;
 inline uint32_t gnw_win_reinit(uint32_t eax) { return watcall(gnw_win_reinit_addr, eax); }
 
 // window manager exit: free windows, video, input, fonts, colours (= fallout2-ce windowManagerExit)
-// 43c668: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 43c668: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
 constexpr uint32_t gnw_win_exit_addr = 0x43c668;
-inline uint32_t gnw_win_exit() { return watcall(gnw_win_exit_addr); }
+inline uint32_t gnw_win_exit(uint32_t eax) { return watcall(gnw_win_exit_addr, eax); }
 
 // create a window (max 50) with buffer, colour or texture fill (= fallout2-ce windowCreate)
 // 43c734: 4 register argument(s), 8 stack bytes (callee pops)
@@ -4968,9 +4968,9 @@ constexpr uint32_t gnw_win_refresh_addr = 0x43d4d0;
 inline uint32_t gnw_win_refresh(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_win_refresh_addr, eax, edx, ebx); }
 
 // redraw every window intersecting a screen rect = fallout2-ce windowRefreshAll (win_refresh_all)
-// 43da90: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 43da90: 1 register argument(s)
 constexpr uint32_t gnw_window_refresh_all_addr = 0x43da90;
-inline uint32_t gnw_window_refresh_all() { return watcall(gnw_window_refresh_all_addr); }
+inline uint32_t gnw_window_refresh_all(uint32_t eax) { return watcall(gnw_window_refresh_all_addr, eax); }
 
 // subtract rects of higher windows (and the cursor) from a rect list = fallout2-ce _win_clip
 // 43daa4: 3 register argument(s)
@@ -4998,9 +4998,9 @@ constexpr uint32_t gnw_window_get_window_addr = 0x43dd7c;
 inline uint32_t gnw_window_get_window(uint32_t eax) { return watcall(gnw_window_get_window_addr, eax); }
 
 // window pixel buffer (+0x2c) = fallout2-ce windowGetBuffer
-// 43dda4: 1 register argument(s)
+// 43dda4: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t gnw_window_get_buffer_addr = 0x43dda4;
-inline uint32_t gnw_window_get_buffer(uint32_t eax) { return watcall(gnw_window_get_buffer_addr, eax); }
+inline uint32_t gnw_window_get_buffer(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_window_get_buffer_addr, eax, edx, ebx, ecx); }
 
 // topmost window id containing x,y = fallout2-ce windowGetAtPoint (win_get_top_win)
 // 43ddc0: 2 register argument(s)
@@ -5008,19 +5008,19 @@ constexpr uint32_t gnw_window_get_at_point_addr = 0x43ddc0;
 inline uint32_t gnw_window_get_at_point(uint32_t eax, uint32_t edx) { return watcall(gnw_window_get_at_point_addr, eax, edx); }
 
 // window width (+0x18) or -1 = fallout2-ce windowGetWidth
-// 43de0c: 1 register argument(s)
+// 43de0c: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t gnw_window_get_width_addr = 0x43de0c;
-inline uint32_t gnw_window_get_width(uint32_t eax) { return watcall(gnw_window_get_width_addr, eax); }
+inline uint32_t gnw_window_get_width(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_window_get_width_addr, eax, edx, ebx, ecx); }
 
 // window height (+0x1c) or -1 = fallout2-ce windowGetHeight
-// 43de28: 1 register argument(s)
+// 43de28: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t gnw_window_get_height_addr = 0x43de28;
-inline uint32_t gnw_window_get_height(uint32_t eax) { return watcall(gnw_window_get_height_addr, eax); }
+inline uint32_t gnw_window_get_height(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_window_get_height_addr, eax, edx, ebx, ecx); }
 
 // copy a window's screen rect = fallout2-ce windowGetRect
-// 43de44: 2 register argument(s)
+// 43de44: 4 register argument(s); Ghidra guessed 2 reg + 0 stack
 constexpr uint32_t gnw_window_get_rect_addr = 0x43de44;
-inline uint32_t gnw_window_get_rect(uint32_t eax, uint32_t edx) { return watcall(gnw_window_get_rect_addr, eax, edx); }
+inline uint32_t gnw_window_get_rect(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_window_get_rect_addr, eax, edx, ebx, ecx); }
 
 // top-down button hit test of all windows, stops at modal = fallout2-ce _win_check_all_buttons
 // 43de70: 0 register argument(s)
@@ -5053,9 +5053,9 @@ constexpr uint32_t gnw_db_fopen_flags_addr = 0x43e668;
 inline uint32_t gnw_db_fopen_flags(uint32_t eax, uint32_t edx) { return watcall(gnw_db_fopen_flags_addr, eax, edx); }
 
 // db_fread(buf,1,count,stream) wrapper
-// 43e6dc: 2 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 43e6dc: 3 register argument(s)
 constexpr uint32_t gnw_db_read_addr = 0x43e6dc;
-inline uint32_t gnw_db_read(uint32_t eax, uint32_t edx) { return watcall(gnw_db_read_addr, eax, edx); }
+inline uint32_t gnw_db_read(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_read_addr, eax, edx, ebx); }
 
 // arrow cursor + MessageBox(MB_ICONHAND) = fallout2-ce showMesageBox
 // 43e6f4: 1 register argument(s)
@@ -5063,9 +5063,9 @@ constexpr uint32_t gnw_show_message_box_addr = 0x43e6f4;
 inline uint32_t gnw_show_message_box(uint32_t eax) { return watcall(gnw_show_message_box_addr, eax); }
 
 // open a database (DAT file + patches path, optional hash table); first becomes current = fallout1 db_init
-// 43e750: 3 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 43e750: 4 register argument(s)
 constexpr uint32_t gnw_db_init_addr = 0x43e750;
-inline uint32_t gnw_db_init(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_init_addr, eax, edx, ebx); }
+inline uint32_t gnw_db_init(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_init_addr, eax, edx, ebx, ecx); }
 
 // make a database handle current (0x45c48c) = fallout1 db_select
 // 43e7d0: 1 register argument(s)
@@ -5283,19 +5283,19 @@ constexpr uint32_t gnw_db_free_file_list_addr = 0x440d04;
 inline uint32_t gnw_db_free_file_list(uint32_t eax, uint32_t edx) { return watcall(gnw_db_free_file_list_addr, eax, edx); }
 
 // assoc-array loader: 16-byte dir entry from raw FILE* = fallout1 db_assoc_load_dir_entry
-// 440d40: 3 register argument(s)
+// 440d40: 4 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t gnw_db_assoc_load_dir_entry_addr = 0x440d40;
-inline uint32_t gnw_db_assoc_load_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_assoc_load_dir_entry_addr, eax, edx, ebx); }
+inline uint32_t gnw_db_assoc_load_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_assoc_load_dir_entry_addr, eax, edx, ebx, ecx); }
 
 // assoc-array saver: 16-byte dir entry to raw FILE* = fallout1 db_assoc_save_dir_entry
-// 440d88: 3 register argument(s)
+// 440d88: 4 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t gnw_db_assoc_save_dir_entry_addr = 0x440d88;
-inline uint32_t gnw_db_assoc_save_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_assoc_save_dir_entry_addr, eax, edx, ebx); }
+inline uint32_t gnw_db_assoc_save_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_assoc_save_dir_entry_addr, eax, edx, ebx, ecx); }
 
 // same loader over a db file = fallout1 db_assoc_load_db_dir_entry
-// 440dd0: 3 register argument(s)
+// 440dd0: 4 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t gnw_db_assoc_load_db_dir_entry_addr = 0x440dd0;
-inline uint32_t gnw_db_assoc_load_db_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_assoc_load_db_dir_entry_addr, eax, edx, ebx); }
+inline uint32_t gnw_db_assoc_load_db_dir_entry(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_assoc_load_db_dir_entry_addr, eax, edx, ebx, ecx); }
 
 // same saver over a db file = fallout1 db_assoc_save_db_dir_entry
 // 440e18: 3 register argument(s)
@@ -5333,9 +5333,9 @@ constexpr uint32_t gnw_db_free_ptr_addr = 0x441384;
 inline uint32_t gnw_db_free_ptr(uint32_t eax) { return watcall(gnw_db_free_ptr_addr, eax); }
 
 // open DAT file, load directory assoc arrays, store datafile path = fallout1 db_init_database
-// 4413b0: 3 register argument(s)
+// 4413b0: 4 register argument(s); Ghidra guessed 3 reg + 0 stack
 constexpr uint32_t gnw_db_init_database_addr = 0x4413b0;
-inline uint32_t gnw_db_init_database(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_db_init_database_addr, eax, edx, ebx); }
+inline uint32_t gnw_db_init_database(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_init_database_addr, eax, edx, ebx, ecx); }
 
 // close DAT file and free its directory arrays/path
 // 4415cc: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -5426,19 +5426,19 @@ constexpr uint32_t gnw_db_findnext_addr = 0x442024;
 inline uint32_t gnw_db_findnext(uint32_t eax) { return watcall(gnw_db_findnext_addr, eax); }
 
 // db allocator via hook 0x45c494
-// 442054: 0 register argument(s)
+// 442054: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_db_malloc_addr = 0x442054;
-inline uint32_t gnw_db_malloc() { return watcall(gnw_db_malloc_addr); }
+inline uint32_t gnw_db_malloc(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_malloc_addr, eax, edx, ebx, ecx); }
 
 // db strdup via hook 0x45c498
-// 442068: 0 register argument(s)
+// 442068: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_db_strdup_addr = 0x442068;
-inline uint32_t gnw_db_strdup() { return watcall(gnw_db_strdup_addr); }
+inline uint32_t gnw_db_strdup(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_strdup_addr, eax, edx, ebx, ecx); }
 
 // db free via hook 0x45c49c
-// 44207c: 0 register argument(s)
+// 44207c: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_db_free_addr = 0x44207c;
-inline uint32_t gnw_db_free() { return watcall(gnw_db_free_addr); }
+inline uint32_t gnw_db_free(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_db_free_addr, eax, edx, ebx, ecx); }
 
 // thunk to clib malloc (0x4529cc), default db malloc hook
 // 442084: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -5604,9 +5604,9 @@ constexpr uint32_t gnw_set_video_mode_addr = 0x442ecc;
 inline uint32_t gnw_set_video_mode(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_set_video_mode_addr, eax, edx, ebx); }
 
 // set an 8-bit w x h mode = fallout2-ce _GNW95_init_mode
-// 442f68: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 442f68: 2 register argument(s)
 constexpr uint32_t gnw_init_mode_addr = 0x442f68;
-inline uint32_t gnw_init_mode() { return watcall(gnw_init_mode_addr); }
+inline uint32_t gnw_init_mode(uint32_t eax, uint32_t edx) { return watcall(gnw_init_mode_addr, eax, edx); }
 
 // CreateWindowExA: topmost popup the size of the screen
 // 442f78: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -5702,9 +5702,9 @@ constexpr uint32_t __log_x87_addr = 0x443f64;
 inline uint32_t __log_x87() { return watcall(__log_x87_addr); }
 
 // x87 log with domain/zero error reporting (0x44be4a)
-// 443f66: 2 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 443f66: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t __log_x87_chk_addr = 0x443f66;
-inline uint32_t __log_x87_chk(uint32_t eax, uint32_t edx) { return watcall(__log_x87_chk_addr, eax, edx); }
+inline uint32_t __log_x87_chk(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__log_x87_chk_addr, eax, edx, ebx, ecx); }
 
 // thunk into __log_x87_chk with error code 0xb
 // 443fab: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -5717,7 +5717,7 @@ constexpr uint32_t log_addr = 0x443faf;
 inline uint32_t log(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0, uint32_t s1) { const uint32_t args[2] = {s0, s1}; return watcall_stack(log_addr, 2, args, eax, edx, ebx, ecx); }
 
 // x87 pow: integer-exponent fast path, else exp(y*ln x); error handling
-// 443fd4: 2 register argument(s); returns in ST0 (x87) -- not callable through this wrapper; Ghidra guessed 1 reg + 0 stack
+// 443fd4: 4 register argument(s); returns in ST0 (x87) -- not callable through this wrapper; Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t __pow_x87_addr = 0x443fd4;
 
 // integer power by repeated squaring (FPU ops lost in decompile)
@@ -5771,9 +5771,9 @@ constexpr uint32_t __exp_x87_entry_addr = 0x44436a;
 inline uint32_t __exp_x87_entry() { return watcall(__exp_x87_entry_addr); }
 
 // x87 exp with overflow/underflow checks (f2xm1/fscale)
-// 44436c: 2 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44436c: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t __exp_x87_addr = 0x44436c;
-inline uint32_t __exp_x87(uint32_t eax, uint32_t edx) { return watcall(__exp_x87_addr, eax, edx); }
+inline uint32_t __exp_x87(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__exp_x87_addr, eax, edx, ebx, ecx); }
 
 // the tail of the x87 exp helper (f2xm1/fscale), split off by analysis
 // 44439b: 0 register argument(s)
@@ -5801,9 +5801,9 @@ constexpr uint32_t gnw_mem_strdup_addr = 0x444460;
 inline uint32_t gnw_mem_strdup(uint32_t eax) { return watcall(gnw_mem_strdup_addr, eax); }
 
 // malloc through hook 0x45c4f8 = fallout2-ce internal_malloc
-// 4444b0: 0 register argument(s)
+// 4444b0: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_mem_malloc_addr = 0x4444b0;
-inline uint32_t gnw_mem_malloc() { return watcall(gnw_mem_malloc_addr); }
+inline uint32_t gnw_mem_malloc(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_mem_malloc_addr, eax, edx, ebx, ecx); }
 
 // default malloc: 0xfeedface/0xbeefcafe guards, 0xcc fill, block/byte stats = fallout2-ce memoryBlockMallocImpl
 // 4444b8: 1 register argument(s)
@@ -5816,9 +5816,9 @@ constexpr uint32_t memchk_realloc_addr = 0x444550;
 inline uint32_t memchk_realloc(uint32_t eax, uint32_t edx) { return watcall(memchk_realloc_addr, eax, edx); }
 
 // free through the installed free proc ptr 0x45c500 (= fallout2-ce internal_free)
-// 444630: 0 register argument(s)
+// 444630: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_internal_free_addr = 0x444630;
-inline uint32_t gnw_internal_free() { return watcall(gnw_internal_free_addr); }
+inline uint32_t gnw_internal_free(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_internal_free_addr, eax, edx, ebx, ecx); }
 
 // validate guards, fill 0xCC, free, update counters (= fallout2-ce memoryBlockFree)
 // 444638: 1 register argument(s)
@@ -6016,9 +6016,9 @@ constexpr uint32_t modem_drv_init_addr = 0x445a93;
 inline uint32_t modem_drv_init() { return watcall(modem_drv_init_addr); }
 
 // driver 2 (modem): exit
-// 445ac6: 0 register argument(s)
+// 445ac6: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t modem_drv_exit_addr = 0x445ac6;
-inline uint32_t modem_drv_exit() { return watcall(modem_drv_exit_addr); }
+inline uint32_t modem_drv_exit(uint32_t eax, uint32_t edx) { return watcall(modem_drv_exit_addr, eax, edx); }
 
 // driver 2 (modem): open the COM port and connect (answer/dial)
 // 445afb: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -6031,9 +6031,9 @@ constexpr uint32_t comm_modem_close_addr = 0x445c4d;
 inline uint32_t comm_modem_close() { return watcall(comm_modem_close_addr); }
 
 // driver 2 (modem): send a packet
-// 445cd7: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 445cd7: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t modem_drv_send_addr = 0x445cd7;
-inline uint32_t modem_drv_send(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(modem_drv_send_addr, eax, edx, ebx); }
+inline uint32_t modem_drv_send(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(modem_drv_send_addr, eax, edx, ebx, ecx); }
 
 // driver 2 (modem): receive a packet
 // 445db5: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -6041,9 +6041,9 @@ constexpr uint32_t modem_drv_receive_addr = 0x445db5;
 inline uint32_t modem_drv_receive(uint32_t eax, uint32_t edx) { return watcall(modem_drv_receive_addr, eax, edx); }
 
 // driver 2 (modem): table entry 6
-// 445f8e: 0 register argument(s)
+// 445f8e: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t modem_drv_slot6_addr = 0x445f8e;
-inline uint32_t modem_drv_slot6() { return watcall(modem_drv_slot6_addr); }
+inline uint32_t modem_drv_slot6(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(modem_drv_slot6_addr, eax, edx, ebx, ecx); }
 
 // map CommLib error codes to net-driver error codes (modem driver)
 // 445fa2: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -6071,9 +6071,9 @@ constexpr uint32_t comm_serial_close_addr = 0x44624d;
 inline uint32_t comm_serial_close() { return watcall(comm_serial_close_addr); }
 
 // driver 3 (serial): send a packet
-// 44628e: 3 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 44628e: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t serial_drv_send_addr = 0x44628e;
-inline uint32_t serial_drv_send(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(serial_drv_send_addr, eax, edx, ebx); }
+inline uint32_t serial_drv_send(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(serial_drv_send_addr, eax, edx, ebx, ecx); }
 
 // driver 3 (serial): receive a packet
 // 44636c: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -6081,9 +6081,9 @@ constexpr uint32_t serial_drv_receive_addr = 0x44636c;
 inline uint32_t serial_drv_receive(uint32_t eax, uint32_t edx) { return watcall(serial_drv_receive_addr, eax, edx); }
 
 // driver 3 (serial): exit
-// 446545: 0 register argument(s)
+// 446545: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t serial_drv_exit_addr = 0x446545;
-inline uint32_t serial_drv_exit() { return watcall(serial_drv_exit_addr); }
+inline uint32_t serial_drv_exit(uint32_t eax, uint32_t edx) { return watcall(serial_drv_exit_addr, eax, edx); }
 
 // driver 3 (serial): this node's address
 // 44657a: 0 register argument(s)
@@ -6091,9 +6091,9 @@ constexpr uint32_t serial_drv_get_address_addr = 0x44657a;
 inline uint32_t serial_drv_get_address() { return watcall(serial_drv_get_address_addr); }
 
 // driver 3 (serial): table entry 6
-// 446596: 0 register argument(s)
+// 446596: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t serial_drv_slot6_addr = 0x446596;
-inline uint32_t serial_drv_slot6() { return watcall(serial_drv_slot6_addr); }
+inline uint32_t serial_drv_slot6(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(serial_drv_slot6_addr, eax, edx, ebx, ecx); }
 
 // map CommLib error codes to net-driver error codes (serial driver copy)
 // 4465aa: 1 register argument(s)
@@ -6111,14 +6111,14 @@ constexpr uint32_t __CHK_addr = 0x446641;
 inline uint32_t __CHK(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0) { const uint32_t args[1] = {s0}; return watcall_stack(__CHK_addr, 1, args, eax, edx, ebx, ecx); }
 
 // Watcom stack check body: compare against thread stack bottom, else Stack Overflow
-// 446651: 1 register argument(s)
+// 446651: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t __STK_addr = 0x446651;
-inline uint32_t __STK(uint32_t eax) { return watcall(__STK_addr, eax); }
+inline uint32_t __STK(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__STK_addr, eax, edx, ebx, ecx); }
 
 // "Stack Overflow!" fatal runtime error
-// 446670: 0 register argument(s)
+// 446670: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __STKOVERFLOW_addr = 0x446670;
-inline uint32_t __STKOVERFLOW() { return watcall(__STKOVERFLOW_addr); }
+inline uint32_t __STKOVERFLOW(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__STKOVERFLOW_addr, eax, edx, ebx, ecx); }
 
 // touch stack pages 4K at a time (stack grow probe)
 // 446680: 4 register argument(s), 4 stack bytes (callee pops); Ghidra guessed 1 reg + 0 stack
@@ -6217,9 +6217,9 @@ constexpr uint32_t gnw_assoc_find_index_for_key_addr = 0x44a004;
 inline uint32_t gnw_assoc_find_index_for_key(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_assoc_find_index_for_key_addr, eax, edx, ebx); }
 
 // index of key or -1 (= fallout2-ce assocSearch)
-// 44a088: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 44a088: 2 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t gnw_assoc_search_addr = 0x44a088;
-inline uint32_t gnw_assoc_search(uint32_t eax) { return watcall(gnw_assoc_search_addr, eax); }
+inline uint32_t gnw_assoc_search(uint32_t eax, uint32_t edx) { return watcall(gnw_assoc_search_addr, eax, edx); }
 
 // insert key+data sorted (= fallout2-ce assocInsert)
 // 44a0b4: 3 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -6227,9 +6227,9 @@ constexpr uint32_t gnw_assoc_insert_addr = 0x44a0b4;
 inline uint32_t gnw_assoc_insert(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_assoc_insert_addr, eax, edx, ebx); }
 
 // remove key (= fallout2-ce assocDelete)
-// 44a214: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 44a214: 2 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t gnw_assoc_delete_addr = 0x44a214;
-inline uint32_t gnw_assoc_delete(uint32_t eax) { return watcall(gnw_assoc_delete_addr, eax); }
+inline uint32_t gnw_assoc_delete(uint32_t eax, uint32_t edx) { return watcall(gnw_assoc_delete_addr, eax, edx); }
 
 // copy an assoc array (= fallout2-ce assocCopy)
 // 44a2b0: 2 register argument(s)
@@ -6307,9 +6307,9 @@ constexpr uint32_t __opendir_addr = 0x44abc8;
 inline uint32_t __opendir(uint32_t eax, uint32_t edx) { return watcall(__opendir_addr, eax, edx); }
 
 // opendir(path) = __opendir(path, ~_A_VOLID)
-// 44ac9b: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44ac9b: 1 register argument(s)
 constexpr uint32_t opendir_addr = 0x44ac9b;
-inline uint32_t opendir() { return watcall(opendir_addr); }
+inline uint32_t opendir(uint32_t eax) { return watcall(opendir_addr, eax); }
 
 // readdir via FindNextFileA
 // 44aca8: 1 register argument(s)
@@ -6365,9 +6365,9 @@ constexpr uint32_t __sigint_ctrl_handler_addr = 0x44b700;
 inline uint32_t __sigint_ctrl_handler(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0) { const uint32_t args[1] = {s0}; return watcall_stack(__sigint_ctrl_handler_addr, 1, args, eax, edx, ebx, ecx); }
 
 // true if SIGINT or SIGBREAK has a user handler
-// 44b735: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 44b735: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __sig_need_ctrl_handler_addr = 0x44b735;
-inline uint32_t __sig_need_ctrl_handler(uint32_t eax) { return watcall(__sig_need_ctrl_handler_addr, eax); }
+inline uint32_t __sig_need_ctrl_handler(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__sig_need_ctrl_handler_addr, eax, edx, ebx, ecx); }
 
 // SetConsoleCtrlHandler(add) once
 // 44b774: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -6440,14 +6440,14 @@ constexpr uint32_t __pow_const_dispatch_addr = 0x44c027;
 inline uint32_t __pow_const_dispatch(uint32_t eax) { return watcall(__pow_const_dispatch_addr, eax); }
 
 // FDIV-bug safe fdivp (library match)
-// 44c4c3: 0 register argument(s)
+// 44c4c3: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __fdivp_sti_st_addr = 0x44c4c3;
-inline uint32_t __fdivp_sti_st() { return watcall(__fdivp_sti_st_addr); }
+inline uint32_t __fdivp_sti_st(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__fdivp_sti_st_addr, eax, edx, ebx, ecx); }
 
 // FDIV-bug safe fdivrp (library match)
-// 44c4d6: 0 register argument(s)
+// 44c4d6: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __fdivrp_sti_st_addr = 0x44c4d6;
-inline uint32_t __fdivrp_sti_st() { return watcall(__fdivrp_sti_st_addr); }
+inline uint32_t __fdivrp_sti_st(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__fdivrp_sti_st_addr, eax, edx, ebx, ecx); }
 
 // FDIV-bug safe fdiv m32 (library match)
 // 44c4fc: 4 register argument(s), 4 stack bytes (callee pops); Ghidra guessed 1 reg + 0 stack
@@ -6500,9 +6500,9 @@ constexpr uint32_t __NTMainInit_addr = 0x44c76f;
 inline uint32_t __NTMainInit(uint32_t eax, uint32_t edx) { return watcall(__NTMainInit_addr, eax, edx); }
 
 // DoneExceptionFilter, __FiniRtns(0,255), ExitProcess
-// 44c7b5: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 44c7b5: 4 register argument(s); Ghidra guessed 2 reg + 0 stack
 constexpr uint32_t __exit_addr = 0x44c7b5;
-inline uint32_t __exit(uint32_t eax) { return watcall(__exit_addr, eax); }
+inline uint32_t __exit(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__exit_addr, eax, edx, ebx, ecx); }
 
 // flush a FILE buffer (write out, or seek back over unread input)
 // 44c7d4: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -6699,9 +6699,9 @@ constexpr uint32_t comm_hm_set_auto_answer_rings_addr = 0x44d56c;
 inline uint32_t comm_hm_set_auto_answer_rings(uint32_t eax, uint32_t edx) { return watcall(comm_hm_set_auto_answer_rings_addr, eax, edx); }
 
 // read S1 (ring count)
-// 44d578: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44d578: 1 register argument(s)
 constexpr uint32_t comm_hm_get_ring_count_addr = 0x44d578;
-inline uint32_t comm_hm_get_ring_count() { return watcall(comm_hm_get_ring_count_addr); }
+inline uint32_t comm_hm_get_ring_count(uint32_t eax) { return watcall(comm_hm_get_ring_count_addr, eax); }
 
 // ATS2=n
 // 44d588: 2 register argument(s)
@@ -6759,19 +6759,19 @@ constexpr uint32_t comm_hm_set_escape_guard_time_addr = 0x44d628;
 inline uint32_t comm_hm_set_escape_guard_time(uint32_t eax, uint32_t edx) { return watcall(comm_hm_set_escape_guard_time_addr, eax, edx); }
 
 // read S13
-// 44d638: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44d638: 1 register argument(s)
 constexpr uint32_t comm_hm_get_register_13_addr = 0x44d638;
-inline uint32_t comm_hm_get_register_13() { return watcall(comm_hm_get_register_13_addr); }
+inline uint32_t comm_hm_get_register_13(uint32_t eax) { return watcall(comm_hm_get_register_13_addr, eax); }
 
 // read S14
-// 44d648: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44d648: 1 register argument(s)
 constexpr uint32_t comm_hm_get_register_14_addr = 0x44d648;
-inline uint32_t comm_hm_get_register_14() { return watcall(comm_hm_get_register_14_addr); }
+inline uint32_t comm_hm_get_register_14(uint32_t eax) { return watcall(comm_hm_get_register_14_addr, eax); }
 
 // read S15
-// 44d658: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
+// 44d658: 1 register argument(s)
 constexpr uint32_t comm_hm_get_register_15_addr = 0x44d658;
-inline uint32_t comm_hm_get_register_15() { return watcall(comm_hm_get_register_15_addr); }
+inline uint32_t comm_hm_get_register_15(uint32_t eax) { return watcall(comm_hm_get_register_15_addr, eax); }
 
 // send "ATO"
 // 44d668: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -6854,14 +6854,14 @@ constexpr uint32_t comm_hm_set_response_wait_addr = 0x44da88;
 inline uint32_t comm_hm_set_response_wait(uint32_t eax, uint32_t edx) { return watcall(comm_hm_set_response_wait_addr, eax, edx); }
 
 // send command + CR, then delay or wait for the expected reply line
-// 44dab8: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 44dab8: 2 register argument(s)
 constexpr uint32_t comm_hm_send_command_addr = 0x44dab8;
-inline uint32_t comm_hm_send_command(uint32_t eax) { return watcall(comm_hm_send_command_addr, eax); }
+inline uint32_t comm_hm_send_command(uint32_t eax, uint32_t edx) { return watcall(comm_hm_send_command_addr, eax, edx); }
 
 // write string with terminator and wait for TX to drain
-// 44db94: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 44db94: 3 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t comm_hm_write_command_addr = 0x44db94;
-inline uint32_t comm_hm_write_command(uint32_t eax) { return watcall(comm_hm_write_command_addr, eax); }
+inline uint32_t comm_hm_write_command(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(comm_hm_write_command_addr, eax, edx, ebx); }
 
 // send "ATSn?" and parse the numeric reply
 // 44dbc4: 2 register argument(s)
@@ -7033,9 +7033,9 @@ constexpr uint32_t __scnf_scan_int_addr = 0x44eb03;
 inline uint32_t __scnf_scan_int(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__scnf_scan_int_addr, eax, edx, ebx, ecx); }
 
 // digit value for a char (0-9, a-f), 16 if none
-// 44ecf3: 1 register argument(s)
+// 44ecf3: 4 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t __scnf_radix_value_addr = 0x44ecf3;
-inline uint32_t __scnf_radix_value(uint32_t eax) { return watcall(__scnf_radix_value_addr, eax); }
+inline uint32_t __scnf_radix_value(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__scnf_radix_value_addr, eax, edx, ebx, ecx); }
 
 // get next char unless the field width is exhausted
 // 44ed1a: 1 register argument(s)
@@ -7062,9 +7062,9 @@ constexpr uint32_t __set_errno_dos_addr = 0x44ee64;
 inline uint32_t __set_errno_dos(uint32_t eax) { return watcall(__set_errno_dos_addr, eax); }
 
 // __set_errno_dos(GetLastError())
-// 44eeb5: 0 register argument(s)
+// 44eeb5: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __set_errno_nt_addr = 0x44eeb5;
-inline uint32_t __set_errno_nt() { return watcall(__set_errno_nt_addr); }
+inline uint32_t __set_errno_nt(uint32_t eax) { return watcall(__set_errno_nt_addr, eax); }
 
 // FILETIME -> local -> DOS date/time
 // 44eec4: 3 register argument(s)
@@ -7112,14 +7112,14 @@ constexpr uint32_t __NTGetConsoleHandles_addr = 0x44f09c;
 inline uint32_t __NTGetConsoleHandles() { return watcall(__NTGetConsoleHandles_addr); }
 
 // console input handle
-// 44f105: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 44f105: 4 register argument(s)
 constexpr uint32_t __NTConsoleInput_addr = 0x44f105;
-inline uint32_t __NTConsoleInput() { return watcall(__NTConsoleInput_addr); }
+inline uint32_t __NTConsoleInput(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__NTConsoleInput_addr, eax, edx, ebx, ecx); }
 
 // console output handle
-// 44f110: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 44f110: 4 register argument(s)
 constexpr uint32_t __NTConsoleOutput_addr = 0x44f110;
-inline uint32_t __NTConsoleOutput() { return watcall(__NTConsoleOutput_addr); }
+inline uint32_t __NTConsoleOutput(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__NTConsoleOutput_addr, eax, edx, ebx, ecx); }
 
 // 1 if the handle table has no free slot
 // 44f11b: 0 register argument(s)
@@ -7142,9 +7142,9 @@ constexpr uint32_t __freePOSIXHandle_addr = 0x44f275;
 inline uint32_t __freePOSIXHandle(uint32_t eax) { return watcall(__freePOSIXHandle_addr, eax); }
 
 // register stdin/stdout/stderr handles
-// 44f2a1: 0 register argument(s)
+// 44f2a1: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __initPOSIXHandles_addr = 0x44f2a1;
-inline uint32_t __initPOSIXHandles() { return watcall(__initPOSIXHandles_addr); }
+inline uint32_t __initPOSIXHandles(uint32_t eax) { return watcall(__initPOSIXHandles_addr, eax); }
 
 // increment and return a counter (used by open)
 // 44f2d8: 0 register argument(s)
@@ -7217,9 +7217,9 @@ constexpr uint32_t __NTRemoveThread_addr = 0x44f6f4;
 inline uint32_t __NTRemoveThread(uint32_t eax) { return watcall(__NTRemoveThread_addr, eax); }
 
 // TlsFree
-// 44f74b: 0 register argument(s)
+// 44f74b: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __NTThreadFini_addr = 0x44f74b;
-inline uint32_t __NTThreadFini() { return watcall(__NTThreadFini_addr); }
+inline uint32_t __NTThreadFini(uint32_t eax) { return watcall(__NTThreadFini_addr, eax); }
 
 // swap in multi-thread lock/semaphore/thread-ptr routines
 // 44f76b: 0 register argument(s)
@@ -7242,9 +7242,9 @@ constexpr uint32_t __FiniRtns_addr = 0x44f93b;
 inline uint32_t __FiniRtns(uint32_t eax, uint32_t edx) { return watcall(__FiniRtns_addr, eax, edx); }
 
 // low-level write (append seek, WriteFile), ENOSPC on short write
-// 44f98a: 2 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 44f98a: 3 register argument(s)
 constexpr uint32_t __qwrite_addr = 0x44f98a;
-inline uint32_t __qwrite(uint32_t eax, uint32_t edx) { return watcall(__qwrite_addr, eax, edx); }
+inline uint32_t __qwrite(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(__qwrite_addr, eax, edx, ebx); }
 
 // busy-wait n 55 ms ticks calling the idle hook
 // 44fa30: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
@@ -7307,9 +7307,9 @@ constexpr uint32_t comm_port_unlink_addr = 0x44fccc;
 inline uint32_t comm_port_unlink(uint32_t eax) { return watcall(comm_port_unlink_addr, eax); }
 
 // static dummy port with error -5 for failed opens
-// 44fd00: 0 register argument(s)
+// 44fd00: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t comm_port_null_addr = 0x44fd00;
-inline uint32_t comm_port_null() { return watcall(comm_port_null_addr); }
+inline uint32_t comm_port_null(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(comm_port_null_addr, eax, edx, ebx, ecx); }
 
 // print DCB/COMSTAT/modem status lines via callback (vtable +0x5d)
 // 44fd40: 2 register argument(s)
@@ -7332,9 +7332,9 @@ constexpr uint32_t comm_write_string_addr = 0x450050;
 inline uint32_t comm_write_string(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(comm_write_string_addr, eax, edx, ebx); }
 
 // calls GetTickCount
-// 4500c0: 0 register argument(s)
+// 4500c0: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t call_GetTickCount_addr = 0x4500c0;
-inline uint32_t call_GetTickCount() { return watcall(call_GetTickCount_addr); }
+inline uint32_t call_GetTickCount(uint32_t eax) { return watcall(call_GetTickCount_addr, eax); }
 
 // default idle hook, returns 0
 // 4500d0: 0 register argument(s)
@@ -7387,9 +7387,9 @@ constexpr uint32_t FixedPoint_Format_addr = 0x450729;
 inline uint32_t FixedPoint_Format(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(FixedPoint_Format_addr, eax, edx, ebx); }
 
 // __prtf: calls the floating-point formatter through __EFG_printf (0x45c9d0)
-// 45081e: 0 register argument(s)
+// 45081e: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __prtf_efg_format_addr = 0x45081e;
-inline uint32_t __prtf_efg_format() { return watcall(__prtf_efg_format_addr); }
+inline uint32_t __prtf_efg_format(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__prtf_efg_format_addr, eax, edx, ebx, ecx); }
 
 // __prtf: converts one argument (d i u o x X p c s S n f e g) to text and computes padding
 // 450825: 4 register argument(s)
@@ -7521,14 +7521,14 @@ constexpr uint32_t __thread_init_hook_default_addr = 0x45112a;
 inline uint32_t __thread_init_hook_default() { return watcall(__thread_init_hook_default_addr); }
 
 // calls the end-thread hook (0x45ca4c, default __end_thread_default)
-// 451134: 0 register argument(s)
+// 451134: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t _endthread_addr = 0x451134;
-inline uint32_t _endthread() { return watcall(_endthread_addr); }
+inline uint32_t _endthread(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(_endthread_addr, eax, edx, ebx, ecx); }
 
 // calls the thread-attach hook (0x45ca50)
-// 45113b: 0 register argument(s)
+// 45113b: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __call_thread_init_hook_addr = 0x45113b;
-inline uint32_t __call_thread_init_hook() { return watcall(__call_thread_init_hook_addr); }
+inline uint32_t __call_thread_init_hook(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__call_thread_init_hook_addr, eax, edx, ebx, ecx); }
 
 // swaps the three thread hook pointers (0x45ca48/4c/50) with the caller's
 // 451142: 3 register argument(s)
@@ -7546,9 +7546,9 @@ constexpr uint32_t begin_thread_helper_addr = 0x451184;
 inline uint32_t begin_thread_helper() { return watcall(begin_thread_helper_addr); }
 
 // frees thread data, removes from list, ExitThread(0)
-// 451304: 0 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 451304: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t __end_thread_default_addr = 0x451304;
-inline uint32_t __end_thread_default() { return watcall(__end_thread_default_addr); }
+inline uint32_t __end_thread_default(uint32_t eax) { return watcall(__end_thread_default_addr, eax); }
 
 // parses an fopen mode string (r w a + b t) into _READ/_WRITE/_APPEND/_BINARY flags
 // 45132e: 1 register argument(s)
@@ -7566,9 +7566,9 @@ constexpr uint32_t _fsopen_addr = 0x4514c3;
 inline uint32_t _fsopen(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(_fsopen_addr, eax, edx, ebx); }
 
 // _fsopen(name, mode, 0)
-// 4514fc: 0 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 4514fc: 2 register argument(s)
 constexpr uint32_t fopen_addr = 0x4514fc;
-inline uint32_t fopen() { return watcall(fopen_addr); }
+inline uint32_t fopen(uint32_t eax, uint32_t edx) { return watcall(fopen_addr, eax, edx); }
 
 // freopen: closes the FILE if open, or moves it from the free list back to the open list
 // 451506: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
@@ -7616,9 +7616,9 @@ constexpr uint32_t fclose_addr = 0x45172e;
 inline uint32_t fclose(uint32_t eax) { return watcall(fclose_addr, eax); }
 
 // __doclose then __freefp
-// 45176d: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
+// 45176d: 2 register argument(s)
 constexpr uint32_t __shutdown_stream_addr = 0x45176d;
-inline uint32_t __shutdown_stream(uint32_t eax) { return watcall(__shutdown_stream_addr, eax); }
+inline uint32_t __shutdown_stream(uint32_t eax, uint32_t edx) { return watcall(__shutdown_stream_addr, eax, edx); }
 
 // 0-15 to '0'-'9','a'-'f' (tmp file names)
 // 451782: 1 register argument(s)
@@ -7650,9 +7650,9 @@ inline uint32_t __sprintf_putc(uint32_t eax, uint32_t edx) { return watcall(__sp
 constexpr uint32_t sprintf_addr = 0x4518d0;
 
 // the thread's random state
-// 451900: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
+// 451900: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __get_rand_state_addr = 0x451900;
-inline uint32_t __get_rand_state(uint32_t eax) { return watcall(__get_rand_state_addr, eax); }
+inline uint32_t __get_rand_state(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(__get_rand_state_addr, eax, edx, ebx, ecx); }
 
 // x = x * 1103515245 + 12345, return (x >> 16) & 0x7fff
 // 45190a: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
@@ -7813,14 +7813,14 @@ constexpr uint32_t __vsprintf_putc_addr = 0x45291b;
 inline uint32_t __vsprintf_putc(uint32_t eax, uint32_t edx) { return watcall(__vsprintf_putc_addr, eax, edx); }
 
 // __prtf into a buffer then NUL-terminate; used by debug_printf
-// 45292e: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 45292e: 3 register argument(s)
 constexpr uint32_t vsprintf_addr = 0x45292e;
-inline uint32_t vsprintf(uint32_t eax) { return watcall(vsprintf_addr, eax); }
+inline uint32_t vsprintf(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(vsprintf_addr, eax, edx, ebx); }
 
 // flush a FILE (write pending output or discard read-ahead); NULL flushes all
-// 452943: 1 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 452943: 4 register argument(s)
 constexpr uint32_t fflush_addr = 0x452943;
-inline uint32_t fflush(uint32_t eax) { return watcall(fflush_addr, eax); }
+inline uint32_t fflush(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(fflush_addr, eax, edx, ebx, ecx); }
 
 // spawnlp(P_WAIT, %ComSpec% or CMD.EXE, '/c', cmd); NULL tests for a shell
 // 452953: 1 register argument(s)
@@ -7881,9 +7881,9 @@ constexpr uint32_t close_addr = 0x453274;
 inline uint32_t close(uint32_t eax) { return watcall(close_addr, eax); }
 
 // takes a FILE from the free list, a static __iob slot or malloc, links it into the open list
-// 4532bc: 0 register argument(s)
+// 4532bc: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t __allocfp_addr = 0x4532bc;
-inline uint32_t __allocfp() { return watcall(__allocfp_addr); }
+inline uint32_t __allocfp(uint32_t eax) { return watcall(__allocfp_addr, eax); }
 
 // moves a FILE from the open list (0x4a606c) to the free list (0x4a6064)
 // 453374: 1 register argument(s)
@@ -7896,9 +7896,9 @@ constexpr uint32_t __purgefp_addr = 0x4533ad;
 inline uint32_t __purgefp() { return watcall(__purgefp_addr); }
 
 // GetCurrentProcessId
-// 4533cc: 0 register argument(s)
+// 4533cc: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t getpid_addr = 0x4533cc;
-inline uint32_t getpid() { return watcall(getpid_addr); }
+inline uint32_t getpid(uint32_t eax) { return watcall(getpid_addr, eax); }
 
 // CloseHandle the OS handle (or a user hook) and clear its io mode
 // 4533d6: 1 register argument(s)
@@ -8173,9 +8173,9 @@ constexpr uint32_t _dospawn_addr = 0x45538b;
 constexpr uint32_t spawnl_addr = 0x4554c9;
 
 // spawnvpe with environ
-// 4554e7: 0 register argument(s); Ghidra guessed 3 reg + 0 stack
+// 4554e7: 3 register argument(s)
 constexpr uint32_t spawnvp_addr = 0x4554e7;
-inline uint32_t spawnvp() { return watcall(spawnvp_addr); }
+inline uint32_t spawnvp(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(spawnvp_addr, eax, edx, ebx); }
 
 // enables/disables heap growth (0x45cd24) under the heap lock
 // 4554f5: 1 register argument(s); Ghidra guessed 3 reg + 0 stack
@@ -8183,9 +8183,9 @@ constexpr uint32_t _heapenable_addr = 0x4554f5;
 inline uint32_t _heapenable(uint32_t eax) { return watcall(_heapenable_addr, eax); }
 
 // releases fully free heaps back to the OS
-// 455516: 0 register argument(s)
+// 455516: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t _heapshrink_addr = 0x455516;
-inline uint32_t _heapshrink() { return watcall(_heapshrink_addr); }
+inline uint32_t _heapshrink(uint32_t eax) { return watcall(_heapshrink_addr, eax); }
 
 // VirtualFree a heap and fix the rover/cache pointers
 // 45552a: 1 register argument(s)
@@ -8252,9 +8252,9 @@ constexpr uint32_t _mbscpy_addr = 0x455ca3;
 inline uint32_t _mbscpy(uint32_t eax, uint32_t edx) { return watcall(_mbscpy_addr, eax, edx); }
 
 // strdup (malloc + copy)
-// 455cc2: 1 register argument(s)
+// 455cc2: 3 register argument(s); Ghidra guessed 1 reg + 0 stack
 constexpr uint32_t _mbsdup_addr = 0x455cc2;
-inline uint32_t _mbsdup(uint32_t eax) { return watcall(_mbsdup_addr, eax); }
+inline uint32_t _mbsdup(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(_mbsdup_addr, eax, edx, ebx); }
 
 // append n MBCS characters
 // 455d03: 3 register argument(s)
@@ -8377,9 +8377,9 @@ constexpr uint32_t __fp_round_store_addr = 0x45683c;
 inline uint32_t __fp_round_store(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0, uint32_t s1, uint32_t s2) { const uint32_t args[3] = {s0, s1, s2}; return watcall_stack(__fp_round_store_addr, 3, args, eax, edx, ebx, ecx); }
 
 // finds the power-of-ten table entry bracketing a 64-bit value
-// 456856: 2 register argument(s); Ghidra guessed 4 reg + 0 stack
+// 456856: 3 register argument(s); Ghidra guessed 4 reg + 0 stack
 constexpr uint32_t __pow10_index_addr = 0x456856;
-inline uint32_t __pow10_index(uint32_t eax, uint32_t edx) { return watcall(__pow10_index_addr, eax, edx); }
+inline uint32_t __pow10_index(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(__pow10_index_addr, eax, edx, ebx); }
 
 // double to a rounded 64-bit integer (bit-level)
 // 456890: 1 register argument(s); Ghidra guessed 2 reg + 0 stack
