@@ -11,8 +11,11 @@
 // socket, port 25669 (= 0x6445). Each copy of the game gets a random IPX node. Every datagram carries a
 // small header (below) with the IPX source and destination, and a table of node -> UDP address is
 // learned from what arrives.
-//  - LAN, nothing to set: broadcasts go to the LAN's broadcast address; unicasts go to the learned
-//    address (or are broadcast with their destination when it isn't known yet; others drop them).
+//  - LAN, nothing to set: the game broadcasts everything, even in a match (~60 packets a second each).
+//    Real broadcasts are lossy on Wi-Fi (lowest rate, never retried), so a broadcast goes straight to
+//    every node already met, and out as a LAN broadcast only while nobody is known or once a second
+//    (so new players find the game); a node that's getting our packets directly drops those copies.
+//    Unicasts go to the learned address (or are broadcast when it isn't known yet; others drop them).
 //  - Internet: the host forwards UDP 25669 on their router; everyone else sets [net] host=<address> in
 //    bmport.ini. Those clients send everything to the host, and the host passes on what isn't for it
 //    (broadcasts to every other client too), so only the host has to be reachable. A joining game only
@@ -47,9 +50,10 @@ struct Wire {                        // what goes in each UDP datagram, then the
 };
 #pragma pack(pop)
 static const uint32_t k_magic = 0x50494d42;            // "BMIP"
-static const uint8_t k_version = 1;
+static const uint8_t k_version = 2;
 static const uint8_t F_VIA_RELAY = 1;                  // a client of a host: the host passes it on
 static const uint8_t F_HELLO = 2;                      // a client telling its host it's there (not for the game)
+static const uint8_t F_LAN_BCAST = 4;                  // a real LAN broadcast (the direct copies are the same)
 static const uint8_t k_broadcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 static const int AF_IPX_ = 6, NSPROTO_IPX_ = 1000;
 
@@ -67,9 +71,10 @@ struct Sock {
 static std::map<SOCKET, Sock*> g_socks;
 // traffic, logged every 5 s while a socket is open: game packets sent (broadcast / direct), delivered
 // to the game, and passed on for clients
-static int g_sent_b, g_sent_d, g_got, g_forwarded, g_echoed;
-static size_t g_sent_bytes, g_got_bytes;                // keyed by the UDP socket the game holds
-struct Peer { sockaddr_in addr; bool via_relay; ULONGLONG seen; };
+static int g_sent_b, g_sent_d, g_got, g_forwarded, g_echoed, g_lan_bcasts;
+static size_t g_sent_bytes, g_got_bytes;
+static ULONGLONG g_lan_bcast_at;
+struct Peer { sockaddr_in addr; bool via_relay; ULONGLONG seen, direct_seen; };
 static std::map<std::string, Peer> g_peers;            // node -> where it was last heard from
 static CRITICAL_SECTION g_cs;
 
@@ -112,7 +117,14 @@ static void pump(Sock* s) {
         }
         if (n < (int)sizeof(Wire)) continue;
         Wire w; memcpy(&w, buf, sizeof w);
-        if (w.magic != k_magic || w.version != k_version) continue;
+        if (w.magic != k_magic) continue;
+        if (w.version != k_version) {
+            static bool told;
+            if (!told) { told = true; logf("net: %s runs a different port build (wire version %u, ours %u): "
+                                           "ignored -- give both PCs the same dinput.dll", addr_str(from).c_str(),
+                                           w.version, k_version); }
+            continue;
+        }
         if (!memcmp(w.src_node, g_node, 6)) continue;   // our own broadcast, back again
         const uint8_t* data = buf + sizeof w;
         int len = n - (int)sizeof w;
@@ -123,8 +135,12 @@ static void pump(Sock* s) {
         if (it == g_peers.end()) logf("net: met node %s at %s%s", node_str(w.src_node).c_str(), addr_str(from).c_str(),
                                       via ? " (a client of ours)" : "");
         // a host passing a client's packet on must not overwrite where that client really is
-        if (!g_client || it == g_peers.end()) g_peers[src] = {from, via, GetTickCount64()};
-        else it->second.seen = GetTickCount64();
+        ULONGLONG now = GetTickCount64();
+        if (it == g_peers.end()) it = g_peers.emplace(src, Peer{from, via, now, 0}).first;
+        else if (!g_client) { it->second.addr = from; it->second.via_relay = via; }
+        it->second.seen = now;
+        if (!(w.flags & F_LAN_BCAST)) it->second.direct_seen = now;
+        else if (it->second.direct_seen && now - it->second.direct_seen < 2000) continue;   // had it directly
 
         if (w.flags & F_HELLO) continue;                // only to be met
         bool bcast = !memcmp(w.dst_node, k_broadcast, 6);
@@ -135,7 +151,7 @@ static void pump(Sock* s) {
             fw.flags = 0;
             if (bcast) {
                 for (auto& p : g_peers)
-                    if (p.first != src && p.second.via_relay) { send_raw(s, fw, data, len, p.second.addr); g_forwarded++; }
+                    if (p.first != src) { send_raw(s, fw, data, len, p.second.addr); g_forwarded++; }
             } else if (!mine) {
                 auto d = g_peers.find(key(w.dst_node));
                 if (d != g_peers.end()) { send_raw(s, fw, data, len, d->second.addr); g_forwarded++; }
@@ -172,14 +188,17 @@ void net_pump() {
     if (!stats_at) stats_at = now;
     if (now - stats_at >= 5000) {
         if (g_sent_b || g_sent_d || g_got || g_forwarded)
-            logf("net: last 5 s: sent %d broadcast + %d direct (%zu bytes), %d own broadcasts heard back, "
-                 "received %d (%zu bytes), passed on %d; %zu nodes known",
-                 g_sent_b, g_sent_d, g_sent_bytes, g_echoed, g_got, g_got_bytes, g_forwarded, g_peers.size());
-        g_sent_b = g_sent_d = g_got = g_forwarded = g_echoed = 0; g_sent_bytes = g_got_bytes = 0;
+            logf("net: last 5 s: sent %d broadcast (%d as LAN broadcasts) + %d direct (%zu bytes), "
+                 "%d own broadcasts heard back, received %d (%zu bytes), passed on %d; %zu nodes known",
+                 g_sent_b, g_lan_bcasts, g_sent_d, g_sent_bytes, g_echoed, g_got, g_got_bytes, g_forwarded, g_peers.size());
+        g_sent_b = g_sent_d = g_got = g_forwarded = g_echoed = g_lan_bcasts = 0; g_sent_bytes = g_got_bytes = 0;
         stats_at = now;
     }
+    // (taken again: the pump above stamped peers after the first reading of the clock, and an unsigned
+    // `now - seen` with seen later than now wraps to "silent for ages")
+    now = GetTickCount64();
     for (auto it = g_peers.begin(); it != g_peers.end();)
-        if (it->second.via_relay && now - it->second.seen > 30000) {
+        if (now > it->second.seen && now - it->second.seen > 30000) {
             logf("net: node %s went quiet, forgotten", node_str((const uint8_t*)it->first.data()).c_str());
             it = g_peers.erase(it);
         } else {
@@ -293,9 +312,15 @@ static int WINAPI my_sendto(SOCKET so, const char* buf, int len, int flags, cons
     if (g_client) {
         send_raw(s, w, (const uint8_t*)buf, len, g_relay);
     } else if (bcast) {
-        lan_broadcast(s, w, (const uint8_t*)buf, len);
-        for (auto& p : g_peers)                        // our own clients aren't on the LAN
-            if (p.second.via_relay) send_raw(s, w, (const uint8_t*)buf, len, p.second.addr);
+        for (auto& p : g_peers) send_raw(s, w, (const uint8_t*)buf, len, p.second.addr);
+        ULONGLONG now = GetTickCount64();
+        if (g_peers.empty() || now - g_lan_bcast_at >= 1000) {
+            Wire bw = w;
+            bw.flags |= F_LAN_BCAST;
+            lan_broadcast(s, bw, (const uint8_t*)buf, len);
+            g_lan_bcast_at = now;
+            g_lan_bcasts++;
+        }
     } else {
         auto d = g_peers.find(key(ia->node));
         if (d != g_peers.end()) send_raw(s, w, (const uint8_t*)buf, len, d->second.addr);
