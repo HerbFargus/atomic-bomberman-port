@@ -1,0 +1,277 @@
+entry,name,module,summary,confidence
+444550,memchk_realloc,memchk,"realloc with 0xfeedface/0xbeefcafe header+footer, tracks block/byte counts (= fallout2-ce memoryBlockRealloc)",high
+444630,gnw_internal_free,gnw,free through the installed free proc ptr 0x45c500 (= fallout2-ce internal_free),high
+444638,memchk_free,memchk,"validate guards, fill 0xCC, free, update counters (= fallout2-ce memoryBlockFree)",high
+4446ec,memchk_prep_block,memchk,"write size + 0xfeedface header and 0xbeefcafe footer, return user ptr (= fallout1 mem_prep_block)",high
+44470c,memchk_validate_block,memchk,"""Memory header/footer stomped"" checks (= fallout2-ce memoryBlockValidate)",high
+4447d8,gnw_dinput_exit,gnw,"unacquire+release keyboard and mouse devices, release DirectInput (= fallout2-ce directInputFree)",high
+444848,gnw_mouse_device_acquire,gnw,IDirectInputDevice::Acquire on the mouse (= fallout2-ce mouseDeviceAcquire),high
+444874,gnw_mouse_device_unacquire,gnw,Unacquire the mouse device (= fallout2-ce mouseDeviceUnacquire),high
+444908,gnw_keyboard_device_acquire,gnw,Acquire the keyboard device (= fallout2-ce keyboardDeviceAcquire),high
+444934,gnw_keyboard_device_unacquire,gnw,Unacquire the keyboard device (= fallout2-ce keyboardDeviceUnacquire),high
+44495c,gnw_keyboard_device_reset,gnw,acquire then GetDeviceData(INFINITE) to flush buffered keys (= fallout2-ce keyboardDeviceReset),high
+444ae8,gnw_mouse_device_free,gnw,unacquire and release the mouse device (= fallout2-ce mouseDeviceFree),high
+444bd0,gnw_keyboard_device_free,gnw,unacquire and release the keyboard device (= fallout2-ce keyboardDeviceFree),high
+444c00,gnw_vcr_record,gnw,"start input recording to a file (""wb""), 0x18-byte entries (= fallout2-ce vcrRecord)",high
+444d6c,gnw_vcr_play,gnw,"load a recording (""rb"") and start playback with terminate flags/callback (= fallout2-ce vcrPlay)",high
+444e74,gnw_vcr_stop,gnw,"stop record (dump+close) or playback (restore layout, callback) (= fallout2-ce _vcr_stop)",high
+444f4c,gnw_vcr_update,gnw,per-frame record/playback step; replays key/mouse entries on time (= fallout2-ce _vcr_update),high
+4451bc,gnw_vcr_init_buffer,gnw,allocate the 4096-entry vcr buffer (= fallout2-ce vcrInitBuffer),high
+4451f0,gnw_vcr_free_buffer,gnw,free the vcr buffer (= fallout2-ce vcrFreeBuffer),high
+445228,gnw_vcr_clear,gnw,reset vcr buffer index (= fallout2-ce vcrClear),high
+445248,gnw_vcr_dump,gnw,write all buffered entries to the vcr file (= fallout2-ce vcrDump),high
+4452cc,gnw_vcr_load,gnw,read up to 4096 entries from the vcr file (= fallout2-ce vcrLoad),high
+445358,gnw_vcr_write_entry,gnw,"write one vcr entry (type, time, counter, payload) (= fallout2-ce vcrWriteEntry)",high
+44543c,gnw_vcr_read_entry,gnw,read one vcr entry (= fallout2-ce vcrReadEntry),high
+44550c,memmove,crt,overlap-safe copy (backwards when dst overlaps src),medium
+445560,gnw_rect_exit,gnw,free the rect-node free list 0x45c560 (= fallout2-ce _GNW_rect_exit),high
+445584,gnw_rect_clip_list,gnw,"subtract a rect from a rect list, splitting nodes (= fallout2-ce _rect_clip_list)",high
+44570c,gnw_rect_clip,gnw,split rect b around t into up to 4 nodes (= fallout2-ce rect_clip),high
+445818,gnw_rect_malloc,gnw,"pop a rect node from free list, refilling 10 at a time (= fallout2-ce _rect_malloc)",high
+445864,gnw_rect_free,gnw,push a rect node back on the free list (= fallout2-ce _rect_free),high
+445878,gnw_rect_union,gnw,bounding rect of two rects (= fallout2-ce rectUnion),high
+4458c8,gnw_rect_intersection,gnw,"intersect two rects, -1 if disjoint (= fallout2-ce rectIntersection)",high
+445934,__fptan_chk,crt,tan helper with FPTAN / fsin-fcos fallback (Pentium FDIV-safe path); unreferenced,low
+4459f0,__STOSB,crt,"Watcom byte fill helper: align, dword fill via __STOSD, tail bytes",medium
+445a27,__STOSD,crt,"Watcom dword fill helper (unrolled, 32-byte aligned)",medium
+445c4d,comm_modem_close,comm,"net modem driver close: hang up / drain TX, drop line, close port 0x4a44bc",low
+445fa2,comm_modem_map_error,comm,map CommLib error codes to net-driver error codes (modem driver),low
+44608d,comm_modem_check,comm,"5000 ms reply wait, send ""AT"", expect a response; 1 if the modem answers",low
+44624d,comm_serial_close,comm,"net serial driver close: drain TX, close port 0x4a48e0",low
+4465aa,comm_serial_map_error,comm,map CommLib error codes to net-driver error codes (serial driver copy),low
+446619,comm_checksum,comm,byte sum checksum of a buffer (net serial packets),low
+446651,__STK,crt,"Watcom stack check body: compare against thread stack bottom, else Stack Overflow",medium
+446670,__STKOVERFLOW,crt,"""Stack Overflow!"" fatal runtime error",high
+446680,__GRO,crt,touch stack pages 4K at a time (stack grow probe),medium
+4467da,__sscanf_cget_string,crt,sscanf get-char from string; sets EOF flag at NUL,medium
+446807,vsscanf,crt,vsscanf: string source into __scnf,medium
+44682e,sscanf,crt,sscanf varargs wrapper,medium
+44684f,strupr,crt,uppercase a string in place,high
+446880,gnw_lzss_decode_to_buf,gnw,"LZSS (4K window, 0xfee start) decode from file stream into buffer (= fallout lzss_decode_to_buf)",high
+447b90,gnw_lzss_decode_to_file,gnw,LZSS decode from file stream into a FILE* (= fallout lzss_decode_to_file),high
+449e29,ungetc,crt,Watcom ungetc,high
+449ec4,vfprintf_thunk,crt,jump stub to vfprintf (0x44edc8),medium
+449ed0,gnw_assoc_default_malloc,gnw,assoc default malloc (jump to malloc) (= fallout assoc default_malloc),medium
+449ed8,gnw_assoc_default_realloc,gnw,assoc default realloc (jump to realloc),medium
+449ee0,gnw_assoc_default_free,gnw,assoc default free (jump to free),medium
+449ee8,gnw_assoc_init,gnw,"init assoc array (signature 0xfebafeba, size, datasize, funcs) (= fallout2-ce assocInit)",high
+449f4c,gnw_assoc_resize,gnw,grow assoc node array (= fallout2-ce assocResize),high
+449f88,gnw_assoc_free,gnw,free all keys/data and the array (= fallout2-ce assocFree),high
+44a004,gnw_assoc_find_index_for_key,gnw,"binary search for key, returns insert index (= fallout2-ce assocFindIndexForKey)",high
+44a088,gnw_assoc_search,gnw,index of key or -1 (= fallout2-ce assocSearch),high
+44a0b4,gnw_assoc_insert,gnw,insert key+data sorted (= fallout2-ce assocInsert),high
+44a214,gnw_assoc_delete,gnw,remove key (= fallout2-ce assocDelete),high
+44a2b0,gnw_assoc_copy,gnw,copy an assoc array (= fallout2-ce assocCopy),high
+44a310,gnw_assoc_find_prefix,gnw,"next entry whose key starts with a prefix followed by NUL, "" ("", "" ["" or ""/TL""",medium
+44a3bc,gnw_assoc_read_int32,gnw,read big-endian int from FILE* (= fallout2-ce assocReadInt32),high
+44a420,gnw_assoc_read_header,gnw,read size/max/datasize/load-fn header (= fallout2-ce assocReadAssocHeader),high
+44a484,gnw_assoc_load,gnw,load assoc array from FILE* (= fallout2-ce assocLoad),high
+44a618,gnw_assoc_write_int32,gnw,write big-endian int to FILE* (= fallout2-ce assocWriteInt32),high
+44a68c,gnw_assoc_write_header,gnw,write assoc header (= fallout2-ce assocWriteAssocHeader),high
+44a6d0,gnw_assoc_save,gnw,save assoc array to FILE* (= fallout2-ce assocSave),high
+44a7fc,gnw_assoc_read_header_xfile,gnw,read assoc header from a db File,medium
+44a864,gnw_assoc_load_xfile,gnw,load assoc array from a db File (= fallout2-ce _assoc_load_xfile),medium
+44a9f8,gnw_assoc_write_header_xfile,gnw,write assoc header to a db File,medium
+44aa48,gnw_assoc_save_xfile,gnw,save assoc array to a db File (= fallout2-ce _assoc_save_xfile),medium
+44ab3b,__opendir_is_dir_path,crt,true if path ends in \ / or .,medium
+44ab68,__opendir_find_first,crt,"FindFirstFileA + attribute filter, fill dirent",medium
+44abc8,__opendir,crt,Watcom NT opendir with attribute mask; appends *.* for directories,medium
+44ac9b,opendir,crt,"opendir(path) = __opendir(path, ~_A_VOLID)",high
+44aca8,readdir,crt,readdir via FindNextFileA,high
+44ad1b,closedir,crt,closedir: FindClose + free,high
+44ad68,strdup,crt,malloc + copy,high
+44adb0,gnw_mmx_blit,gnw,"copy width x height rect, MMX 8-byte path if mmx enabled 0x45c4c8 (= fallout2-ce mmxBlit)",high
+44aed5,gnw_mmx_blit_trans,gnw,"transparent blit skipping 0 bytes, MMX path (= fallout2-ce mmxBlitTrans)",high
+44b040,gnw_mmx_is_supported,gnw,CPUID feature bit 23 test (= fallout2-ce mmxIsSupported),high
+44b080,gnw_mmx_blit_dispatch,gnw,picks a copy routine from jump table 0x44b418 by alignment/size; unreferenced,low
+44b4a0,gnw_argv_clear,gnw,zero an argc/argv pair,medium
+44b4b4,gnw_argv_build,gnw,"argv[0] = module filename, then split cmdline on whitespace (WinMain helper)",medium
+44b688,gnw_argv_free,gnw,free each argv string and the array,medium
+44b700,__sigint_ctrl_handler,crt,console ctrl handler body: raise(SIGINT); FALSE for close/logoff events,medium
+44b735,__sig_need_ctrl_handler,crt,true if SIGINT or SIGBREAK has a user handler,medium
+44b774,__install_ctrl_handler,crt,SetConsoleCtrlHandler(add) once,medium
+44b7a0,__remove_ctrl_handler,crt,SetConsoleCtrlHandler(remove),medium
+44b7dc,raise,crt,raise(sig): run handler from thread signal table; SIG_DFL abort terminates,medium
+44b815,__sigfpe_handler,crt,call the SIGFPE handler with an FPE code,medium
+44b85c,signal,crt,"signal(sig, func) for sigs 1..12, EINVAL otherwise",high
+44b941,__sig_init_tls,crt,copy default signal table into thread data,medium
+44b96e,__null_sigfpe_rtn,crt,empty routine,low
+44bd3f,__NewExceptionFilter,crt,install SEH exception registration for the thread,medium
+44bd7d,__DoneExceptionFilter,crt,"remove SEH registration, reset SIGINT/SIGBREAK",medium
+44bdcc,_wstart_,crt,PE entry: set WinMain ptr (0x443c70) and run startup,medium
+44be4a,__log87_err,crt,log() domain/singularity error -> __math1err (caller 0x443f66 is log),medium
+44be86,__pow87_err,crt,pow() error classification -> __math2err (caller 0x443fd4 is pow),medium
+44bf10,__fdiv_chk_operands,crt,Pentium FDIV bug operand check for the __adj_fdiv helpers,low
+44c027,__pow_const_dispatch,crt,indexed jump through table 0x45ceac (pow special cases),low
+44c4c3,__fdivp_sti_st,crt,FDIV-bug safe fdivp (library match),high
+44c4d6,__fdivrp_sti_st,crt,FDIV-bug safe fdivrp (library match),high
+44c4fc,__adj_fdiv_m32,crt,FDIV-bug safe fdiv m32 (library match),high
+44c548,__adj_fdiv_m64,crt,FDIV-bug safe fdiv m64 (library match),high
+44c594,__adj_fdivr_m32,crt,FDIV-bug safe fdivr m32 (library match),high
+44c5e0,__adj_fdivr_m64,crt,FDIV-bug safe fdivr m64 (library match),high
+44c638,__GetThreadPtr_single,crt,single-thread __GetThreadPtr: returns __FirstThreadData 0x4a5e28,high
+44c63d,__NullRtn,crt,empty lock/unlock routine (single-threaded default),high
+44c63e,__allocPOSIXHandle_thunk,crt,jump stub to __allocPOSIXHandle,medium
+44c643,__freePOSIXHandle_thunk,crt,jump stub to __freePOSIXHandle,medium
+44c648,__NTInit,crt,"thread data, std handles, env, _LpPgmName/_LpCmdLine, GetVersion",high
+44c76f,__NTMainInit,crt,__NTInit + exception filter + __InitRtns(255),medium
+44c7b5,__exit,crt,"DoneExceptionFilter, __FiniRtns(0,255), ExitProcess",high
+44c7d4,__flush,crt,"flush a FILE buffer (write out, or seek back over unread input)",high
+44c8be,__set_EDOM,crt,errno = EDOM (falls into __set_errno),medium
+44c8c3,__set_errno,crt,errno in thread data +4,high
+44c8d1,__set_ERANGE,crt,errno = ERANGE (14),high
+44c8e8,__set_doserrno,crt,_doserrno in thread data +8,high
+44c8f6,__exp87_err,crt,exp() overflow/underflow error -> __math1err (caller 0x44436c is exp),medium
+44c971,remove,crt,"DeleteFileA, errno from GetLastError",high
+44c98a,__null_int23_exit,crt,empty exit hook,medium
+44c98b,exit,crt,run exit hooks then _exit,high
+44c9a3,_exit,crt,"int23/FPE exit hooks, optional callback 0x45c9a8, __exit",high
+44ca20,comm_win32_map_error,comm,map GetLastError to CommLib error codes,medium
+44cb84,comm_win32_use_xon_xoff,comm,"set DCB fOutX/fInX, SetCommState (port vtable +0x2d)",high
+44cbe8,comm_win32_use_rts_cts,comm,set DCB fOutxCtsFlow + RTS handshake (vtable +0x31),high
+44cc50,comm_win32_use_dtr_dsr,comm,set DCB fOutxDsrFlow + DTR handshake (vtable +0x35),high
+44ccb8,comm_win32_write_buffer,comm,"overlapped WriteFile up to TX space, count at +0x15 (vtable +0x55)",high
+44cddc,comm_win32_write_char,comm,write one char via write_buffer (vtable +0x21),medium
+44cdf4,comm_win32_read_buffer,comm,"ReadFile of queued RX bytes, -8 if empty (vtable +0x59)",high
+44ced8,comm_win32_read_char,comm,"read one char, -8 if none (vtable +0x19)",high
+44cefc,comm_win32_clear_tx_buffer,comm,PurgeComm(PURGE_TXCLEAR) (vtable +0x51),medium
+44cf28,comm_win32_peek_char,comm,peek next RX char,medium
+44cf8c,comm_win32_get_line_status,comm,ClearCommError -> break/frame/parity/overrun bits (vtable +0x69),medium
+44cfdc,comm_win32_send_break,comm,"SetCommBreak, delay ms, ClearCommBreak (vtable +0x61)",high
+44d00c,comm_win32_set_port,comm,"baud (115200/256000 fixups), parity N/O/E/M/S, data, stop bits (vtable +0x29)",high
+44d100,comm_win32_open_device,comm,"CreateFile \\.\COM%d, SetupComm, DCB defaults, non-blocking timeouts",high
+44d230,comm_win32_port_close,comm,"drop DTR/RTS, CloseHandle, free (vtable +0x25)",high
+44d280,comm_win32_port_open,comm,"alloc port, open COMn, set params, fill driver vtable (Greenleaf-style Win32 PortOpen)",high
+44d2dc,comm_win32_port_open_tail,comm,"tail fragment of comm_win32_port_open (alloc driver data, fill vtable)",low
+44d400,comm_hm_reset,comm,"send ""ATZ"" (Hayes reset)",high
+44d414,comm_hm_strcat_int,comm,append a decimal number to a string,medium
+44d468,comm_hm_set_register,comm,"send ""ATS<reg>=<value>""",high
+44d56c,comm_hm_set_auto_answer_rings,comm,ATS0=n,high
+44d578,comm_hm_get_ring_count,comm,read S1 (ring count),medium
+44d588,comm_hm_set_escape_char,comm,ATS2=n,high
+44d598,comm_hm_set_cr_char,comm,ATS3=n,high
+44d5a8,comm_hm_set_lf_char,comm,ATS4=n,high
+44d5b8,comm_hm_set_backspace_char,comm,ATS5=n,high
+44d5c8,comm_hm_set_dialtone_wait,comm,ATS6=n,high
+44d5d8,comm_hm_set_carrier_wait,comm,ATS7=n,high
+44d5e8,comm_hm_set_comma_pause,comm,ATS8=n,high
+44d5f8,comm_hm_set_carrier_detect_time,comm,ATS9=n,high
+44d608,comm_hm_set_carrier_loss_time,comm,ATS10=n,high
+44d618,comm_hm_set_dtmf_speed,comm,ATS11=n,high
+44d628,comm_hm_set_escape_guard_time,comm,ATS12=n,high
+44d638,comm_hm_get_register_13,comm,read S13,medium
+44d648,comm_hm_get_register_14,comm,read S14,medium
+44d658,comm_hm_get_register_15,comm,read S15,medium
+44d668,comm_hm_go_online,comm,"send ""ATO""",high
+44d6a8,comm_hm_dial,comm,ATDP/ATDT/ATD + number by dial method (+0x11),high
+44d738,comm_hm_repeat_last_command,comm,"send ""A/""",high
+44d754,comm_hm_dial_answer_mode,comm,"dial with trailing ""R"" (reverse/answer mode)",high
+44d80c,comm_hm_dial_stay_command_mode,comm,"dial with trailing "";"" (return to command mode)",high
+44d8c4,comm_hm_answer,comm,"send ""ATA""",high
+44d8e0,comm_hm_send_command_int,comm,"send ""<cmd><n>"" and wait for response",high
+44d988,comm_hm_set_carrier,comm,ATC0/1,high
+44d9a8,comm_hm_set_echo,comm,ATE0/1,high
+44d9c8,comm_hm_set_duplex,comm,ATF0/1,high
+44d9e8,comm_hm_hook,comm,ATH0..2 (hang up / off hook),high
+44da08,comm_hm_set_speaker,comm,ATMn,high
+44da28,comm_hm_set_quiet,comm,ATQn,high
+44da48,comm_hm_set_extended_results,comm,ATXn,high
+44da68,comm_hm_set_verbose,comm,ATVn,high
+44da88,comm_hm_set_response_wait,comm,set reply timeout 0x45c684 (negated ms) and expected reply 0x45c688,medium
+44dab8,comm_hm_send_command,comm,"send command + CR, then delay or wait for the expected reply line",high
+44db94,comm_hm_write_command,comm,write string with terminator and wait for TX to drain,medium
+44dbc4,comm_hm_get_register,comm,"send ""ATSn?"" and parse the numeric reply",high
+44dd54,comm_hm_input_line,comm,"read a CR-terminated line with ms timeout, skips LF",high
+44de10,comm_hm_set_backspace_char_2,comm,ATS5=n (duplicate entry),medium
+44de20,comm_hm_set_cr_char_2,comm,ATS3=n (duplicate entry),medium
+44de30,comm_hm_set_escape_char_2,comm,ATS2=n (duplicate entry),medium
+44de40,comm_hm_set_lf_char_2,comm,ATS4=n (duplicate entry),medium
+44de50,comm_tx_empty,comm,1 when the port TX queue is empty (vtable +0x45),medium
+44de90,comm_get_dsr,comm,modem status & 0x20 (DSR),high
+44dea4,comm_get_cd,comm,modem status & 0x80 (carrier detect),high
+44debc,comm_get_ri,comm,modem status & 0x40 (ring indicator),high
+44ded0,comm_get_cts,comm,modem status & 0x10 (CTS),high
+44def0,comm_crc16_block,comm,CRC-16 over a buffer with table 0x45c694,high
+44df1c,comm_crc16_update,comm,CRC-16 one-byte update,high
+44df38,comm_crc16_update_2,comm,CRC-16 one-byte update (duplicate),medium
+44df54,comm_crc16_update_3,comm,CRC-16 one-byte update (duplicate),medium
+44df80,comm_write_buffer_timed,comm,"write a buffer, retrying while TX full until timeout",medium
+44e020,comm_drain_rx,comm,read and discard until the RX buffer is empty,medium
+44e04c,__exit_with_msg,crt,write message to the stderr handle then __exit,medium
+44e083,__fatal_runtime_error,crt,show message (GUI hook 0x450122 or stderr) and exit,high
+44e0a0,__bprintf_putc,crt,buffer putc with size limit for _bprintf,medium
+44e0bf,_vbprintf,crt,bounded vsprintf into a buffer via __prtf,medium
+44e0e8,_bprintf,crt,bounded sprintf varargs wrapper,medium
+44e10f,__scnf_cget,crt,scanf: get next char via source callback,medium
+44e116,__scnf_uncget,crt,scanf: push back a char via source callback,medium
+44e11e,__scnf,crt,Watcom scanf engine (format parser),high
+44e365,__scnf_get_opt,crt,parse * width and size modifiers (N F h l L w),medium
+44e45a,__scnf_scan_white,crt,skip whitespace,medium
+44e499,__scnf_scan_char,crt,%c,medium
+44e52e,__scnf_scan_string,crt,%s,medium
+44e651,__scnf_report_scan,crt,%n,medium
+44e6af,__scnf_makelist,crt,build 256-bit set for %[...],medium
+44e6f2,__scnf_scan_arb,crt,%[...] scanset,medium
+44e7ec,__scnf_scan_float,crt,%e %f %g,medium
+44eb03,__scnf_scan_int,crt,%d %i %o %u %x %p,medium
+44ecf3,__scnf_radix_value,crt,"digit value for a char (0-9, a-f), 16 if none",medium
+44ed1a,__scnf_chktrunc,crt,get next char unless the field width is exhausted,medium
+44ed40,__ioalloc,crt,allocate a FILE buffer (4096 / 134 for tty / 1 unbuffered),high
+44edb7,__fprtf_putc,crt,vfprintf output callback: fputc and count,medium
+44edc8,vfprintf,crt,"vfprintf via __prtf, temp-buffers unbuffered streams",high
+44ee64,__set_errno_dos,crt,set _doserrno and map NT error to errno,high
+44eeb5,__set_errno_nt,crt,__set_errno_dos(GetLastError()),high
+44eec4,__MakeDOSDT,crt,FILETIME -> local -> DOS date/time,high
+44eee6,__FromDOSDT,crt,DOS date/time -> FILETIME,high
+44ef0e,__GetNTDirInfo,crt,copy WIN32_FIND_DATA into a dirent,high
+44ef49,__NTFindNextFileWithAttr,crt,skip find results not matching the attribute mask,high
+44ef7d,__terminate,crt,"""ABNORMAL TERMINATION"" fatal error",high
+44ef8f,_control87,crt,read/modify the 8087 control word,high
+44efeb,__init_80x87,crt,set FPU helper ptrs if present then init the FPU,low
+44f070,__NTRealKey,crt,true for a key-down event that is not shift/ctrl/alt,high
+44f09c,__NTGetConsoleHandles,crt,open conin$/conout$ once,medium
+44f105,__NTConsoleInput,crt,console input handle,medium
+44f110,__NTConsoleOutput,crt,console output handle,medium
+44f11b,__POSIXHandles_full,crt,1 if the handle table has no free slot,low
+44f160,__allocPOSIXHandle,crt,"store an OS handle in the first free POSIX slot, growing the table",high
+44f1d9,__setOSHandle,crt,set OS handle for an fd (and SetStdHandle for 0-2),medium
+44f275,__freePOSIXHandle,crt,clear a POSIX handle slot,high
+44f2a1,__initPOSIXHandles,crt,register stdin/stdout/stderr handles,high
+44f2d8,__next_file_id,crt,increment and return a counter (used by open),low
+44f2ea,__WinMainStartup,crt,"init routines, thread data, stack, cmdline; call WinMain then exit",medium
+44f3dc,__math1err,crt,one-arg math error -> __math2err,high
+44f3e6,__math2err,crt,"classify error, build exception, call matherr handler",high
+44f4c1,__null_sema4_rtn,crt,empty routine,low
+44f4c2,__CloseSemaphore,crt,close a semaphore's mutex and clear it,medium
+44f524,__CloseFileSemaphore,crt,close per-handle semaphore then free the POSIX handle,low
+44f575,__AccessSemaphore,crt,recursive mutex acquire,high
+44f5d7,__ReleaseSemaphore,crt,recursive mutex release,high
+44f5fc,__MultipleThread,crt,multi-thread __GetThreadPtr: TlsGetValue or create data,high
+44f61c,__AllocInitThreadData,crt,"calloc thread data, set thread id",high
+44f65b,__NTThreadInit,crt,TlsAlloc (skip low slots on Win32s),medium
+44f6a7,__NTAddThread,crt,add thread data to list and TlsSetValue,high
+44f6f4,__NTRemoveThread,crt,"remove thread data, TlsSetValue 0, close handle",high
+44f74b,__NTThreadFini,crt,TlsFree,high
+44f76b,__InitMultipleThread,crt,swap in multi-thread lock/semaphore/thread-ptr routines,high
+44f884,__FiniSema4s,crt,"close all semaphores, free threads, TlsFree",medium
+44f8f0,__InitRtns,crt,run XI init routines by priority,high
+44f93b,__FiniRtns,crt,run YI fini routines by priority range,high
+44f98a,__qwrite,crt,"low-level write (append seek, WriteFile), ENOSPC on short write",high
+44fa30,comm_delay_ticks,comm,busy-wait n 55 ms ticks calling the idle hook,medium
+44fa54,comm_delay_ms,comm,busy-wait ms calling the idle hook 0x45c9c8,medium
+44faa8,comm_free_slot,comm,free a pointer if index 0..34 (unused helper),low
+44fac4,comm_calloc,comm,"calloc(1, n)",high
+44fad4,comm_free,comm,jump stub to free,medium
+44faf4,comm_free_slot_2,comm,free a pointer if index 0..34 (duplicate),low
+44fb24,comm_free_slot_3,comm,free a pointer if index 0..34 (duplicate),low
+44fb5c,comm_port_dump_status_stub,comm,"default dump_port_status: calls back, returns error -24",low
+44fb84,comm_port_close_default,comm,default close: unlink port from list and free,medium
+44fbc4,comm_close_all_ports,comm,atexit: close every open port,high
+44fbe4,comm_port_init_defaults,comm,fill port vtable with stubs and link into port list 0x45c9b8,high
+44fccc,comm_port_unlink,comm,unlink port from list and free,high
+44fd00,comm_port_null,comm,static dummy port with error -5 for failed opens,medium
+44fd40,comm_win32_dump_port_status,comm,print DCB/COMSTAT/modem status lines via callback (vtable +0x5d),high
+44ffe0,utoa,crt,unsigned to string in a radix,high
+45002a,itoa,crt,int to string (sign for radix 10),high
+450050,comm_write_string,comm,write string and terminator char (-2 = CR LF),medium
+4500d0,comm_idle_default,comm,"default idle hook, returns 0",low

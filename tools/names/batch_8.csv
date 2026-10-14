@@ -1,0 +1,277 @@
+entry,name,module,summary,confidence
+4500e0,comm_pump_messages,comm,"PeekMessage/Translate/Dispatch loop until queue empty; the comm delay loops (44fa30, 44df80) yield here",medium
+450122,__EnterWVIDEO,crt,if the Watcom debugger is present (0x45c9cc) break into it with the fatal message; called by __fatal_runtime_error,medium
+450148,__prtf,crt,"Watcom printf engine: walks the format, calls the per-char output callback (ECX); %n stores count",high
+4504e7,getprintspecs,crt,"__prtf: parses flags, width, precision (incl *) and size modifiers (h l L N F w) into the spec",high
+450625,evalflags,crt,__prtf: parses - # + space 0 flags into the spec,high
+450684,far_strlen,crt,__prtf: strlen bounded by precision,high
+4506a8,far_other_strlen,crt,__prtf: wide-string length bounded by precision (%S / %ls),high
+4506cb,fmt4hex,crt,__prtf: hex-format a value into N zero-padded digits (used for %p),high
+450729,FixedPoint_Format,crt,__prtf: formats a 16.16 fixed-point value (Watcom %f with h modifier),medium
+45081e,__prtf_efg_format,crt,__prtf: calls the floating-point formatter through __EFG_printf (0x45c9d0),medium
+450825,formstring,crt,__prtf: converts one argument (d i u o x X p c s S n f e g) to text and computes padding,high
+450d0e,strupr,crt,uppercase a string in place (via toupper); used for %X / %P,high
+450d26,__no_fp_support_loaded,crt,fatal 'Floating point support not loaded' (default __EFG_printf/scanf stub),medium
+450d38,__FDFS,crt,"convert a double (EDX:EAX) to float bits, inf on overflow / 0 on underflow; used by scanf %f",medium
+450d84,__chktty,crt,on first use mark a FILE as _ISTTY (and line-buffered if unbuffered) when isatty(handle),high
+450db5,__null_hook,crt,empty function (no-op hook called by spawnve),low
+450db6,__x87id,crt,detects 287 vs 387 by comparing +inf and -inf; returns 2 or 3,medium
+450ddd,__GetIOMode,crt,"returns __io_mode[handle] (0x45ca38), lazily setting the tty bit for std handles 0-3",high
+450e32,__SetIOMode,crt,__io_mode[handle] = mode / 0x4000 (in-use),high
+450e47,__RegisterThreadDataSize,crt,__ThreadDataSize (0x45ca3c) += n,medium
+450e5c,stackavail,crt,bytes of stack left above the thread's stack low limit,medium
+450e8b,__init_amblksiz,crt,"sets _amblksiz (0x45ca44) = 0x8000, the heap growth granule",medium
+450e9c,__rterrmsg,crt,writes '<error type>: <func>' plus newline to stderr (math error report),medium
+450ee4,__matherr,crt,math error dispatch: calls matherr(); if 0 prints the error and sets errno EDOM/ERANGE; returns retval,medium
+450f13,__MultipleThread,crt,returns the TLS thread data (TlsGetValue); fatal 'Thread has no thread-specific data',medium
+450f4a,__AddThreadData,crt,"adds a (tid, data) node to the thread-data list 0x4a6060 under lock",medium
+450fab,__RemoveThreadData,crt,unlinks and frees a thread's node from the thread-data list,medium
+450ff5,__FreeThreadDataList,crt,frees every node of the thread-data list at exit,medium
+45101e,calloc,crt,malloc(n*size) and zero it,high
+451036,thunk___FreeThreadDataList,crt,thunk to __FreeThreadDataList,medium
+451060,utoa,crt,unsigned to string in any base (digits 0-9a-z),high
+4510aa,itoa,crt,signed to string; '-' only for base 10,high
+4510c5,isatty,crt,GetFileType(handle) == FILE_TYPE_CHAR,high
+451106,thunk_matherr,crt,thunk to the default matherr (returns 0),medium
+45110b,__get_std_stream,crt,"&__iob[n] for n<=3 (FILE is 0x1a bytes at 0x45ca54), else NULL",high
+45112a,__thread_init_hook_default,crt,"default thread-attach hook, returns 0",low
+451134,_endthread,crt,"calls the end-thread hook (0x45ca4c, default __end_thread_default)",medium
+45113b,__call_thread_init_hook,crt,calls the thread-attach hook (0x45ca50),low
+451142,__set_thread_hooks,crt,swaps the three thread hook pointers (0x45ca48/4c/50) with the caller's,low
+451181,matherr,crt,default user matherr: returns 0,medium
+451184,begin_thread_helper,crt,"thread entry: allocs thread data, sets stack limit, SetEvent to release creator, runs func, _endthread",medium
+451304,__end_thread_default,crt,"frees thread data, removes from list, ExitThread(0)",medium
+45132e,__open_flags,crt,parses an fopen mode string (r w a + b t) into _READ/_WRITE/_APPEND/_BINARY flags,high
+4513ff,__doopen,crt,"opens the file with sopen for a FILE, fills it, seeks to end for append, __chktty",high
+4514c3,_fsopen,crt,"fopen with share mode: __open_flags, __allocfp, __doopen",high
+4514fc,fopen,crt,"_fsopen(name, mode, 0)",high
+451506,__freopen_reclaim_fp,crt,"freopen: closes the FILE if open, or moves it from the free list back to the open list",low
+451580,freopen,crt,reopen a FILE with a new name/mode,high
+4515e8,rewind,crt,"clear EOF/error flags and fseek(fp, 0, SEEK_SET)",high
+4515ff,fgets,crt,"read a line (up to n-1 chars, keeps newline) via fgetc",high
+45167a,strchr,crt,,high
+45168e,toupper,crt,ASCII-only,high
+45169c,strncpy,crt,"copies up to n chars, zero-pads",high
+4516c1,atoi,crt,"skips spaces, sign, decimal digits via the ctype table 0x45b608",high
+45172e,fclose,crt,checks the FILE is on the open list then __shutdown_stream,high
+45176d,__shutdown_stream,crt,__doclose then __freefp,high
+451782,__hexdigit,crt,"0-15 to '0'-'9','a'-'f' (tmp file names)",medium
+45178e,__MkTmpFile,crt,builds the tmpfile name 'tPPPP_NN.tmp' from the process id and stream number,medium
+4517f3,__doclose,crt,"flush, seek back unread input, close the handle, free the buffer, delete a tmpfile",high
+45189e,strcpy,crt,,high
+4518bd,__sprintf_putc,crt,"sprintf's __prtf output callback: store char, bump count",high
+451958,fwrite,crt,"buffered write; text mode goes through fputc, binary copies blocks or writes directly",high
+451b3e,fprintf,crt,varargs; calls __fprtf (0x44edc8) with the caller's FILE (bmstats.txt etc.),high
+451b5f,fread,crt,buffered read; text mode drops CR and stops at ^Z,high
+451d5e,strrchr,crt,,high
+451d78,strcat,crt,,high
+451dab,strlen,crt,,high
+451de9,tolower,crt,ASCII-only,high
+451df7,stricmp,crt,case-insensitive compare,high
+451e3e,time,crt,local time to time_t via mktime (rounds ms >= 500 up); stores to *t if given,high
+451e6d,abs,crt,,high
+451e74,fputs,crt,"writes a string via fputc, flushing line-buffered streams",high
+451f10,strcmp,crt,word-at-a-time compare,high
+451fb1,getenv,crt,searches environ (0x45cc74) for 'NAME=' case-insensitively,high
+452012,delay,crt,Sleep(ms),medium
+45201d,strstr,crt,,high
+4520db,_dos_findfirst,crt,"FindFirstFileA + attribute filter, fills the find_t; errors via __set_errno_nt",high
+45214b,_dos_findnext,crt,FindNextFileA + attribute filter,high
+452193,_dos_findclose,crt,FindClose on the find_t handle,high
+4521b3,qsort_swap,crt,qsort: swap two elements bytewise/dwordwise,high
+4521d9,qsort_med3,crt,qsort: median of three via the compare callback,high
+452231,qsort,crt,"Watcom qsort with explicit stack, med3 pivot, 3-way partition",high
+45266a,fgetc,crt,buffered getc; text mode drops CR and maps ^Z to EOF,high
+452708,__filbuf,crt,refill the buffer and return the next char or EOF,high
+452737,__fill_buffer,crt,"reads the next buffer (console via getche when tty unbuffered), sets EOF/error flags",high
+4527e3,fputc,crt,buffered putc; text mode emits CR before LF; flushes when full or line-buffered,high
+4528a6,printf,crt,varargs; __fprtf to stdout (0x45ca6e),high
+4528c8,strnicmp,crt,case-insensitive compare of at most n chars,high
+45291b,__vsprintf_putc,crt,"vsprintf's __prtf output callback: store char, bump count",high
+45292e,vsprintf,crt,__prtf into a buffer then NUL-terminate; used by debug_printf,high
+452943,fflush,crt,flush a FILE (write pending output or discard read-ahead); NULL flushes all,high
+452953,system,crt,"spawnlp(P_WAIT, %ComSpec% or CMD.EXE, '/c', cmd); NULL tests for a shell",high
+4529b3,chdir,crt,SetCurrentDirectoryA,high
+4529cc,malloc,crt,"Watcom near-heap allocator: walks the heap list (0x45cc68), grows via VirtualAlloc",high
+452abb,realloc,crt,"try _expand in place, else malloc+copy+free",high
+452b35,free,crt,finds the owning heap block and frees into it,high
+452bc3,tell,crt,"SetFilePointer(handle, 0, FILE_CURRENT)",high
+452c00,lseek,crt,"SetFilePointer(handle, offset, origin)",high
+452c3a,write,crt,low-level write; text mode expands LF to CRLF through a stack buffer; append seeks to end,high
+452ef2,read,crt,low-level read; text mode strips CR and stops at ^Z,high
+453099,open,crt,"varargs open(name, mode, perm) = sopen(name, mode, SH_COMPAT, perm)",high
+4530bd,sopen,crt,"CreateFileA with access/share/creation from the O_ flags, records the io mode",high
+453274,close,crt,validates the handle then __close,high
+4532bc,__allocfp,crt,"takes a FILE from the free list, a static __iob slot or malloc, links it into the open list",high
+453374,__freefp,crt,moves a FILE from the open list (0x4a606c) to the free list (0x4a6064),high
+4533ad,__purgefp,crt,frees every FILE on the free list,medium
+4533cc,getpid,crt,GetCurrentProcessId,high
+4533d6,__close,crt,CloseHandle the OS handle (or a user hook) and clear its io mode,high
+453445,__qread,crt,ReadFile into a buffer for a handle (or a user hook),high
+4534b9,__setEFGfmt,crt,"installs the floating-point printf/scanf converters (_EFG_Format, __cnvs2d)",high
+4534d4,__getlocaltime_tm,crt,GetLocalTime into a struct tm (isdst -1); returns milliseconds,medium
+453539,mktime,crt,"struct tm to time_t with normalisation, timezone and DST",high
+45368e,flushall,crt,__flushall(-1): flush every stream,high
+453693,__flushall,crt,flush every open stream whose flags match the mask; returns count,high
+4536ce,getche,crt,getch then echo with putch (unless an ungetch'd char),medium
+4536f0,__shell_switch,crt,writes '/c' for the shell command line,low
+4536fc,__file_exists,crt,"access(name, 0) == 0",medium
+45370e,spawnve,crt,"spawn with argv/envp: tries .COM/.EXE/.BAT, runs batch files through COMSPEC",high
+453a21,spawnlp,crt,varargs list form of spawnvp,high
+453a38,__MemAllocator,crt,"allocate from one heap's free list, splitting the block",high
+453ae0,__MemFree,crt,"return a block to a heap's free list, coalescing neighbours",high
+453beb,__LinkUpNewMHeap,crt,insert a fresh heap into the sorted heap list and init its free list,medium
+453c5f,__ExpandDGROUP,crt,grow the heap with a new VirtualAlloc'd region,medium
+453cef,__heap_grow,crt,_heapshrink then __ExpandDGROUP,low
+453d00,__AdjustAmount,crt,"rounds a heap growth request up (to _amblksiz, 4K pages)",medium
+453d4a,__nmemneed,crt,"out-of-memory hook stub, returns 0 (no retry)",medium
+453d4d,_msize,crt,size of a heap block,high
+453d56,_expand,crt,resize a heap block in place under the heap lock,high
+453d90,__HeapManager_expand,crt,grow/shrink a block by absorbing the following free block or splitting,medium
+453f5b,__GetNTAccessAttr,crt,O_RDONLY/WRONLY/RDWR to GENERIC_READ/WRITE flags,high
+453f87,__GetNTShareAttr,crt,SH_ share mode to FILE_SHARE_ flags,high
+454096,_EFG_Format,crt,__prtf %e %f %g handler: fetches the double and converts via _FtoS,high
+454180,__efg_trim_zeros,crt,%g: strips trailing zeros (and the point) unless '#',medium
+4541df,__cnvs2d,crt,scanf: string to double via strtod,medium
+4541ed,__leapyear,crt,Gregorian leap year test,high
+454228,__dst_rule_yday,crt,day of year a TZ DST rule (Jn / n / Mm.w.d) falls on in a given year,medium
+45430d,__dst_rules_inverted,crt,true when the DST start rule falls after the end rule (southern hemisphere),low
+454341,__isindst,crt,decides whether a struct tm is in daylight time from the TZ rules,medium
+454604,__time_less,crt,compares h:m:s of two struct tm,medium
+454634,__brktime,crt,"days + seconds to a struct tm (year, month, mday, yday, wday)",high
+454749,_gmtime,crt,time_t to struct tm in UTC into a caller buffer,high
+454767,gmtime,crt,_gmtime into the thread's static tm,high
+45477e,__set_tz_cache,crt,sets/clears the cached-OS-timezone flags (0x45cd1a),low
+4547d2,__GetNTTimeZoneInfo,crt,"GetTimeZoneInformation into timezone, dst offset and tzname[]",medium
+4548c8,tzset,crt,"parses the TZ environment variable, else the OS time zone",high
+454911,__tz_parse_num,crt,parse a decimal number for TZ,medium
+454935,__tz_parse_name_offset,crt,parse a TZ zone name and [+-]hh[:mm[:ss]] offset,medium
+454a5e,__tz_parse_rule,crt,"parse a TZ DST rule (Jn, n or Mm.w.d)[/time]",medium
+454c30,__setenvp,crt,builds the environ array (0x45cc74) from the environment block,high
+454ce8,__read_console_key,crt,ReadConsoleInputA until a key event; handles extended keys and repeat counts,medium
+454df3,getch,crt,unbuffered console key read (raw mode) or the ungetch char,high
+454e69,putch,crt,WriteConsoleA one char,high
+454ecb,access,crt,GetFileAttributesA; mode 2 fails on read-only,high
+454efd,__stpcpy,crt,strcpy returning the end pointer,medium
+454f0c,__cenvarg,crt,spawn: builds the environment block and command-line size,high
+45501e,__ccmdline,crt,spawn: joins argv into one command line,high
+45505f,__splitpath_part,crt,"_splitpath2 helper: copy one path component, NUL-terminate",medium
+4550b1,_splitpath2,crt,split a path into drive/dir/name/ext in one buffer (MBCS-aware),high
+45518c,__pick_slash,crt,_makepath: picks the first separator used and normalises to it,medium
+4551a0,_makepath,crt,"build a path from drive, dir, name, ext",high
+45538b,_dospawn,crt,CreateProcessA the command; P_WAIT waits and returns the exit code,high
+4554c9,spawnl,crt,varargs list form of spawnve with environ,high
+4554e7,spawnvp,crt,spawnvpe with environ,high
+4554f5,_heapenable,crt,enables/disables heap growth (0x45cd24) under the heap lock,medium
+455516,_heapshrink,crt,releases fully free heaps back to the OS,high
+45552a,__ReleaseMiniHeap,crt,VirtualFree a heap and fix the rover/cache pointers,medium
+455588,__UnlinkMiniHeap,crt,unlink a heap from the list after releasing it,medium
+4555e1,__fmt_exponent,crt,_FtoS: writes the exponent sign and digits,medium
+455684,__fmt_digits,crt,_FtoS: writes digits with the decimal point and zero fill,medium
+4556e7,__right_justify,crt,_FtoS: shifts a field right and blank-pads,medium
+455758,_FtoS,crt,double to text in E/F/G style (Watcom fltcvt),medium
+455992,strtod,crt,"string to double (sign, digits, point; exponent range checks)",medium
+455b85,_mbsnccnt,crt,number of MBCS characters in n bytes,medium
+455bc3,_mbsnbcnt,crt,bytes in the first n MBCS characters,medium
+455bf4,_mbsninc,crt,advance n MBCS characters,medium
+455c0d,_strninc,crt,"advance n characters, lead-byte aware",low
+455c52,_mbscat,crt,strcat alias for MBCS,low
+455ca3,_mbscpy,crt,strcpy alias for MBCS,low
+455cc2,_mbsdup,crt,strdup (malloc + copy),medium
+455d03,_mbsncat,crt,append n MBCS characters,medium
+455d59,__mbs_noop,crt,empty helper called after MBCS copies,low
+455d60,_mbsnbcat,crt,append n bytes without splitting a double-byte char,medium
+455e52,_mbsncpy,crt,copy n MBCS characters,medium
+455e71,_mbsnbcpy,crt,"copy n bytes without splitting a double-byte char, zero-pad",medium
+455f25,_mbsnextc_raw,crt,the (possibly double-byte) character at p,medium
+455f63,_mbvtop,crt,store a (possibly double-byte) character at p,medium
+455f7d,__mbc_tostring,crt,character code to a static 1-2 byte string (0x4a6080),medium
+455fb1,__mbinit,crt,GetCPInfo: enables MBCS handling (0x45cd2c) when the code page has lead bytes,medium
+455fe2,_mbgetcode,crt,read one MBCS character and advance,medium
+45604f,_mbsnextc,crt,"next MBCS character, NUL-safe",medium
+4560a1,_mbsinc,crt,advance one MBCS character,medium
+4560e7,_mbsdec,crt,step back one MBCS character,medium
+45616d,spawnvpe,crt,"spawnve, then retries each PATH directory on ENOENT",high
+4562c7,__fmt_inf_nan,crt,"writes 'inf'/'nan' for non-finite doubles, returns 1 if so",medium
+456359,__fp_floor_log10,crt,_FtoS helper: rounds an x87 value and stores it,low
+456395,__fp_scale_round,crt,__CvtDbl helper: scale by 10^n then round to an integer and compare to the pow10 table,low
+4563d6,__fp_scale10,crt,"multiply by 10^n from the pow10 table (0x45b760), with Pentium FDIV fixup",medium
+4564f3,__CvtDbl,crt,"double to decimal digit string, exponent and sign",medium
+4566d0,modf,crt,split a double into integer and fraction (bit-level),medium
+456760,__digits_to_double,crt,strtod helper: decimal digit string to a 64-bit integer then normalised double bits,medium
+4567ab,__normalize_mantissa,crt,shifts a 64-bit mantissa into double position,medium
+4567fc,strncat,crt,,high
+45683c,__fp_round_store,crt,x87_round and store to a double,low
+456856,__pow10_index,crt,finds the power-of-ten table entry bracketing a 64-bit value,low
+456890,__double_to_u64,crt,double to a rounded 64-bit integer (bit-level),medium
+4568fb,__u64_to_digits,crt,64-bit integer to N decimal digits,medium
+456965,crt_unknown_456965,crt,data (pow10 table) disassembled as code; not a real function,low
+456a1a,crt_unknown_456a1a,crt,2-byte fragment inside the pow10 table; not a real function,low
+456a1c,__fp_binexp,crt,binary exponent of a double (approx log2 for digit estimation),medium
+457b38,GetCPInfo,import,import thunk: jmp [IAT GetCPInfo],high
+457b3e,VirtualFree,import,import thunk: jmp [IAT VirtualFree],high
+457b44,GetExitCodeProcess,import,import thunk: jmp [IAT GetExitCodeProcess],high
+457b4a,CreateProcessA,import,import thunk: jmp [IAT CreateProcessA],high
+457b50,GetFileAttributesA,import,import thunk: jmp [IAT GetFileAttributesA],high
+457b56,WriteConsoleA,import,import thunk: jmp [IAT WriteConsoleA],high
+457b5c,SetConsoleMode,import,import thunk: jmp [IAT SetConsoleMode],high
+457b62,GetConsoleMode,import,import thunk: jmp [IAT GetConsoleMode],high
+457b68,ReadConsoleInputA,import,import thunk: jmp [IAT ReadConsoleInputA],high
+457b6e,GetTimeZoneInformation,import,import thunk: jmp [IAT GetTimeZoneInformation],high
+457b74,VirtualAlloc,import,import thunk: jmp [IAT VirtualAlloc],high
+457b7a,GetLocalTime,import,import thunk: jmp [IAT GetLocalTime],high
+457b80,GetCurrentProcessId,import,import thunk: jmp [IAT GetCurrentProcessId],high
+457cdc,ReadFile,import,import thunk: jmp [IAT ReadFile],high
+457ce2,SetCurrentDirectoryA,import,import thunk: jmp [IAT SetCurrentDirectoryA],high
+457ce8,Sleep,import,import thunk: jmp [IAT Sleep],high
+457cee,ExitThread,import,import thunk: jmp [IAT ExitThread],high
+457cf4,CreateThread,import,import thunk: jmp [IAT CreateThread],high
+457cfa,CreateEventA,import,import thunk: jmp [IAT CreateEventA],high
+457d00,GetCurrentThread,import,import thunk: jmp [IAT GetCurrentThread],high
+457d06,SetEvent,import,import thunk: jmp [IAT SetEvent],high
+457d0c,GetFileType,import,import thunk: jmp [IAT GetFileType],high
+457d18,SetFilePointer,import,import thunk: jmp [IAT SetFilePointer],high
+457d1e,TlsFree,import,import thunk: jmp [IAT TlsFree],high
+457d24,TlsSetValue,import,import thunk: jmp [IAT TlsSetValue],high
+457d2a,TlsAlloc,import,import thunk: jmp [IAT TlsAlloc],high
+457d30,TlsGetValue,import,import thunk: jmp [IAT TlsGetValue],high
+457d36,ReleaseMutex,import,import thunk: jmp [IAT ReleaseMutex],high
+457d3c,WaitForSingleObject,import,import thunk: jmp [IAT WaitForSingleObject],high
+457d42,CreateMutexA,import,import thunk: jmp [IAT CreateMutexA],high
+457d48,GetCurrentThreadId,import,import thunk: jmp [IAT GetCurrentThreadId],high
+457d4e,CloseHandle,import,import thunk: jmp [IAT CloseHandle],high
+457d54,GetStdHandle,import,import thunk: jmp [IAT GetStdHandle],high
+457d5a,SetStdHandle,import,import thunk: jmp [IAT SetStdHandle],high
+457d60,CreateFileA,import,import thunk: jmp [IAT CreateFileA],high
+457d66,LocalFileTimeToFileTime,import,import thunk: jmp [IAT LocalFileTimeToFileTime],high
+457d6c,DosDateTimeToFileTime,import,import thunk: jmp [IAT DosDateTimeToFileTime],high
+457d72,FileTimeToDosDateTime,import,import thunk: jmp [IAT FileTimeToDosDateTime],high
+457d78,FileTimeToLocalFileTime,import,import thunk: jmp [IAT FileTimeToLocalFileTime],high
+457d7e,DeleteFileA,import,import thunk: jmp [IAT DeleteFileA],high
+457d84,GetModuleHandleA,import,import thunk: jmp [IAT GetModuleHandleA],high
+457d8a,GetVersion,import,import thunk: jmp [IAT GetVersion],high
+457d90,GetCommandLineA,import,import thunk: jmp [IAT GetCommandLineA],high
+457d96,GetEnvironmentStrings,import,import thunk: jmp [IAT GetEnvironmentStrings],high
+457d9c,ExitProcess,import,import thunk: jmp [IAT ExitProcess],high
+457da2,WriteFile,import,import thunk: jmp [IAT WriteFile],high
+457da8,GetModuleFileNameA,import,import thunk: jmp [IAT GetModuleFileNameA],high
+457dc6,SetConsoleCtrlHandler,import,import thunk: jmp [IAT SetConsoleCtrlHandler],high
+457dcc,GetLastError,import,import thunk: jmp [IAT GetLastError],high
+457dd2,FindNextFileA,import,import thunk: jmp [IAT FindNextFileA],high
+457dd8,FindClose,import,import thunk: jmp [IAT FindClose],high
+457dde,FindFirstFileA,import,import thunk: jmp [IAT FindFirstFileA],high
+457de4,DirectInputCreateA,import,import thunk: jmp [IAT DirectInputCreateA],high
+457dea,DirectDrawCreate,import,import thunk: jmp [IAT DirectDrawCreate],high
+457df0,setsockopt,import,import thunk: jmp [IAT setsockopt],high
+457df6,WSAGetLastError,import,import thunk: jmp [IAT WSAGetLastError],high
+457dfc,recvfrom,import,import thunk: jmp [IAT recvfrom],high
+457e02,ioctlsocket,import,import thunk: jmp [IAT ioctlsocket],high
+457e08,getsockname,import,import thunk: jmp [IAT getsockname],high
+457e0e,closesocket,import,import thunk: jmp [IAT closesocket],high
+457e14,bind,import,import thunk: jmp [IAT bind],high
+457e1a,socket,import,import thunk: jmp [IAT socket],high
+457e20,sendto,import,import thunk: jmp [IAT sendto],high
+457e26,htons,import,import thunk: jmp [IAT htons],high
+457e2c,WSACleanup,import,import thunk: jmp [IAT WSACleanup],high
+457e32,WSAStartup,import,import thunk: jmp [IAT WSAStartup],high
+457e38,DirectSoundCreate,import,import thunk: jmp [IAT DirectSoundCreate],high

@@ -77,10 +77,10 @@ entry,name,module,summary
 # --- the game: values, init, memory, debug
 412135,value_get,game,"VALUELST.RES lookup by id"
 41095a,game_init_timing,game,"seed the random generator, frame divisor = 1000 / VALUELST 30"
-41863d,mem_free,memory,"debug free(ptr, file)"
-418511,mem_alloc,memory,"debug malloc(size, tag, file)"
-4185aa,mem_realloc,memory,"debug realloc(ptr, size, file)"
-42c0c8,debug_printf,misc,"printf to the debug log when enabled"
+41863d,mem_free,memory,"debug free(ptr, file, line)"
+418511,mem_calloc,memory,"debug calloc(count, size, file, line)"
+4185aa,mem_realloc,memory,"debug realloc(ptr, size, file, line)"
+42c0c8,gnw_debug_print,gnw,"printf to the debug output when enabled (= fallout2-ce debugPrint)"
 # --- sound
 418ff7,soundInit,sound,"DirectSoundCreate, cooperative level, primary buffer format"
 41b03b,sound_timer_start,sound,"timeSetEvent 10 ms streaming timer"

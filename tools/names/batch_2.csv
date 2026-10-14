@@ -1,0 +1,188 @@
+entry,name,module,summary,confidence
+40e3c7,net1_recv_nop,net1,"empty handler registered for message type 0x3d",high
+40e3ea,net1_recv_invalid,net1,"default handler slot: logs 'invalid packet'",high
+40e412,net1_set_handler,net1,"store a receive handler in the 100-entry table at 0x45bacc (clue+fatal if id out of range)",high
+40e474,net1_init_handlers,net1,"registers every message type's receive handler (types 0x00-0x3d)",high
+40e765,net1_receive,net1,"pull packets from the driver, filter by game id, dedupe reliable msgs, ack them (0xc), dispatch",high
+40ea1e,net1_service,net1,"per-loop network pump: receive, retransmit unacked reliable msgs (drop after 25 tries), flush",high
+40ebc1,net1_send_game_advert,net1,"host: type 0 broadcast with client count and host name (0x460140)",high
+40ec29,net1_send_game_closed,net1,"host: type 1, game is gone (clients drop it from their game list)",medium
+40ec4c,net1_send_game_closed2,net1,"type 2: same effect as type 1 (handler shares code); sent from net1_40c4db",medium
+40ec6f,net1_send_join_request,net1,"client: type 3 join request to listed game N with the player's name",high
+40ecc3,net1_send_join_accept,net1,"host: type 0x12 accepts client slot N (cancels older queued 0x12s)",high
+40ed08,net1_send_node_list,net1,"host: type 0xe, node ids in the game (self + clients) and their count",high
+40edc9,net1_send_leave,net1,"client: type 0x27 leaving game, pumped 10 times 100 ms apart",high
+40ee16,net1_send_player_intype,net1,"type 0x28 a player's input type (0 OFF, 4 NET...) and sub-type",high
+40ee59,net1_send_player_team,net1,"type 0x3a a player's team",medium
+40ee94,net1_send_start_to_clients,net1,"host: type 0x29 to each client 10x with a progress bar (msg 0x55)",medium
+40ef4e,net1_send_player_state,net1,"type 4: player position/dir/state, only when changed from the cached copy",high
+40f064,net1_send_key,net1,"type 0x20: a menu key code for the remote side's key queue",high
+40f096,net1_send_bomb_drop,net1,"type 0x21 a dropped bomb (9 shorts); receiver creates the bomb and clears the cell",high
+40f10f,net1_send_bomb_update,net1,"type 0x22 bomb state (4 shorts), from bomb_update",medium
+40f163,net1_get_game_node,net1,"client: node id of listed game N (0x4600d8)",high
+40f191,net1_get_game_name,net1,"client: host name of listed game N (0x45ff04)",high
+40f1bd,net1_get_game_players,net1,"client: advertised player count of listed game N (0x45ff54)",medium
+40f1e9,net1_get_client_node,net1,"host: node id of client slot N (0x45ffa4)",high
+40f217,net1_get_client_name,net1,"host: name of client slot N (0x45fffc)",high
+40f243,net1_clear_game_list,net1,"client: clears the 10 listed games",high
+40f290,net1_clear_clients,net1,"host: clears the 4 client slots",high
+40f2dd,net1_is_available,net1,"returns 0x4600d0 (network driver opened)",medium
+40f2ff,net1_get_info_buf,net1,"returns &0x46006c",low
+40f320,net1_set_joined,net1,"set 0x460068 (set by the node-list msg once in a game)",medium
+40f342,net1_get_joined,net1,"get 0x460068",medium
+40f364,net1_set_host_node,net1,"set 0x4600d4, the joined host's node id (packets from other hosts ignored)",high
+40f386,net1_get_host_node,net1,"get 0x4600d4 (0 = host gone)",high
+40f3a8,net1_clear_start_flag,net1,"clear 0x4600ec (set by msg 0x29)",high
+40f3c7,net1_get_start_flag,net1,"get 0x4600ec",high
+40f48c,net1_set_player_state,net1,"set the cached remote state of player N (x,y,dir,state,+1)",high
+40f504,net1_send_map_column,net1,"host: type 10, arena cells of column N (reply to msg 6)",high
+40f5a5,net1_send_map_cell,net1,"type 5 a map cell value (x,y,v); no callers",medium
+40f5e8,net1_send_map_request,net1,"type 6 request map column N from the host",high
+40f623,net1_send_power_column,net1,"host: type 0xb, power-up grid entries of column N (reply to msg 7)",high
+40f710,net1_send_power_place,net1,"type 0x23 a power-up appears at a cell",medium
+40f75b,net1_send_power_request,net1,"type 7 request power-up column N from the host",high
+40f796,net1_send_extra,net1,"type 0xf one 'extra' object record (8 shorts, table 0x45e0a8); no callers",low
+40f7ff,net1_send_extras_block,net1,"type 0x10 ten 'extra' object records (0xa0 bytes), flushed",medium
+40f830,net1_send_extras_request,net1,"type 0xd request the extras block starting at N",medium
+40f862,net1_send_extras_count,net1,"type 0x11 extras count/flag (0x45e0b0)",low
+40f894,net1_clear_ready,net1,"host: clear the 4 client ready flags (0x45fecc)",high
+40f8d4,net1_all_clients_ready,net1,"host: 1 when every connected client has sent ready (0x2a)",high
+40f947,net1_send_ready,net1,"client: type 0x2a ready",high
+40f974,net1_send_bomb_move,net1,"type 8 bomb id + position, from bomb_update",medium
+40f9bf,net1_send_player_killed,net1,"type 0x24 player killed (player, flag, killer)",medium
+40fa02,net1_clear_go,net1,"clear 0x460040 (host's go signal)",high
+40fa21,net1_get_go,net1,"get 0x460040",high
+40fa43,net1_send_go,net1,"host: type 9 go, start the round",high
+40fa66,net1_set_scheme_choice,net1,"set 0x460038 and (host) broadcast type 0x2b; options screen scheme choice",medium
+40fab3,net1_get_scheme_choice,net1,"get 0x460038",medium
+40fad5,net1_set_win_count,net1,"set 0x460044 (1..100) and (host) broadcast type 0x2c; options screen",medium
+40fb22,net1_get_win_count,net1,"get 0x460044",medium
+40fb44,net1_send_match_state,net1,"host: type 0x25 match exit state (0x464a68); client: sends quit (0x2e) instead",medium
+40fb90,net1_send_round_abort,net1,"type 0x26 round-aborted flag (0x464aec), F10 in the arena",medium
+40fbc2,net1_send_ack,net1,"type 0xc acknowledge a reliable packet (node, seq)",high
+40fbfd,net1_get_my_node,net1,"this node's id (hi word of 0x46013c)",high
+40fc22,net1_get_game_id,net1,"game/protocol id 0x45bac4 every packet must carry",medium
+40fc44,net1_draw_status,net1,"prints message 0x37 at (0x140,0x1ae) in the lobby screens",low
+40fca1,net1_send_clock,net1,"host: type 0x2d remaining match seconds",high
+40fce6,net1_send_quit,net1,"client: type 0x2e quit, with which players were local (once)",medium
+40fd7b,net1_send_power_remove,net1,"type 0x2f power-up removed from cell (x,y)",medium
+40fdb6,net1_send_bomb_release,net1,"type 0x3c a dead player's held bomb id is freed",medium
+40fde8,net1_send_map_set,net1,"host: type 0x30 map cell change (x,y,v): brick regrowth etc.",high
+40fe34,net1_get_player_name,net1,"returns the local player/host name buffer 0x460140",high
+40fe55,net1_set_player_name,net1,"strncpy the name into 0x460140 (41 bytes)",high
+40fe88,net1_send_game_settings,net1,"host: type 0x31 the 8 match settings globals (0x46497c...)",high
+40ff14,net1_send_player_score,net1,"type 0x32 a player's score counters (player+0x6a/+0x6c)",medium
+40ff57,game_settings_save,game,"copy the 8 match settings globals to 0x45ed7c",high
+40ffbc,game_settings_restore,game,"restore the 8 match settings globals from 0x45ed7c",high
+410021,net1_send_player_powers,net1,"type 0x33 a player's 15 power-up counts (player+0x56)",high
+410065,net1_send_player_disease,net1,"type 0x34 a player's disease state (player+0x78,+0x7c,+0x84)",medium
+4100b9,net1_send_start_locations,net1,"host: type 0x35 the 10 player start cells",high
+41013f,net1_send_bomb_kick,net1,"type 0x36 bomb action from player_update (kick/punch)",low
+41017a,net1_send_bomb_push,net1,"type 0x37 bomb action from player_step",low
+4101b5,net1_send_level,net1,"host: type 0x38 the chosen level/scheme index (0x46499c)",medium
+4101f1,net1_send_selected_player,net1,"type 0x39 player picked by a joystick button combo (0x45be3c)",low
+41022d,net1_send_values,net1,"type 0x3b VALUELST overrides (id,value pairs) from scheme load",medium
+410262,net1_count_clients,net1,"host: number of occupied client slots",high
+410401,menu_queue_key,game,"append a key (from the network) to the 10-entry replay queue used by menu_get_key",high
+41043c,menu_flush_input,game,"flush GNW input and the replay key queue",high
+410465,clock_init,game,"match clock: limit from VALUELST 100 + 1",medium
+410494,clock_set_limit,game,"set the time limit in seconds (1001 = infinite) and in ms",high
+4104c2,clock_reset,game,"stop the clock, zero elapsed, remaining = limit",high
+4104f0,clock_start,game,"start the clock (records timeGetTime)",high
+410522,clock_stop,game,"pause the clock",high
+41054a,clock_set_remaining,game,"set remaining seconds from the host (msg 0x2d) unless infinite",high
+410578,clock_get_remaining,game,"remaining seconds (1001 when infinite)",high
+4105b0,clock_get_elapsed,game,"seconds elapsed (0x4601bc)",high
+4105d2,clock_update_draw,game,"advance the clock (client: from host; host sends 0x2d), draw m:ss in numeric font or infinity",high
+41087d,clock_expired,game,"1 when the match time has run out",high
+4108e1,match_net_abort,game,"abort to menu in a network game: send Esc + match state, pump 1 s; no callers",medium
+410b6e,match_start,game,"start a round: pick level, load field/map/players, net sync (map, ready, go), music",high
+410ebf,misc_register_deinit,misc,"register an exit function (max 32); runs the debug setup on first call",high
+410eff,misc_call_deinits,misc,"'Calling deinitializer functions': run registered exit functions in reverse",high
+410f81,menu_player_setup,game,"player setup screen: input type and team per player, net sync, then options; Alt-D/F1 keys",high
+411cf8,menu_request_player_resend,game,"flag 0x460244: resend player setup over the network next time",medium
+411d17,misc_data_path,misc,"map a file name to its data dir by extension (pcx/ani/ali/rss/res/cam/sch), 5 rotating buffers",high
+4121bf,value_set,game,"set a VALUELST value by id",high
+4121ff,misc_load_valuelst,misc,"parse VALUELST.RES ('id,v,v,...') into the value array (two passes)",high
+4124a4,misc_get_message,misc,"MESSAGES.TXT string by id, or '<<FM:%u!!>>' when missing",high
+412547,misc_load_messages,misc,"parse MESSAGES.TXT (id,""text"") into the message table",high
+41271f,misc_free_values_messages,misc,"free the value and message tables",high
+4127ff,misc_init,misc,"load VALUELST and messages, read env KWD, register the free",high
+41284a,clue,misc,"debug 'clue: %s' message (opens the debug log on first use)",high
+41289d,iclue,misc,"debug 'iclue: %d' message",high
+4128c9,misc_fatal_exit,misc,"exit with code: logs reason, 'Click to exit', runs deinits, memory report, exit()",high
+412987,misc_confirm_quit,misc,"yes/no quit box (msg 10); on yes plays the exit tune and quits",high
+4129fb,misc_strlwr,misc,"lowercase a string in place",high
+412a3b,misc_strupr,misc,"uppercase a string in place",high
+412a7b,misc_split_words,misc,"split a string on spaces/tabs into argv pointers, max N",high
+412b89,misc_strlist_grow,misc,"grow a {count, char**} list by one slot",medium
+412bfd,misc_strlist_free,misc,"free every string of a {count, char**} list and the array",high
+412ca6,misc_strptr_cmp,misc,"qsort compare: stricmp of two string pointers (unused copy)",high
+412cd6,misc_normalize_path,misc,"'/' to backslash, collapse doubled backslashes, case by 0x460248",high
+412d84,misc_set_path_case,misc,"set 0x460248 (0 lower, else upper case paths)",high
+412da6,misc_point_in_rect,misc,"1 if (x,y) is inside rect {l,t,r,b}",high
+412e0c,misc_progress_title,misc,"set the progress bar's title text",high
+412e33,misc_progress,misc,"draw the 'Completion' progress window at N percent, destroy at 100",high
+41302d,misc_text_viewer,misc,"scrollable text-file viewer with <IMG name> pictures (help files)",high
+413aed,misc_dir_name,misc,"direction name ('north'...) for 0-3",high
+413b1c,misc_debug_init,misc,"one-shot debug output setup from the debug mode setting (0x464a04)",medium
+413bb0,misc_debug_reset,misc,"re-arm misc_debug_init and reset debug output",medium
+413bd6,misc_draw_cursor,misc,"queue the animated 'cursor1' sprite at x,y (random blink timing)",high
+413cb0,misc_delay,misc,"sleep N ms in 100 ms steps, running GNW tickers",high
+413d01,misc_get_kwd,misc,"value of env KWD (0x460260)",high
+413d23,misc_set_kwd,misc,"set 0x460260",high
+413d45,misc_show_info,misc,"Alt-D info box: messages 400+, net node, game id, sound/memory info",medium
+413fb9,misc_draw_help_hint,misc,"print message 0x14a at VALUELST 0x316/0x317 (menu hint line)",medium
+41400f,misc_strptr_cmp2,misc,"qsort compare: stricmp of two string pointers (file list sort)",high
+41404b,misc_list_files,misc,"findfirst/next on a pattern: sorted uppercase name list and count",high
+414173,misc_free_list,misc,"free a string list of N entries",high
+4141f8,misc_team_color,misc,"colour index for a team flag (0x49d38f / 0x49d0da)",medium
+414235,misc_help_browser,misc,"pick a help file from a pattern (list box) and show it in the text viewer",high
+41431c,misc_show_help,misc,"F1: help browser on the pattern in message 0x262",high
+414340,misc_message_box,misc,"modal box with up to two lines and an OK button, waits Enter/Esc/space",high
+41456c,misc_yes_no_box,misc,"modal yes/no box, returns 1 for yes (Y/Enter/space), 0 for no (N/Esc)",high
+41485a,misc_list_select,misc,"modal list selection (GNW list box) with the mouse shown",medium
+4148ac,misc_net_start_delay,misc,"1 offline, else VALUELST 0xd (quarter-seconds before a net game may start)",low
+4148e5,misc_load_glue_background,misc,"load a random glueN.plt into the background buffer",high
+41495a,graf_exit,graf,"free remap tables, buffers and the main window",high
+414a65,graf_make_remap,graf,"player colour remap table N from R/G/B percents; read/write N.rmp cache",high
+414df4,graf_init,graf,"window system, palette (COLOR.PAL), main 640x480 window, buffers, 10 remap tables",high
+4150bd,graf_restore_palette,graf,"set the saved game palette (0x46089c) again",high
+4150f0,graf_load_picture,graf,"load an image remapped to the game palette (returns pixels, w, h)",high
+415120,graf_load_picture_raw,graf,"load an image without palette remap",high
+415150,graf_get_loaded_palette,graf,"copy the last loaded image's palette into 0x46059c",medium
+415189,graf_target_window,graf,"draw into the main window's buffer",high
+4151ad,graf_target_background,graf,"draw into the background buffer (0x460bcc)",high
+4151cc,graf_load_to_target,graf,"load a full-screen picture into the current draw buffer",high
+41522d,graf_show_picture,graf,"load a picture with its own palette, set that palette, copy to target",high
+4152d7,graf_blit,graf,"opaque copy of a pixel block to x,y of the target",high
+41532b,graf_blit_trans,graf,"transparent copy of a pixel block to x,y of the target",high
+41537f,graf_draw_frame,graf,"draw an ANI frame at x,y (hotspot), clipped, transparent",high
+4154cc,graf_draw_frame_solid,graf,"draw an ANI frame as a one-colour silhouette",high
+4156c7,graf_draw_frame_remap,graf,"draw an ANI frame through a colour remap table",high
+4158cf,graf_draw_frame_player,graf,"draw request with player N's remap table (queues a remap request)",high
+415920,graf_queue_frame,graf,"queue a frame draw (max 400 per flush)",high
+415999,graf_queue_frame_solid,graf,"queue a silhouette frame draw",high
+415a1c,graf_queue_frame_remap,graf,"queue a remapped frame draw",high
+415a9f,graf_queue_frame_player,graf,"queue a frame draw in player N's colours",high
+415b22,graf_flush_queue,graf,"execute all queued frame draws and empty the queue",high
+415c1f,graf_present,graf,"flush the draw queue and refresh the main window",high
+415c49,graf_apply_palette,graf,"set the palette at 0x46059c",high
+415c6d,graf_black_palette,graf,"set an all-black palette",high
+415ca4,graf_restore_background,graf,"copy the background buffer into the draw buffer",high
+415ce3,graf_clear_target,graf,"zero the draw buffer",high
+415d15,graf_load_background,graf,"load a picture into the background buffer",high
+415d9c,graf_reset_clip,graf,"clip rect = whole screen",high
+415dd9,graf_set_clip,graf,"set and clamp the clip rect",high
+415e81,graf_remap_print_value,graf,"print a number in the remap debug window",medium
+415ed1,graf_remap_debug_draw,graf,"remap table debug window: current player's R/G/B and swatch",medium
+41604c,graf_remap_rebuild,graf,"rebuild the current debug player's remap table",high
+416094,graf_remap_red_down,graf,"debug: red -5 then rebuild",high
+4160d6,graf_remap_red_up,graf,"debug: red +5 then rebuild",high
+416118,graf_remap_green_down,graf,"debug: green -5 then rebuild",high
+41615a,graf_remap_green_up,graf,"debug: green +5 then rebuild",high
+41619c,graf_remap_blue_down,graf,"debug: blue -5 then rebuild",high
+4161de,graf_remap_blue_up,graf,"debug: blue +5 then rebuild",high
+416220,graf_remap_prev_player,graf,"debug: previous player (wraps 0-9)",high
+41624e,graf_remap_next_player,graf,"debug: next player (wraps 0-9)",high
+41627c,graf_remap_reset,graf,"debug: reload current player's R/G/B from VALUELST 200+5n",high

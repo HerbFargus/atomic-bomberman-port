@@ -1,0 +1,188 @@
+entry,name,module,summary,confidence
+4224e2,players_save_controls,you,"saves each player's control type/index (+0x10/+0x11) and team mode 464964 before demo/net play",high
+422552,players_restore_controls,you,"restores player control types/indexes and team mode saved by players_save_controls",high
+4225be,player_set_field_6a,you,"net: sets player[n]+0x6a (short) from a network message",low
+422602,player_set_field_6c,you,"net: sets player[n]+0x6c (short) from a network message",low
+422646,player_set_name,you,"net: copies a 15-byte player name into player[n]+0x56",medium
+422693,player_set_net_info,you,"net: sets player[n]+0x78/+0x7c and a 14-byte string at +0x84",low
+4226f6,player_set_watched,you,"sets 45be3c, the watched/focused player index (also set by a joystick button combo)",low
+422718,player_pick_random_target,you,"random other live active player (other team if teams on); used by AI",medium
+42288c,player_release_ai_slot,you,"control type 1 (AI) -> 0 for a slot reserved by player_reserve_ai_slot",medium
+4228c4,player_is_active_alive,you,"player index valid, control type != none and player alive (+0 != 0)",high
+422928,player_reserve_ai_slot,you,"picks a random unused player slot, sets its control type to 1 (AI), returns the record",medium
+422991,bombs_pending_alloc,bombs,"free entry in the 10-slot pending net-bomb-event table (462208, 0x18 each), zeroed",high
+422a02,bombs_pending_free,bombs,"clears a pending net-bomb-event entry",high
+422a25,bombs_pending_age,bombs,"ages pending net bomb events by frame_ms; drops after 2 nominal frames (counts 4642e4)",high
+422a9f,bombs_pending_find,bombs,"pending net bomb event with the given bomb id",high
+422b0f,bomb_type_name,bombs,"bomb type name: regular / trigger / jelly",high
+422b3b,bombs_free,bombs,"atexit: frees bomb table, explode queue, influence grid and pending table",high
+422c13,bombs_schedule_next_dud,bombs,"next dud check time 464af4 = now + value 320 + rand(value 321)",high
+422c7a,bombs_init,bombs,"allocs 100 bombs (46220c), explode queue, influence grid (4621f4), pending table; atexit",high
+422d3b,bombs_reset,bombs,"clears all 100 bombs, the explode queue and the pending table",high
+422ddd,bombs_alloc,bombs,"first free bomb record of 100 (0x98 each), zeroed",high
+422e48,bomb_at,bombs,"active bomb on cell (col,row) that is not flying(2)/carried(3), else NULL",high
+422ede,bomb_place,bombs,"creates a bomb (owner, pos, flame, type, net id); 1-in-value322 dud; applies pending net explode",high
+4230a5,bomb_can_enter_cell,bombs,"moving bomb may enter cell: no bomb/player/blocking extra; destroys a powerup there",medium
+423188,bomb_cell_free,bombs,"cell has no bomb, no blocking extra and is empty floor (used by AI)",medium
+423209,bombs_queue_explode,bombs,"appends (bomb, arg) to the 100-entry explode queue (4621f8/4621fc)",medium
+42325d,bomb_net_explode,bombs,"net: bomb id explodes at x,y; queues it, or stores a pending event if not created yet",medium
+42459a,bombs_update_late,bombs,"bomb_update pass 1 (after the players) in arena_frame",medium
+4245b9,bombs_update_early,bombs,"bomb_update pass 0, then ages pending net events, in arena_frame",medium
+4245da,bombs_count_owned,bombs,"number of active bombs owned by a player (+0x3e)",high
+42464b,bomb_start_kick,bombs,"sets a bomb rolling in a direction: snap to cell, state 1, speed value 300, kick sound",high
+424708,bomb_kick,bombs,"player kicks a bomb: local bombs start rolling, network bombs send a kick message",high
+42475f,bomb_net_kick,bombs,"net: kick the bomb with this id",high
+4247c5,bombs_stop_rolling_owned,bombs,"flags a player's rolling non-jelly bombs to stop (+0x39)",medium
+424841,bomb_free,bombs,"clears a bomb record",high
+424864,bomb_net_remove,bombs,"net: removes the bomb with this id",high
+4248c6,bomb_start_punch,bombs,"punches/throws a bomb: snap to cell, state 2 (flying), speed value 301, arc reset",high
+424987,bomb_punch,bombs,"punch a bomb: local starts flying, network sends a punch message",high
+4249ea,bomb_net_punch,bombs,"net: punch the bomb with this id",high
+424a50,player_punch_bomb,bombs,"player punches the bomb in the facing cell (punch sound)",high
+424af4,player_grab_bomb,bombs,"player picks up a bomb: links player+0x94 <-> bomb, state 3 (carried), grab sound",high
+424b41,player_detonate_trigger_bomb,bombs,"explodes the player's oldest trigger bomb and sends it to the network",high
+424c47,player_untrigger_bombs,bombs,"turns a player's trigger bombs into regular bombs (trigger lost)",high
+424cbe,bomb_net_set_pos,bombs,"net: sets the position and state of the bomb with this id",high
+424d37,bombs_influence_get,bombs,"danger/influence grid value at a cell (@GET bounds debug)",high
+424dfe,bombs_influence_set,bombs,"raises the influence grid value at a cell to at least the given value",high
+424ecf,power_free,power,"atexit: frees the powerup grid",high
+424f0b,power_init,power,"allocs the per-cell powerup grid (462214, 0x98 per cell) and clears it; atexit",high
+424f5e,power_clear,power,"zeroes the powerup grid",high
+424f89,power_update_draw,power,"per frame: drops gone/collected powerups, animates and draws revealed ones; net announce",high
+425107,power_reveal,power,"brick at cell destroyed: early over-powerful types (punch/grab/disease3) move away, else reveal",medium
+425383,power_place,power,"places a revealed powerup of a type on a cell (net-announced when networked)",high
+42542d,power_at,power,"powerup record at cell or NULL",high
+4254b5,power_mark_taken,power,"marks a powerup as taken (+8) and tells the network",medium
+4254f3,power_remove,power,"removes a powerup and tells the network",high
+425530,power_net_take,power,"net: a remote player took the powerup at a cell (no echo)",medium
+4255b2,power_spawn_random,power,"puts a powerup of a type on a random empty cell (not type 13 clog)",high
+42568a,power_net_set,power,"net: sets a cell's powerup state and type",high
+425704,power_move_hidden,power,"moves a cell's powerup under a random brick, then sets/redraws the cell",medium
+42583b,power_scatter_cross,power,"power_move_hidden on a cell and its 4 non-solid neighbours",medium
+4258e5,power_distribute,power,"hides powerups under bricks per VALUELST 400-412 (neg = 1-in-10 rolls); net clients wait for host",high
+425bed,power_drop,power,"drops a powerup of a type on a random empty cell (player death / pickups)",medium
+425c10,power_is_exclusive,power,"type is punch/grab/spooge/trigger/jelly (one-at-a-time abilities)",high
+425c7f,power_draw_icon,power,"draws a powerup type's icon (power %s frame 0) at x,y",high
+425cdf,power_type_name,power,"powerup type name (bomb, flame, disease, kicker ... clog) or unknown",high
+425d22,map_draw_tile,map,"draws a cell's tile (tile %u solid / tile %u brick) into the background",high
+425e36,map_set_cell_raw,map,"sets a grid cell value without redrawing",high
+425e9b,map_set_cell_redraw,map,"sets a grid cell and redraws its tile into the background",high
+425efc,map_draw_tile_as,map,"redraws a cell's tile as if it held a given value, then restores the value",medium
+426029,map_set_cross,map,"sets a cell and its 4 neighbours (raw)",high
+42608f,map_set_cross_redraw,map,"sets and redraws a cell and its 4 neighbours",high
+4260f5,map_generate,map,"builds the grid from the scheme with brick density 4647a0; net clients wait for host data",high
+42633c,map_draw_all,map,"clears the background and draws every tile; marks the whole screen dirty (46221c)",high
+42641f,map_blit_dirty,map,"blits the dirty background rect 46221c",medium
+42643e,map_free,map,"atexit: frees the arena grid",high
+42647a,map_init,map,"15x11 grid, 40x36 cells, origin centred; allocs grid 46222c; atexit",high
+426524,map_col_to_px,map,"grid column to pixel x (cell centre)",high
+42655f,map_row_to_px,map,"grid row to pixel y (cell bottom)",high
+426599,map_px_offset_x,map,"x offset of a pixel from its cell centre",high
+4265eb,map_px_offset_y,map,"y offset of a pixel from its cell's reference row",high
+426c4c,flame_free,flame,"atexit: frees the flame grid",high
+426c88,flame_init,flame,"allocs the per-cell flame grid (46224c, 0x98 per cell); atexit",high
+426cdb,flame_clear,flame,"zeroes the flame grid",high
+426d06,flame_update_draw,flame,"per frame: ages flames, burns bricks (type 9), sets influence, animates and draws",high
+426fcc,flame_add,flame,"starts a flame of a type/owner on a cell and marks influence 1000",high
+42708d,flame_at,flame,"flame record at cell or NULL",high
+427115,flame_remove,flame,"clears a flame record",high
+427138,tunes_cache_stat_add,tunes,"records a sound cache hit(1)/miss(0) in a 100-entry ring",medium
+42717d,tunes_cache_hits,tunes,"sum of the cache hit ring (hits in the last 100 loads)",medium
+4271cc,tunes_mem_alloc,tunes,"malloc hook for the sound library (mem_alloc tunes.c)",high
+4271fe,tunes_mem_realloc,tunes,"realloc hook for the sound library",high
+427234,tunes_mem_free,tunes,"free hook for the sound library",high
+427260,tunes_read_sound_ini,tunes,"reads sound.ini key=value lines (values unused, returns -1)",medium
+4272dd,tunes_sound_init,tunes,"if sound is on: sets memory hooks and soundInit (22050 Hz, 16-bit)",high
+427342,tunes_stop_music,tunes,"stops and frees the current music sound 463064",high
+427374,tunes_sfx_done_callback,tunes,"sound-end callback: decrements the playing-effects count 46307c",high
+4273a4,tunes_start_music,tunes,"ACTUALLY PLAYING TUNE: streams the named file as looping music",high
+42741e,tunes_play_music,tunes,"plays sound id's file (.snd) as music",high
+4274ab,tunes_play_music_hds,tunes,"plays sound id's hard-disk staged copy (.hds) as music",high
+427538,tunes_play_music_random,tunes,"plays a random entry of a sound id series as music",high
+4275e3,tunes_cache_evict,tunes,"evicts the n least-recently-used sounds from the cache",high
+4276bc,tunes_cache_load,tunes,"returns a cached sound file, loading it (evicting LRU over the byte budget)",high
+427859,tunes_play_file,tunes,"plays a cached sound file if fewer than value 8 effects are playing",high
+4278f2,tunes_play_exact,tunes,"plays exactly sound id (no series randomisation)",high
+427961,tunes_play,tunes,"plays a sound id series: picks randomly among the least-played entries",high
+427abb,tunes_play_throttled,tunes,"tunes_play at most once per 3 frames per id",high
+427b36,tunes_start_stream,tunes,"streams the named file once (non-looping)",medium
+427b8c,tunes_play_stream,tunes,"streams sound id's file once",medium
+427bfb,tunes_play_stream_random,tunes,"streams a random least-played entry of a sound series once",medium
+427d55,tunes_cache_flush,tunes,"frees every cached sound",high
+427de5,tunes_free_list,tunes,"frees the sound-id filename table and play counters",high
+427ebc,tunes_shutdown,tunes,"atexit: stops music, flushes cache, frees the list, sound library exit",high
+427f1b,tunes_cull_series,tunes,"culling the %u series: keeps at most n random entries of an id range",high
+42814b,tunes_load_list,tunes,"loads SOUNDLST.RES into the id->file table; dup/unref checks; culls series in low memory",high
+42876b,tunes_preload_series,tunes,"loads every sound of a series into the cache",high
+4287b9,tunes_preload_common,tunes,"preloads the common series (200, 400, 700, 1400, 2300) with a progress bar",high
+42884b,tunes_preload_all,tunes,"preloads every sound under 300000 bytes with a progress bar",high
+42896e,tunes_init,tunes,"sound init: cache slots/bytes from VALUELST 5/6, soundonoff, load list, preload",high
+428aef,tunes_reload_list,tunes,"every value-7 seconds: flushes the cache and reloads/re-culls the sound list",medium
+428b97,tunes_reload_list_2,tunes,"wrapper for tunes_reload_list",high
+428bb1,tunes_reload_list_3,tunes,"wrapper for tunes_reload_list",high
+428bcb,tunes_cache_bytes,tunes,"bytes used by the sound cache (463078)",high
+428bed,tunes_stage_alloc,tunes,"free entry of the 100-slot staged-music table (462250, 0x20 each)",high
+428c54,tunes_stage_oldest,tunes,"oldest staged-music entry (smallest timestamp)",high
+428ce3,tunes_sound_stageup,tunes,"copies a CD music file (.cds) to the hard disk (.hds), evicting old ones over 27 MB",high
+42957e,joy_get_prev,game,"a joystick's previous-frame scaled x, y and buttons",high
+4295dc,joy_get_raw,game,"a joystick's raw x, y (for the test screen)",high
+429628,joy_is_connected,game,"a joystick's connected flag",high
+4296e2,joy_caps_all,game,"joy_caps on every joystick",high
+429a61,joy_get_name,game,"a joystick's JOYCAPS product name, ? when out of range",high
+429aa9,pcx_read_word,pcx,"reads a 16-bit word from a file",high
+429ae1,pcx_read_header,pcx,"reads the 128-byte PCX header field by field",high
+429c59,pcx_decode_line,pcx,"RLE-decodes one PCX scanline (run state in 45bec8/45bec9)",high
+429d2c,pcx_read_palette,pcx,"reads the 768-byte VGA palette after the 0x0C marker (version 5)",high
+429de7,pcx_load,pcx,"loads an 8-bit PCX: returns pixels, width, height and palette",high
+429f1a,misc_draw_watermark,game,"decodes (atbash) and blinks a patchable licensee string at the bottom right; empty in retail",medium
+429ff1,misc_draw_watermark_now,game,"forces the frame counter to 0x40 and draws the watermark (splash screens)",medium
+42a015,match_server_bailed,game,"once: pauses and shows The server seems to have bailed out on this game!",high
+42a088,menu_show_splash,game,"shows a full-screen image with its .plt palette until a key or the value-12 timeout",high
+42a16f,arena_set_paused,game,"sets 4646ac; arena_frame does nothing while it is set",high
+42a325,debug_list_anims,game,"debug: shows Animation sequences available and writes anims.lst",medium
+42b060,intro_play,game,"intro: music, Interplay and Hudson logos (skipped on repeat runs), title screen",high
+42b0ce,menu_net_server,game,"network server lobby: lists connected clients, starts the match when ready",high
+42b47d,menu_net_client,game,"network client: lists available servers, joins one and waits for the start",high
+42b9ce,menu_main,game,"main menu loop: start, server, client, options, credits, help, quit; idle demo mode",high
+42be0b,misc_noop,game,"empty function (called on some powerup and player events)",high
+42be22,game_main,game,"init, intro, main menu, exit",high
+42be50,gnw_debug_init,gnw,"registers gnw_debug_exit with atexit (= fallout2-ce _GNW_debug_init)",high
+42be5c,gnw_debug_register_mono,gnw,"debug output to the mono adapter (= fallout2-ce debugRegisterMono)",high
+42be98,gnw_debug_register_log,gnw,"debug output to a log file opened wt/at (= fallout2-ce debugRegisterLog)",high
+42bf10,gnw_debug_register_env,gnw,"reads DEBUGACTIVE: mono / log / screen / gnw (= fallout2-ce debugRegisterEnvironment)",high
+42c098,gnw_debug_register_func,gnw,"sets the debug output function (= fallout2-ce _debug_register_func)",high
+42c12c,gnw_debug_clear,gnw,"clears the mono/text screen (= fallout2-ce debugClear)",high
+42c184,gnw_debug_mono,gnw,"debug output to the mono screen (= fallout2-ce _debug_mono)",high
+42c21c,gnw_debug_putc,gnw,"writes a char to the mono screen at 0xB0000 (= fallout2-ce _debug_putc)",high
+42c32c,gnw_debug_scroll,gnw,"scrolls the mono screen one line (= fallout2-ce _debug_scroll)",high
+42c368,gnw_debug_exit,gnw,"closes the debug log (= fallout2-ce _debug_exit)",high
+42c3c8,gnw_color_init_io,gnw,"sets the colour file open/read/close procs (= fallout2-ce colorInitIO)",high
+42c3ec,gnw_color_free_default,gnw,"default colour free proc, thunk to free (= fallout2-ce colorFreeDefaultImpl)",medium
+42c3fc,gnw_color_mix_add,gnw,"mix-add table lookup 465390 (= fallout2-ce _colorMixAdd)",high
+42c418,gnw_color_mix_mul,gnw,"mix-multiply table lookup 485390 (= fallout2-ce _colorMixMul)",high
+42c434,gnw_calculate_color,gnw,"intensity-shaded colour (= fallout2-ce _calculateColor)",high
+42c460,gnw_color_to_rgb,gnw,"palette index to RGB555 (= fallout2-ce _Color2RGB_)",high
+42c4a0,gnw_color_palette_fade_between,gnw,"fades between two palettes over n steps (= fallout2-ce colorPaletteFadeBetween)",high
+42c534,gnw_set_system_palette,gnw,"sets the whole system palette through the gamma table (= fallout2-ce _setSystemPalette)",high
+42c570,gnw_get_system_palette,gnw,"returns the system palette 464b50 (= fallout2-ce _getSystemPalette)",high
+42c578,gnw_set_system_palette_entries,gnw,"sets a range of palette entries (= fallout2-ce _setSystemPaletteEntries)",high
+42c60c,gnw_set_system_palette_entry,gnw,"sets one palette entry (= fallout2-ce _setSystemPaletteEntry)",high
+42c668,gnw_get_system_palette_entry,gnw,"reads one palette entry (= fallout2-ce _getSystemPaletteEntry)",high
+42c68c,gnw_set_intensity_table_color,gnw,"builds one colour's intensity row (= fallout2-ce _setIntensityTableColor)",high
+42c794,gnw_set_intensity_tables,gnw,"builds all intensity tables 475390 (= fallout2-ce _setIntensityTables)",high
+42c7d8,gnw_set_mix_table_color,gnw,"builds one colour's add/mul mix rows (= fallout2-ce _setMixTableColor)",high
+42c9e4,gnw_set_mix_tables,gnw,"gnw_set_mix_table_color for all 256 colours",high
+42c9fc,gnw_color_palette_load,gnw,"loads COLOR.PAL (palette + RGB555 lookup) and rebuilds tables (= fallout2-ce colorPaletteLoad)",high
+42cc38,gnw_color_get_palette_entry,gnw,"reads one colour palette entry from 45c000 (6-bit RGB)",high
+42cc5c,gnw_build_blend_table,gnw,"builds a colour's blend table (= fallout2-ce _buildBlendTable)",high
+42cea8,gnw_rebuild_color_blend_tables,gnw,"rebuilds every allocated blend table (= fallout2-ce _rebuildColorBlendTables)",high
+42cf38,gnw_free_color_blend_table,gnw,"releases a colour's ref-counted blend table (= fallout2-ce _freeColorBlendTable)",high
+42cf70,gnw_color_set_memory_procs,gnw,"sets colour malloc/realloc/free (= fallout2-ce colorSetMemoryProcs)",high
+42cf84,gnw_color_set_brightness,gnw,"builds the gamma table 464e50 and reapplies the palette (= fallout2-ce colorSetBrightness)",high
+42d03c,gnw_color_build_inverse_table,gnw,"builds the RGB555->index table 495390 from a palette (inverse colormap)",high
+42d37c,gnw_color_inv_red_loop,gnw,"inverse colormap red loop (Thomas inv_cmap redloop)",medium
+42d500,gnw_color_inv_green_loop,gnw,"inverse colormap green loop",medium
+42d7a4,gnw_color_inv_blue_loop,gnw,"inverse colormap blue loop",medium
+42d918,gnw_color_inv_maxfill,gnw,"fills an n^3 distance buffer with 0xFFFFFFFF (inv_cmap maxfill)",medium
+42d93c,gnw_color_push_palette,gnw,"pushes palette + tables (16 deep) (= fallout2-ce colorPushColorPalette)",high
+42d9f4,gnw_color_pop_palette,gnw,"pops palette + tables and rebuilds (= fallout2-ce colorPopColorPalette)",high

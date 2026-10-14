@@ -30,13 +30,14 @@ for r in csv.DictReader(open(OUT / 'imports.csv')):
 names = {}            # entry -> (name, module, how, summary)
 
 def take(path, how):
-    for r in csv.DictReader(l for l in open(path, encoding='utf-8') if not l.startswith('#')):
+    for r in csv.DictReader(l for l in open(path, encoding='utf-8-sig') if not l.startswith('#')):
         e = int(r['entry'], 16)
         if e in funcs and e not in names:
             names[e] = (r['name'], r.get('module', '') or '', how, r.get('summary', '') or '')
 
 take(ROOT / 'tools/names/seed.csv', 'seed')
 for p in sorted(glob.glob(str(ROOT / 'tools/names/batch_*.csv'))):
+    if p.endswith('_globals.csv'): continue
     take(p, 'read:' + Path(p).stem)
 
 ident = re.compile(r'^[a-z][a-z0-9]*(_[A-Za-z0-9_]+|[A-Z][A-Za-z0-9]*)$')
@@ -66,6 +67,14 @@ for _ in range(3):
         nxt = next((module[order[j]] for j in range(i + 1, len(order)) if module[order[j]]), '')
         if len(cm) == 1 and next(iter(cm)) in (prev, nxt):
             module[e] = next(iter(cm))
+
+# one name per function: a name already used gets its address appended (the first keeps it)
+used = set()
+for e in order:
+    if e not in names: continue
+    n = names[e]
+    if n[0] in used: names[e] = (n[0] + '_%x' % e,) + n[1:]
+    used.add(names[e][0])
 
 with open(OUT / 'names.csv', 'w', newline='', encoding='utf-8') as f:
     w = csv.writer(f)

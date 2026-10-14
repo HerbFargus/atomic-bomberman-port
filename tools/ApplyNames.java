@@ -63,7 +63,11 @@ public class ApplyNames extends GhidraScript {
             if (c.length() > 0) fn.setComment(c.toString());
         }
         File[] gl = new File(root, "tools/names").listFiles((d, n) -> n.endsWith("_globals.csv"));
+        // seed_globals.csv (by hand) first, and it may rename a reading batch's label; otherwise first wins
+        if (gl != null) java.util.Arrays.sort(gl, (x, y) -> x.getName().startsWith("seed") ? -1
+            : y.getName().startsWith("seed") ? 1 : x.getName().compareTo(y.getName()));
         if (gl != null) for (File g : gl) {
+            boolean seed = g.getName().startsWith("seed");
             List<String> gls = Files.readAllLines(g.toPath(), StandardCharsets.UTF_8);
             for (String line : gls.subList(1, gls.size())) {
                 List<String> f = split(line);
@@ -71,7 +75,13 @@ public class ApplyNames extends GhidraScript {
                 try {
                     Address a = toAddr(Long.parseLong(f.get(0).replace("0x", ""), 16));
                     Symbol s = getSymbolAt(a);
-                    if (s != null && s.getSource() == SourceType.USER_DEFINED) continue;   // first one wins
+                    if (s != null && s.getSource() == SourceType.USER_DEFINED) {
+                        if (!seed || s.getName().equals(f.get(1))) continue;
+                        s.setName(f.get(1), SourceType.USER_DEFINED);
+                        if (f.size() > 2 && !f.get(2).isEmpty()) setEOLComment(a, f.get(2));
+                        globals++;
+                        continue;
+                    }
                     createLabel(a, f.get(1), true, SourceType.USER_DEFINED);
                     if (f.size() > 2 && !f.get(2).isEmpty()) setEOLComment(a, f.get(2));
                     globals++;

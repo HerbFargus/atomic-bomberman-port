@@ -1,0 +1,188 @@
+entry,name,module,summary,confidence
+4162f0,graf_remap_window_open,graf,"opens the debug ""change which remap"" window (0x460b9c) with its colour-remap buttons",medium
+416591,graf_remap_window_close,graf,"closes/destroys the remap debug window if open (flag 0x460ba4)",medium
+4165d2,graf_remap_window_toggle,graf,"toggles the remap debug window open/closed",medium
+4165fc,graf_load_field_bitmap,graf,"loads the arena background image into 0x460bc0; fatal if size != field w/h (0x464a70/0x464a6c)",high
+41669d,graf_get_field_bitmap,graf,"returns the loaded arena background bitmap (0x460bc0)",high
+4166bf,graf_restore_background_rect,graf,"blits a rect of the field background (0x460bc0) onto the screen buffer (0x460bc4)",high
+41672f,graf_player_color,graf,"palette index of a player's colour: RMP RGB% triple via RGB555 table 0x495390, or team colour",medium
+416867,graf_player_text_color,graf,"secondary/text colour for a player: default index, or 0x49d38f for player 1 outside team mode",low
+4168b5,graf_fill_rect,graf,"fills a rectangle of the screen buffer 0x460bc4 (pitch 0x460bc8) with a colour",high
+4168ff,graf_print_boxed,graf,"fills a box the size of the text then prints the string on it",medium
+416b43,graf_blit_nine_slice,graf,"tiles a 3x3-split source image (corners, edges, centre) across a destination rect",medium
+41726b,graf_window_fill_frame,graf,"fills a GNW window's buffer with the 9-slice dialog background (0x460bac)",medium
+4172ba,graf_print_centered_v,graf,"graf_print with y adjusted so the text is vertically centred on the given line",medium
+417315,graf_save_screen,graf,"memcpy of the main window buffer into the saved-screen copy 0x460bcc",medium
+41735a,graf_draw_sequence_by_name,graf,"draws frame 0 of the named ANI sequence at x,y (ani_find_sequence + ani_seqno_to_frameno)",high
+4175c6,graf_stub_4175c6,graf,"empty function",low
+4175db,install_printf,install,"vsprintf then draws text into the install window at the text cursor, handling newlines",medium
+41771b,install_set_cursor,install,"sets the install text cursor x,y (0x460bf8/0x460bfc)",high
+417746,install_cursor_home,install,"moves the install text cursor to the home position (0x45bd46/0x45bd4a)",high
+41776f,install_set_home,install,"sets the install text home position",high
+41779a,install_set_color,install,"sets the install text colour (0x460bf4)",high
+4177bc,install_set_window,install,"sets the GNW window the install text draws into (0x460bf0)",high
+4177de,install_set_cursor_x,install,"sets the install text cursor x",high
+417800,install_set_cursor_y,install,"sets the install text cursor y",high
+417822,install_get_cursor_x,install,"returns the install text cursor x",high
+417844,install_get_cursor_y,install,"returns the install text cursor y",high
+417866,install_main,install,"checks cfg.ini; if missing runs the HD installer screen (instpic.pcx, dir prompt, md/copy via system)",medium
+418225,mem_default_print_error,memory,"default memory-error print handler",low
+418257,mem_set_print_error_func,memory,"sets the memory error print callback (0x45bd5c) = fallout2-ce memoryManagerSetPrintErrorFunc",medium
+418279,mem_print_error,memory,"vsprintf into 0x461698 and calls the print-error callback = fallout2-ce memoryManagerPrintError",high
+4182d6,mem_fatal_alloc_error,memory,"prints ""Error allocating block of size"" and exits = fallout2-ce memoryManagerFatalAllocationError",high
+41831f,mem_default_malloc,memory,"default malloc proc (calls clib malloc)",high
+418347,mem_default_realloc,memory,"default realloc proc (calls clib realloc)",high
+418373,mem_default_free,memory,"default free proc (calls clib free)",high
+418395,mem_check_total,memory,"fatal ""Total went negative"" if the allocated-bytes total is < 0",high
+4183d7,mem_set_procs,memory,"sets the malloc/realloc/free procs (0x45bd64..6c) = fallout2-ce memoryManagerSetProcs",high
+41840b,mem_internal_malloc,memory,"allocates size+4 via the malloc proc, stores size header, adds to total 0x45bd60",high
+41848b,mem_stub_41848b,memory,"empty hook called before every allocation (debug check compiled out)",low
+4184a6,mem_stub_4184a6,memory,"empty function",low
+4184bb,mem_stub_4184bb,memory,"empty function (debug dump compiled out); called at shutdown",low
+4184d0,mem_malloc,memory,"malloc(size, file, line) without zeroing; widely used",high
+4186ac,mem_strdup,memory,"strdup through mem_malloc; fatal on failure",high
+418713,mem_get_total,memory,"returns total bytes currently allocated (0x45bd60)",high
+418735,mem_stub_418735,memory,"returns 0",low
+418756,mem_stub_418756,memory,"returns 0",low
+418777,sound_default_malloc,sound,"sound library default malloc = fallout2-ce soundMallocProcDefault",high
+41879f,sound_default_realloc,sound,"sound library default realloc",high
+4187cb,sound_default_free,sound,"sound library default free",high
+4187ed,sound_set_memory_procs,sound,"sets sound malloc/realloc/free procs (0x45bd80..88) = fallout2-ce soundSetMemoryProcs",high
+418821,sound_default_filesize,sound,"default file-length proc: tell, seek end, seek back",high
+41886e,sound_default_tell,sound,"default tell proc",high
+418896,sound_default_write,sound,"default write proc (clib write)",medium
+4188c6,sound_default_read,sound,"default read proc (clib read)",medium
+4188f6,sound_default_open,sound,"default open proc (clib open)",medium
+418927,sound_default_seek,sound,"default seek proc (lseek)",high
+418957,sound_default_close,sound,"default close proc",medium
+41897f,sound_get_default_file_io,sound,"returns the default file-IO proc table 0x45bd8c",high
+4189a0,sound_default_name_mangler,sound,"identity file-name mangler (returns its argument)",medium
+4189c3,sound_error_string,sound,"text for a sound error code (-1 = last error 0x4617a4) = fallout2-ce soundGetErrorDescription",high
+418a10,sound_refresh_buffers,sound,"streams more data into a playing DirectSound buffer, handling loops = fallout2-ce _refreshSoundBuffers",high
+419512,sound_exit,sound,"deletes all sounds, frees fade list, releases DirectSound buffers/object = fallout2-ce soundExit",high
+4195bc,sound_allocate,sound,"allocates and initialises a Sound (0x94 bytes, WAVEFORMAT), links it = fallout2-ce soundAllocate",high
+4197c9,sound_set_stream_buffers,sound,"sets a sound's numBuffers (+0x78) and dataSize (+0x7c)",medium
+41986d,sound_load,sound,"opens a sound file via its IO procs, reads/preloads data, creates the buffer = fallout2-ce soundLoad",high
+419a94,sound_rewind,sound,"SetCurrentPosition(0) on a sound's buffer = fallout2-ce _soundRewind",high
+419c66,sound_set_data,sound,"creates the DirectSound buffer if needed and fills it = fallout2-ce _soundSetData",high
+419d88,sound_play,sound,"rewinds if done, sets volume, Play (looping or not), marks playing = fallout2-ce soundPlay",high
+419ec9,sound_stop,sound,"Stop on the buffer, clears playing flag = fallout2-ce soundStop",high
+419f92,sound_delete,sound,"closes the sound's file and frees it = fallout2-ce soundDelete",high
+41a002,sound_num_playing,sound,"returns number of playing sounds (0x46179c)",high
+41a024,soundContinue,sound,"per-frame service of one sound: refills streams, finishes/deletes when done (debug string)",high
+41a1a1,sound_is_playing,sound,"status flag 2 = fallout2-ce soundIsPlaying",high
+41a1e2,sound_done,sound,"status flag 1 = fallout2-ce _soundDone",high
+41a223,sound_is_fading,sound,"status flag 4",high
+41a264,sound_is_paused,sound,"status flag 8 = fallout2-ce soundIsPaused",high
+41a2a5,sound_flags,sound,"returns soundFlags (+0x3c) & mask",high
+41a2e9,sound_type,sound,"returns type (+0x44) & mask = fallout2-ce _soundType",high
+41a32d,sound_set_user_data,sound,"sets userData (+0x80)",medium
+41a369,sound_get_user_data,sound,"returns userData (+0x80)",medium
+41a392,sound_set_name_mangler,sound,"sets the file-name mangler proc (0x45bdac)",medium
+41a3c9,sound_set_looping,sound,"sets loop count (0 = no loop) = fallout2-ce soundSetLooping",high
+41a454,sound_volume_to_directsound,sound,"converts 0..0x7fff volume to DirectSound hundredths of dB = fallout2-ce _soundVolumeHMItoDirectSound",high
+41a50d,sound_set_volume,sound,"stores volume and calls SetVolume scaled by master volume = fallout2-ce soundSetVolume",high
+41a614,sound_get_volume,sound,"reads the buffer volume back (GetVolume), returns stored volume = fallout2-ce _soundGetVolume",high
+41a729,sound_set_pan,sound,"SetPan from 0..0xffff mapped to -10000..10000",high
+41a81d,sound_stub_41a81d,sound,"unimplemented API stub, returns error 0x16",low
+41a84d,sound_set_callback,sound,"sets end callback (+0x88) and its user data (+0x84) = fallout2-ce soundSetCallback",high
+41a896,sound_set_channels,sound,"channels==3 switches the format to stereo = fallout2-ce soundSetChannels",high
+41a927,sound_set_global_45bd7c,sound,"sets sound-library global 0x45bd7c; no callers",low
+41a95e,sound_set_read_limit,sound,"sets readLimit (+0x6c) = fallout2-ce soundSetReadLimit",high
+41a9ce,sound_pause,sound,"saves play position, flags paused, stops = fallout2-ce soundPause",high
+41aab8,sound_resume,sound,"restores position and plays again = fallout2-ce soundResume",high
+41aba1,sound_set_file_io,sound,"overrides a sound's file IO procs (non-null args) = fallout2-ce soundSetFileIO",high
+41ac7a,sound_delete_internal,sound,"stops, releases buffer, frees data, unlinks and frees a Sound = fallout2-ce soundDeleteInternal",high
+41ad9c,sound_stub_41ad9c,sound,"API stub, returns 0",low
+41adcd,sound_stub_41adcd,sound,"API stub, returns 0",low
+41adfc,sound_stub_41adfc,sound,"API stub, returns 0",low
+41ae28,sound_stub_41ae28,sound,"API stub, returns 0",low
+41ae54,sound_stub_41ae54,sound,"API stub, returns 0",low
+41ae83,sound_stub_41ae83,sound,"API stub, returns 0",low
+41aea4,sound_stub_41aea4,sound,"API stub, returns 0",low
+41aed3,sound_set_loop_points,sound,"sets loop count/start/length in samples (+0x50/+0x54/+0x58), flags looping",medium
+41af93,sound_set_master_volume,sound,"sets master volume 0x461798 and re-applies every sound's volume = fallout2-ce _soundSetMasterVolume",high
+41b0df,sound_get_position,sound,"play position in bytes, adjusted for streamed buffers = fallout2-ce _soundGetPosition",high
+41b345,sound_set_min_read_buffer,sound,"sets minReadBuffer (+0x5c), clamped 1..numBuffers",medium
+41b3e0,sound_remove_fade_entry,sound,"unlinks a fade record from the active list 0x45bd70 to the free list 0x45bd74 = fallout2-ce _removeFadeSound",high
+41b47a,sound_remove_fade,sound,"finds and removes the fade record of a sound",high
+41b4ca,sound_fade_tick,sound,"timer callback stepping all fades; stops/pauses/deletes at end = fallout2-ce _fadeSounds",high
+41b618,sound_internal_fade,sound,"starts a volume fade (duration, target, pause-at-end) and the 40 ms timer = fallout2-ce _internalSoundFade",high
+41b7dd,sound_fade,sound,"fade a sound to a volume = fallout2-ce _soundFade",high
+41b80f,sound_fade_and_pause,sound,"fade a sound, then pause it",high
+41b844,sound_link,sound,"pushes a Sound onto the global list 0x4617bc",high
+41b89a,sound_delete_all,sound,"deletes every sound = fallout2-ce soundDeleteAll",high
+41b8c4,sound_delete_all_stop_timer,sound,"deletes every sound and kills the fade timer",medium
+41b919,sound_continue_all,sound,"soundContinue on every sound = fallout2-ce soundContinueAll",high
+41b961,sound_update,sound,"per-frame sound service (wraps sound_continue_all)",high
+41b97b,sound_set_default_file_io,sound,"overrides the default IO procs (non-null args) = fallout2-ce soundSetDefaultFileIO",high
+41bb0b,sound_resume_all,sound,"sound_resume on every sound",high
+41bb56,datafile_default_name_mangler,datafile,"identity file-name mangler",medium
+41bb79,datafile_set_name_mangler,datafile,"sets the file-name mangler (0x45be38)",medium
+41bb9b,datafile_set_loader,datafile,"sets the loader used for non-.pcx files (0x45be34)",medium
+41bbbd,datafile_convert_palette,datafile,"remaps an 8-bit image from its 8-bit RGB palette to game colours via RGB555 table 0x495390",high
+41bcb2,datafile_convert_palette_vga,datafile,"same as datafile_convert_palette but for a 6-bit VGA palette",high
+41bda4,datafile_read_raw,datafile,"loads an image file: .pcx via pcx loader (palette to 0x4617c4), else the custom loader",high
+41be63,datafile_read,datafile,"datafile_read_raw then remaps pixels to the game palette",high
+41beb6,datafile_load_palette,datafile,"loads an image only for its palette, frees pixels, returns 0x4617c4",high
+41bf0c,datafile_trim,datafile,"compacts a w*h block to the extent before the first NUL row/column, updates w,h",low
+41bff5,datafile_get_palette,datafile,"returns the last loaded palette 0x4617c4",high
+41c016,datafile_load_block,datafile,"reads a whole file through the GNW file layer into a new buffer, returns size",high
+41c0ba,ani_rle_decode16,ani,"decodes Fredit/TGA-style RLE of 16-bit pixels (enctype 0x11)",high
+41c1ab,ani_frame_alloc,ani,"returns the next 12-byte frame record, growing array 0x461b6c by 100",high
+41c238,ani_frame_alloc_bitmap,ani,"allocates a frame's w*h 8-bit bitmap, adds to total framebytes 0x461b70",high
+41c299,ani_frame_crop,ani,"crops key-coloured borders off a frame, shrinks bitmap, adjusts hotspot; counts saved bytes",high
+41c707,ani_chunk_alloc,ani,"returns the next 0x14-byte chunk header slot of an open ANI file (+0x70), growing by 100",high
+41c7a5,ani_seq_alloc,ani,"returns the next 0x3c-byte sequence record, growing array 0x461b5c by 100",high
+41c837,ani_load_frame,ani,"reads a FRAM's CIMG, decodes it, converts RGB555 to palette with colour key, crops",high
+41cd03,ani_load_sequence,ani,"reads a SEQ chunk and its STAT records (frame, x, y offsets) into a sequence record",high
+41d1a7,ani_open_file,ani,"opens an ANI file, checks CHFILE, reads every chunk header into the table 0x461ac4",high
+41d350,ani_close_file,ani,"closes the ANI file and frees its chunk table",high
+41d3b5,ani_load_file,ani,"loads one .ANI: all FRAM chunks then all SEQ chunks",high
+41d4c2,ani_free_all,ani,"frees all sequences, their states and all frame bitmaps (exit handler)",high
+41d669,ani_seq_compare,ani,"strcmp of two sequence names (qsort comparator)",high
+41d695,ani_load_all,ani,"loads every ANI in master.ali with progress bar; skips some corner/xplode files in low-mem mode; sorts",high
+41d826,ani_list_sequences,ani,"builds a sorted string list of sequence names (optionally prefix-filtered) with state counts",medium
+41d957,ani_find_sequence,ani,"binary search of sequence by name; fatal ""unable to find sequence""",high
+41da23,ani_sequence_state_count_by_name,ani,"number of states of a named sequence",high
+41da5c,ani_sequence_state_count,ani,"number of states of a sequence number (0 if out of range)",high
+41dbfe,you_enforce_powerup_limits,you,"for all 15 powerups, drops any above the VALUELST max (0x32+n) back onto the map",medium
+41dcb2,you_die,you,"marks a player dead: kill/suicide tally, stats, net notify, death sound",high
+41de04,you_die_remote,you,"network-ordered death of player n with a given death animation",medium
+41de63,you_kill,you,"kills a player with a random death animation (VALUELST 0x69), notifies network",high
+41df4c,you_cure_diseases,you,"clears a player's disease flags and timers",high
+41dfb6,you_catch_disease,you,"gives a random disease (with sound); disease 7 swaps positions with another player",high
+41e16a,you_enforce_powerup_limit,you,"drops the excess of one powerup over its VALUELST max back onto the map",medium
+41e21e,you_pickup_powerup,you,"applies a picked-up powerup (bomb, flame, disease, kick, skate, punch, grab, spooger, gold, trigger, jelly, random)",high
+41eb13,you_drop_bomb,you,"drops a bomb at a cell with the player's type (normal/trigger/jelly), range and fuse; net-sends it",high
+420d4e,you_spawn_sparkle,you,"spawns a random-offset effect particle near a player into the 100-slot table 0x4621cc",low
+420f07,you_update_all,you,"per-frame: timers, player_update for all 10, sparkles, scoreboard names, alive counts",medium
+421198,you_clear_controls,you,"sets every player's control type/index to 0 (off)",high
+4211e7,you_clear_network_controls,you,"turns off every network-controlled player (type 4)",high
+42123f,you_assign_default_controls,you,"assigns default controls: joysticks (type 3), keyboard (type 2), AI (type 1)",medium
+421319,you_free,you,"frees the per-player tables 0x4621c8 and effect table 0x4621cc (exit handler)",high
+4213e0,you_init,you,"allocates per-player tables, sets default teams (n&1), effect table, registers you_free",high
+4214bc,you_reset_round,you,"per-round player reset: spawn cells, state, speed, starting powerups (VALUELST 0x32+n), cure",high
+421793,you_shuffle_start_positions,you,"clears points/kills, randomly shuffles scheme start positions if enabled",medium
+4218e7,you_count_active,you,"number of players whose control type is not off",high
+421947,you_get_alive_humans,you,"returns 0x4621d8 (a per-frame alive count)",low
+421969,you_get_alive_count,you,"alive players (or alive teams in team mode; 2 in special mode)",medium
+4219b0,you_find_winner,you,"finds the surviving player/team and formats the wins/draw message",high
+421ac8,you_get_points,you,"a player's points/wins (+0x6a)",medium
+421b0f,you_get_kills,you,"a player's kill count (+0x6c)",medium
+421b56,you_award_winner,you,"adds points to the surviving player and copies them to teammates",high
+421c71,you_add_points,you,"adds to a player's points (+0x6a)",medium
+421cb5,you_player_at_cell,you,"first alive player standing in cell x,y, or NULL",high
+421d3f,you_local_player_at_cell,you,"first alive non-network player in cell x,y, or NULL",high
+421dd2,you_get_control,you,"gets a player's control type and index (+0x10/+0x11)",high
+421e33,you_set_control,you,"sets a player's control type and index",high
+421e80,you_cycle_control,you,"cycles a player's control: off, AI, keyboard A/B, joystick n",high
+421f7e,you_bomb_on_head,you,"player hit by a landing bomb: stunned state 3, loses random powerups (VALUELST 0x29e/0x29f)",medium
+422085,you_count_control_conflicts,you,"counts players sharing the same local control device",high
+422154,you_resolve_control_conflicts,you,"turns off players sharing a control device (and tells the network)",high
+42223e,you_count_sides,you,"number of active players, or active teams in team mode",high
+4222e8,you_drop_network_player,you,"a network player left: turn off or hand to AI",medium
+422351,you_cell_clear_of_players,you,"true if no player is within a Manhattan distance of cell x,y",high
+4223e7,you_get_team,you,"a player's team (+0x54)",high
+422437,you_set_team,you,"sets a player's team (+0x54)",high
+42247a,you_no_humans,you,"true if every player is off or AI",medium

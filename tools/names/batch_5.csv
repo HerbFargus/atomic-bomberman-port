@@ -1,0 +1,163 @@
+entry,name,module,summary,confidence
+42dae0,gnw_init_colors,gnw,"once-only: load colour palette, build tables, set system palette (= fallout2-ce _initColors)",high
+42db2c,gnw_colors_close,gnw,"free all 256 blend tables and the mix tables at 0x464b10 (= fallout2-ce _colorsClose)",high
+42db80,gnw_win_list_select,gnw,"list-select dialog starting at item 0 (= fallout2-ce _win_list_select)",high
+42dbcc,gnw_win_list_select_at,gnw,"scrolling list-select dialog with up/down/done buttons, keyboard search (= fallout2-ce _win_list_select_at)",high
+42e938,gnw_win_get_str,gnw,"modal text-entry box with title, Done/Cancel (= fallout2-ce _win_get_str)",high
+42eb54,gnw_win_output,gnw,"modal box listing text lines, Done plus optional extra button (returns 1 if extra pressed)",medium
+42ede0,gnw_win_yes_no,gnw,"modal Yes/No box; Y/Enter/Space = 1, N/Esc = 0 (= fallout2-ce win_yes_no)",high
+42ef58,gnw_win_msg,gnw,"modal message box with Done, waits for Esc (= fallout2-ce _win_msg)",high
+42f084,gnw_win_pull_down,gnw,"standalone pull-down menu: create + process (= fallout2-ce _win_pull_down)",high
+42f0f4,gnw_create_pull_down,gnw,"create a bordered window listing menu items (= fallout2-ce _create_pull_down)",high
+42f1c4,gnw_process_pull_down,gnw,"run a pull-down: highlight under mouse, keys, sibling menus (= fallout2-ce process_pull_down)",high
+42f7cc,gnw_win_debug,gnw,"append text to the scrolling Debug window, creating it on first use (= fallout2-ce _win_debug)",high
+42fb34,gnw_win_register_menu_bar,gnw,"attach a menu bar to a window (window+0x3c) (= fallout2-ce _win_register_menu_bar)",high
+42fc28,gnw_win_register_menu_pulldown,gnw,"add a titled pull-down (max 15) to a window's menu bar (= fallout2-ce _win_register_menu_pulldown)",high
+42fd90,gnw_win_delete_menu_bar,gnw,"erase and free a window's menu bar (= fallout2-ce _win_delete_menu_bar)",high
+42fdf0,gnw_process_menu,gnw,"menu-bar loop: open pull-downs until a choice/cancel, queue the choice (= fallout2-ce _GNW_process_menu)",high
+42feb0,gnw_find_first_letter,gnw,"index of the first list item starting with a letter, case-insensitive (= fallout2-ce _find_first_letter)",high
+42fef0,gnw_win_width_needed,gnw,"widest string in a list in the current font (= fallout2-ce _win_width_needed)",high
+42ff1c,gnw_win_input_str,gnw,"in-window line editor with underscore cursor; Enter/Esc/Backspace (= fallout2-ce _win_input_str)",high
+430228,gnw_win_get_num_i,gnw,"modal number-entry box clamped to min..max (= fallout2-ce win_get_num_i)",high
+4304fc,gnw_calc_max_field_chars_wcursor,gnw,"field width in chars for two numbers plus cursor (= fallout2-ce _calc_max_field_chars_wcursor)",high
+43056c,gnw_get_num_i,gnw,"in-window numeric field editor (= fallout2-ce get_num_i)",high
+4308ac,gnw_intr_init,gnw,"reset timed-message queue (5 slots, 3000 ms), layout per screen height (= fallout2-ce _GNW_intr_init)",high
+430964,gnw_intr_exit,gnw,"remove tm_watch_msgs ticker and kill all timed messages (= fallout2-ce _GNW_intr_exit)",high
+430988,gnw_win_timed_msg,gnw,"pop up a self-closing, clickable message window (= fallout2-ce win_timed_msg)",high
+430b28,gnw_tm_watch_msgs,gnw,"ticker: close timed messages older than the timeout (= fallout2-ce tm_watch_msgs)",high
+430b7c,gnw_tm_kill_msg,gnw,"close the oldest timed message (= fallout2-ce tm_kill_msg)",high
+430c00,gnw_tm_kill_out_of_order,gnw,"close a timed message from the middle of the queue (= fallout2-ce tm_kill_out_of_order)",high
+430ce4,gnw_tm_click_response,gnw,"button callback: close the clicked timed message (= fallout2-ce tm_click_response)",high
+430d28,gnw_tm_index_active,gnw,"is a queue index inside the live part of the ring (= fallout2-ce tm_index_active)",high
+430d70,gnw_mouse_init,gnw,"init mouse: default cursor, DirectInput mouse, centre position (= fallout2-ce mouseInit)",high
+430e08,gnw_mouse_exit,gnw,"release mouse device, free cursor buffer and anim ticker (= fallout2-ce mouseFree)",high
+430e4c,gnw_mouse_colorize,gnw,"map the 8x8 default arrow's 0/1/15 values to palette colours (= fallout2-ce mousePrepareDefaultCursor)",high
+430e94,gnw_mouse_get_shape,gnw,"return current cursor buffer, size, pitch, hotspot, transparent colour",high
+430edc,gnw_mouse_set_shape,gnw,"set cursor bitmap/size/hotspot/key colour; NULL = default arrow (= fallout2-ce mouseSetFrame)",high
+43103c,gnw_mouse_get_anim,gnw,"return animated-cursor frames, count, size, hotspot, delay",high
+43109c,gnw_mouse_set_anim_frames,gnw,"set an animated cursor and register the gnw_mouse_anim ticker",high
+431100,gnw_mouse_anim,gnw,"ticker: advance animated cursor frame after its delay (= fallout2-ce _mouse_anim)",high
+431178,gnw_mouse_show,gnw,"composite and draw the cursor clipped to screen; clears hidden flag (= fallout2-ce mouseShowCursor)",high
+431360,gnw_mouse_hide,gnw,"hide the cursor and refresh the area under it (= fallout2-ce mouseHideCursor)",high
+4316f0,gnw_mouse_in,gnw,"does the cursor rectangle overlap the given rect (= fallout2-ce _mouse_in)",high
+43175c,gnw_mouse_click_in,gnw,"is the cursor hotspot inside the given rect (= fallout2-ce _mouse_click_in)",high
+4318c4,gnw_mouse_get_buttons,gnw,"current mouse button/event state 0x49d7d4 (= fallout2-ce mouseGetEvent)",high
+4318cc,gnw_mouse_hidden,gnw,"is the cursor hidden, flag 0x49d7b4 (= fallout2-ce cursorIsHidden)",high
+4318d4,gnw_mouse_get_hotspot,gnw,"cursor hotspot x/y",high
+4318e8,gnw_mouse_set_hotspot,gnw,"change hotspot keeping the hotspot screen position, redraw",high
+431a4c,gnw_mouse_enable,gnw,"clear the mouse-disabled flag 0x49d7d0",medium
+431a98,gnw_mouse_elapsed_time,gnw,"ms since the mouse went idle while visible and enabled, else 0",medium
+431ad8,gnw_mouse_reset_elapsed_time,gnw,"clear the mouse idling flag 0x45c350",medium
+431b1c,gnw_text_init,gnw,"load font0..9.fon, register the built-in font manager, select first font (= fallout2-ce textFontsInit)",high
+431b8c,gnw_text_exit,gnw,"free loaded font info and glyph data (= fallout2-ce textFontsExit)",high
+431bbc,gnw_text_load_font,gnw,"load font%d.fon: header, glyph table, bitmap data (= fallout2-ce textFontLoad)",high
+431d40,gnw_text_add_manager,gnw,"register a font manager for a font id range, max 10 (= fallout2-ce fontManagerAdd)",high
+431db4,gnw_text_remove_manager,gnw,"unregister a font manager unless the current font uses it",high
+431e6c,gnw_text_font_set_builtin,gnw,"select built-in font N as current glyph source 0x49da90 (= fallout2-ce textFontSetCurrentImpl)",high
+431e9c,gnw_text_font,gnw,"select font by id: copy its manager's draw/measure function pointers (= fallout2-ce fontSetCurrent)",high
+431f1c,gnw_text_find_manager,gnw,"find the font manager owning a font id (= fallout2-ce fontManagerFind)",high
+431f70,gnw_text_to_buf,gnw,"draw a string into a buffer with the built-in font; mono/fill flags (= fallout2-ce textFontDrawImpl)",high
+432120,gnw_text_width,gnw,"string width in pixels incl. spacing (= fallout2-ce textFontGeStringWidthImpl)",high
+432164,gnw_text_char_width,gnw,"glyph width of a character (= fallout2-ce textFontGetCharacterWidthImpl)",high
+432178,gnw_text_mono_width,gnw,"monospaced string width = len * max char width (= fallout2-ce textFontGetMonospacedStringWidthImpl)",high
+4321b8,gnw_text_max,gnw,"widest glyph plus spacing (= fallout2-ce textFontGetMonospacedCharacterWidthImpl)",high
+4321f0,gnw_button_create,gnw,"register an image button with event codes and up/down/hover images (= fallout2-ce buttonCreate)",high
+432298,gnw_button_create_text,gnw,"register a bevelled text button (= fallout2-ce _win_register_text_button)",high
+432604,gnw_button_set_disabled_images,gnw,"set a button's disabled up/down/hover images (= fallout2-ce _win_register_button_disable)",high
+432638,gnw_button_set_images,gnw,"replace a button's up/down/hover images, optional redraw (= fallout2-ce _win_register_button_image)",high
+4326e0,gnw_button_set_mouse_callbacks,gnw,"set enter/exit/down/up callbacks (= fallout2-ce buttonSetMouseCallbacks)",high
+432720,gnw_button_set_right_mouse_callbacks,gnw,"set right-button codes and callbacks (= fallout2-ce buttonSetRightMouseCallbacks)",high
+432780,gnw_button_set_sound_callbacks,gnw,"set press/release sound callbacks (= fallout2-ce buttonSetCallbacks)",high
+4327b0,gnw_button_set_mask,gnw,"set a button's hit-test mask (= fallout2-ce buttonSetMask)",high
+4327dc,gnw_button_create_internal,gnw,"allocate a button, give it a new id, link it into the window (= fallout2-ce buttonCreateInternal)",high
+43296c,gnw_button_is_down,gnw,"is a toggle button currently pressed (= fallout2-ce _win_button_down)",high
+432998,gnw_check_buttons,gnw,"per-window button hit-testing: hover/press/release events and callbacks (= fallout2-ce _GNW_check_buttons)",high
+433184,gnw_button_under_mouse,gnw,"is the cursor over a button, rect + mask (= fallout2-ce _button_under_mouse)",high
+4331ec,gnw_button_get_window_id,gnw,"window id owning a button (= fallout2-ce buttonGetWindowId)",high
+43322c,gnw_button_destroy,gnw,"unlink, erase and free a button (= fallout2-ce buttonDestroy)",high
+4332e4,gnw_button_free,gnw,"free a button's images and struct (= fallout2-ce buttonFree)",high
+4333a0,gnw_button_delete_window,gnw,"destroy a button's window and queue an input code (fallout1 win_delete_button_win)",medium
+4333c8,gnw_button_new_id,gnw,"first unused button id (= fallout2-ce button_new_id)",high
+4333e4,gnw_button_enable,gnw,"clear disabled flag and redraw (= fallout2-ce buttonEnable)",high
+433440,gnw_button_disable,gnw,"set disabled flag, redraw, release if hovered (= fallout2-ce buttonDisable)",high
+4334c4,gnw_button_set_rest_state,gnw,"set a toggle button's checked state (= fallout2-ce _win_set_button_rest_state)",high
+433588,gnw_button_group_check,gnw,"group buttons with a max-checked count and callback (= fallout2-ce _win_group_check_buttons)",high
+433648,gnw_button_group_radio,gnw,"make a radio-button group (= fallout2-ce _win_group_radio_buttons)",high
+4336a0,gnw_button_check_group,gnw,"enforce a group's max-checked rule on press (= fallout2-ce _button_check_group)",high
+433764,gnw_button_draw,gnw,"blit a button's current image, optionally clipped, and refresh (= fallout2-ce _button_draw)",high
+4339b4,gnw_button_refresh,gnw,"redraw all buttons of a window in a rect (= fallout2-ce _GNW_button_refresh)",high
+4339fc,gnw_button_press_and_release,gnw,"simulate press+release: callbacks and event codes (= fallout2-ce _win_button_press_and_release)",high
+433ac0,x87_fcos_reduce,crt,"FCOS, reducing the argument with FPREM until in range",medium
+433aca,x87_fsin_reduce,crt,"FSIN, reducing the argument with FPREM until in range",medium
+433ad4,x87_wait_c2,crt,"spin on the FPU status C2 (partial-remainder) bit",low
+433aff,x87_cos,crt,"cos(ST0) via FCOS (used by campaign and bombs)",medium
+433b0b,x87_sin,crt,"sin(ST0) via FSIN (used by campaign and bombs)",medium
+433b56,crt_null_init_rtn,crt,"empty routine reached from the __InitRtns table walk",low
+433b57,crt_null_fini_rtn,crt,"empty routine reached from the __FiniRtns table walk",low
+433b60,gnw_kb_init,gnw,"init keyboard: clear key states, lock status, layout 0 (= fallout2-ce keyboardInit)",high
+433bc8,gnw_kb_close,gnw,"clear keyboard-initialised flag (= fallout2-ce keyboardFree)",high
+433c6c,gnw_kb_clear,gnw,"reset key states, buffer, DirectInput keyboard, time stamps (= fallout2-ce keyboardReset)",high
+433cac,gnw_kb_getch,gnw,"next translated key via the layout's next_ascii function (= fallout2-ce _kb_getch)",high
+433cd0,gnw_kb_enable,gnw,"clear the keyboard-disabled flag 0x45c3ac (= fallout2-ce keyboardEnable)",medium
+433cdc,gnw_kb_is_disabled,gnw,"keyboard-disabled flag 0x45c3ac (= fallout2-ce keyboardIsDisabled)",medium
+433cf0,gnw_kb_enable_numpad,gnw,"clear the numpad-disabled flag 0x45c3b0",medium
+433d18,gnw_kb_set_layout,gnw,"select US/French/German/Italian/Spanish key maps (= fallout2-ce keyboardSetLayout)",high
+433d90,gnw_kb_get_layout,gnw,"current keyboard layout (= fallout2-ce keyboardGetLayout)",high
+433d98,gnw_kb_ascii_to_scan,gnw,"scan code whose mapping (any modifier) produces a key code, -1 if none",medium
+433e14,gnw_kb_simulate_key,gnw,"feed a scan code: key state, modifiers, locks, buffer the event (= fallout2-ce _kb_simulate_key)",high
+434104,gnw_kb_next_ascii_english_us,gnw,"translate next buffered key, US layout (= fallout2-ce _kb_next_ascii_English_US)",high
+4343ac,gnw_kb_next_ascii_french,gnw,"translate next buffered key, French layout",high
+4348a4,gnw_kb_next_ascii_german,gnw,"translate next buffered key, German layout",high
+434ea8,gnw_kb_next_ascii_italian,gnw,"translate next buffered key, Italian layout",high
+435150,gnw_kb_next_ascii_spanish,gnw,"translate next buffered key, Spanish layout",high
+435d1c,gnw_kb_next_ascii,gnw,"pop a key event and map via modifiers/locks; numpad handling (= fallout2-ce keyboardDequeueLogicalKeyCode)",high
+435ec8,gnw_kb_map_ascii_english_us,gnw,"build the US scan->key table 0x4a1fa0 (= fallout2-ce keyboardBuildQwertyConfiguration)",high
+438500,gnw_kb_map_ascii_french,gnw,"build French key table (= fallout2-ce keyboardBuildFrenchConfiguration)",high
+438c6c,gnw_kb_map_ascii_german,gnw,"build German key table (= fallout2-ce keyboardBuildGermanConfiguration)",high
+4395f8,gnw_kb_map_ascii_italian,gnw,"build Italian key table (= fallout2-ce keyboardBuildItalianConfiguration)",high
+439c34,gnw_kb_map_ascii_spanish,gnw,"build Spanish key table (= fallout2-ce keyboardBuildSpanishConfiguration)",high
+43a288,gnw_kb_init_lock_status,gnw,"read Caps/Num/Scroll lock via GetKeyState (= fallout2-ce _kb_init_lock_status)",high
+43a328,gnw_kb_buffer_put,gnw,"push a key event into the 64-slot ring 0x4a1ea0",high
+43a360,gnw_kb_buffer_get,gnw,"pop a key event from the 64-slot ring",high
+43a398,gnw_kb_buffer_peek,gnw,"peek the Nth queued key event (= fallout2-ce keyboardPeekEvent)",high
+43a400,gnw_input_init,gnw,"init DirectInput, keyboard, mouse, timer; set pause/screendump keys (= fallout2-ce inputInit)",high
+43a4d0,gnw_input_exit,gnw,"unhook input, end timer period, free mouse/kb/dinput and tickers (= fallout2-ce inputExit)",high
+43a558,gnw_get_input_position,gnw,"mouse x/y recorded with the last dequeued input event (= fallout2-ce get_input_position)",high
+43a594,gnw_add_input_buffer,gnw,"queue an input code with mouse pos; handles pause/screendump keys (= fallout2-ce enqueueInputEvent)",high
+43a624,gnw_get_input_buffer,gnw,"dequeue an input code from the 40-slot ring (= fallout2-ce dequeueInputEvent)",high
+43a68c,gnw_flush_input_buffer,gnw,"empty the input event ring (= fallout2-ce inputEventQueueReset)",high
+43a74c,gnw_remove_ticker,gnw,"mark a ticker for removal (= fallout2-ce tickersRemove)",high
+43a76c,gnw_enable_bk,gnw,"re-enable background tickers, flag 0x4a37c4 (= fallout2-ce tickersEnable)",high
+43a784,gnw_do_pause,gnw,"pause: show pause window, wait for Esc, destroy it",high
+43a7c0,gnw_default_pause_window,gnw,"default centred pause window with a Done button",high
+43a8bc,gnw_register_pause,gnw,"set pause key and pause-window function (NULL = default)",high
+43a8d4,gnw_dump_screen,gnw,"capture the screen into a buffer and call the screendump handler (= fallout2-ce takeScreenshot)",high
+43a978,gnw_buf_blit_to_dump,gnw,"blit callback copying screen rects into the screendump buffer (= fallout2-ce screenshotBlitter)",high
+43a9d0,gnw_default_screendump,gnw,"write the first free scr%05d.bmp as an 8-bit BMP (= fallout2-ce screenshotHandlerDefaultImpl)",high
+43adc0,gnw_set_focus_func,gnw,"set the focus-change callback 0x45c3c8 used while the app is inactive",high
+43ade0,gnw_win95_input_init,gnw,"restart timer, hook input, acquire mouse, rebuild key map, clear stamps (= fallout2-ce _GNW95_input_init)",medium
+43ae28,gnw_build_normalized_keys,gnw,"build DirectInput scan->normalized key table per layout (= fallout2-ce buildNormalizedQwertyKeys)",high
+43b430,gnw_input_activate,gnw,"hook/unhook input and acquire/unacquire the DirectInput mouse on app (de)activation",medium
+43b518,gnw_set_timer_resolution,gnw,"timeBeginPeriod at the finest period (on) / timeEndPeriod (off)",high
+43b6dc,gnw_clear_time_stamps,gnw,"reset the 256 key-repeat time stamps (= fallout2-ce _GNW95_clear_time_stamps)",high
+43b81d,netdrv_open,net,"activate network driver N into a 0x3c driver struct (returns 3 if already open)",medium
+43b86d,netdrv_close,net,"deactivate the network driver, select driver 0 (returns 14 if none open)",medium
+43bdde,ipx_get_local_address,net,"(seed 43bdce ipx_get_address is likely this fn) copy this node's IPX network(4)/node(6) and socket (htons) to the caller",high
+43c150,gnw_win_init,gnw,"window manager init: db, fonts, video mode, colours, input, intr (= fallout2-ce windowManagerInit)",high
+43c4b4,gnw_win_reinit,gnw,"switch video mode and re-validate windows/buffers",high
+43c668,gnw_win_exit,gnw,"window manager exit: free windows, video, input, fonts, colours (= fallout2-ce windowManagerExit)",high
+43c734,gnw_window_create,gnw,"create a window (max 50) with buffer, colour or texture fill (= fallout2-ce windowCreate)",high
+43c960,gnw_window_destroy,gnw,"remove a window from the stack and refresh beneath it (= fallout2-ce windowDestroy)",high
+43ca04,gnw_window_free,gnw,"free a window's buffer, menu bar and buttons (= fallout2-ce windowFree)",high
+43ca60,gnw_window_draw_border,gnw,"draw the standard bevelled 5px window border (= fallout2-ce windowDrawBorder)",high
+43cb90,gnw_win_no_texture,gnw,"drop the background texture and restore default scheme colours",high
+43cc00,gnw_win_texture,gnw,"load a background texture image from a file into 0x4a39ac",medium
+43cd10,gnw_win_set_bk_color,gnw,"set background colour and redraw window 0",high
+43cd44,gnw_window_draw_text,gnw,"print a string into a window, mono/no-fill flags (= fallout2-ce windowDrawText)",high
+43ced4,gnw_win_text,gnw,"print a list of lines; empty lines become separator rules (= fallout2-ce _win_text)",high
+43d01c,gnw_window_draw_line,gnw,"draw a line in a window (= fallout2-ce windowDrawLine)",high
+43d080,gnw_window_draw_rect,gnw,"draw a rectangle outline in a window (= fallout2-ce windowDrawRect)",high
+43d110,gnw_win_shaded_box,gnw,"draw a two-colour bevelled box in a window",high
+43d1c0,gnw_window_fill,gnw,"fill a window rect with a colour or the texture (= fallout2-ce windowFill)",high
+43d2a4,gnw_window_show,gnw,"unhide a window and raise it in the stack (= fallout2-ce windowShow)",high
+43d35c,gnw_window_hide,gnw,"hide a window and refresh beneath it (= fallout2-ce windowHide)",high

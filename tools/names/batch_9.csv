@@ -1,0 +1,24 @@
+entry,name,module,summary,confidence
+43b9f6,netdrv_null_init,net,"driver 0 (none): init fails with 9",high
+43ba06,netdrv_null_unsupported,net,"driver 0 (none): every other entry returns 0xe (not available)",high
+43bd8a,ipx_drv_slot6,net,"IPX driver table entry 6 (between receive and get_address)",low
+445a93,modem_drv_init,net,"driver 2 (modem, CommLib): init; table 0x45c41c",medium
+445ac6,modem_drv_exit,net,"driver 2 (modem): exit",medium
+445afb,modem_drv_open,net,"driver 2 (modem): open the COM port and connect (answer/dial)",medium
+445cd7,modem_drv_send,net,"driver 2 (modem): send a packet",medium
+445db5,modem_drv_receive,net,"driver 2 (modem): receive a packet",medium
+445f8e,modem_drv_slot6,net,"driver 2 (modem): table entry 6",low
+44612c,serial_drv_init,net,"driver 3 (direct serial, CommLib): init; table 0x45c43c",medium
+446171,serial_drv_open,net,"driver 3 (serial): open the COM port",medium
+44624d,serial_drv_close,net,"driver 3 (serial): close",medium
+44628e,serial_drv_send,net,"driver 3 (serial): send a packet",medium
+44636c,serial_drv_receive,net,"driver 3 (serial): receive a packet",medium
+446545,serial_drv_exit,net,"driver 3 (serial): exit",medium
+446596,serial_drv_slot6,net,"driver 3 (serial): table entry 6",low
+44657a,serial_drv_get_address,net,"driver 3 (serial): this node's address",low
+446710,debug_hex_dump,net,"hex dump of a buffer ('%04X: ' rows of '%02X ')",medium
+43b98d,netdrv_set_print_hook,net,"sets the network library's debug print hook (jumps to 4466ad)",medium
+4466a0,netdrv_stub_zero,net,"returns 0",high
+4466ad,netdrv_print_hook_set,net,"stores the debug print hook at 0x45c5a4",high
+4466bd,netdrv_printf,net,"vsprintf into a 256-byte buffer and hand it to the print hook, if set",high
+44439b,__exp_x87_tail,crt,"the tail of the x87 exp helper (f2xm1/fscale), split off by analysis",medium

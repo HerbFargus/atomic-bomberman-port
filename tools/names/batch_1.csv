@@ -1,0 +1,188 @@
+entry,name,module,summary,confidence
+401010,campaign_free_list,campaign,"mem_free the loaded campaign stage table (0x45e010)",high
+40104c,campaign_shutdown,campaign,"atexit handler: frees the campaign table",high
+401066,campaign_init,campaign,"registers campaign_shutdown with the exit list",high
+401085,campaign_load,campaign,"parses a .CAM file: two passes over '-C' lines (9 fields) into 0x70-byte stage records",high
+401312,campaign_end,campaign,"leaves campaign mode: stops aliens, stage index = -1",medium
+40133f,campaign_next_stage,campaign,"advance stage: load its scheme+field, show stage message, shuffle starts; done -> state 10",high
+40151b,campaign_start_stage,campaign,"resets players, adds the stage's AI opponents, respawns ghosts and rovers",high
+4015c6,campaign_choose,campaign,"lists *.CAM files in a picker, loads the chosen one and enters campaign mode",high
+4016da,campaign_check_stage_end,campaign,"per-frame: update aliens; cleared after delay once aliens gone, lost if no human alive",medium
+40179f,campaign_reset_clear_timer,campaign,"zeroes the all-aliens-dead timer (0x4646c0); called from player_update",medium
+4017be,aliens_shutdown,aliens,"atexit: frees the 100-slot alien table (0x45e020)",high
+4017fa,aliens_cell_passable,aliens,"no bomb and empty cell; ghosts (type 2) may also pass bricks",high
+401886,aliens_init,aliens,"allocs 100 x 0x98 alien records and registers aliens_shutdown",high
+4018c3,aliens_clear_all,aliens,"memset every alien record",high
+401914,aliens_alloc,aliens,"first free alien slot, zeroed (NULL when full)",high
+40197f,aliens_stop,aliens,"empty stub called when a campaign ends",low
+401994,aliens_reset,aliens,"clear all aliens, alien count = 1, clear timer = 0",medium
+4019c2,aliens_spawn_random,aliens,"alloc an alien on a random non-solid cell clear of players (200 tries)",medium
+401aae,aliens_spawn_rovers,aliens,"spawn N rovers (type 1) worth the given points",high
+401b05,aliens_spawn_ghosts,aliens,"spawn N ghosts (type 2) worth the given points",high
+401b5c,aliens_update_one,aliens,"move an alien, random turns at walls, die in flames (award points), kill players, draw",high
+401f76,aliens_update_all,aliens,"runs aliens_update_one on each live alien; stores live count in 0x464820",high
+40200c,stats_save,stats,"exit handler: adds session stats into totals, writes bmstats.dat and bmstats.txt",high
+402150,stats_init,stats,"reads bmstats.dat totals (400 bytes) and registers stats_save at exit",high
+4021a8,editor_shutdown,editor,"empty exit handler (module with the scheme editor)",low
+4021bd,editor_init,editor,"registers editor_shutdown with the exit list",low
+4021dc,editor_enter,editor,"empty hook before the scheme editor runs",low
+4021f1,editor_leave,editor,"empty hook after the scheme editor runs",low
+402206,editor_tile_frame,editor,"ANI frame for 'tile %d blank/solid/brick' by cell type",high
+4022a1,editor_draw_grid,editor,"draws every scheme cell as blank plus its solid/brick tile",high
+40234e,editor_draw_title,editor,"centred editor heading (message 700)",medium
+4023a2,editor_edit_powerup,editor,"dialogs for one powerup's born-with count, forbid flag, override flag and value",high
+402595,editor_powerup_screen,editor,"13-row powerup settings table with click buttons; Esc/Enter/Q exits",high
+4028d2,editor_edit_scheme,editor,"mouse map editor: paint cells, place 10 team-ring starts; 0 = load existing, 1 = new",high
+403184,editor_menu,editor,"scheme editor menu: 1 edit existing, 2 new, Esc/Q quit",high
+40330e,editor_run,editor,"runs the editor menu with team play turned off (main-menu secret)",high
+40334e,roulette_shutdown,roulette,"empty exit handler for the roulette module",low
+403363,roulette_init,roulette,"registers roulette_shutdown with the exit list",medium
+403382,roulette_slot_x,roulette,"x of a wheel slot: centre (VALUELST 1000) + radius * cos(angle)",medium
+40341f,roulette_slot_y,roulette,"y of a wheel slot: centre (VALUELST 1001) + radius * sin(angle)",medium
+4034bc,roulette_run,roulette,"Goldman prize wheel before a match: spin powerup icons, stop, show the prize",high
+403a9c,roulette_get_result,roulette,"powerup won on the roulette (0x45e02c, -1 none)",high
+403abe,scheme_shutdown,scheme,"frees the scheme rows and the start-position table",high
+403b73,scheme_init,scheme,"allocs h rows of w+1 chars (0x45e040) and 10 start slots (0x46481c)",high
+403c16,scheme_save,scheme,"writes the current scheme to <name>.SCH (header, -R rows, -S starts, -P powerups)",high
+403eee,scheme_load,scheme,"parses a .SCH (-V,-N,-B,-R,-S,-P) into grid, starts, teams and powerup overrides",high
+4046cc,scheme_net_sync,scheme,"client waits for host's values; host loads scheme and sends 79 VALUELST values",medium
+404833,scheme_load_current,scheme,"scheme_load on the current scheme file name (0x4648c4)",high
+404852,scheme_get_cell,scheme,"scheme char at x,y: '#' / off-grid = 1 solid, ':' = 2 brick, else 0",high
+4048eb,scheme_set_cell,scheme,"writes '.', '#' or ':' for cell type 0/1/2",high
+40497c,scheme_fix_filename,scheme,"strips the extension of the current scheme name and appends .SCH",medium
+4049c0,scheme_set_default,scheme,"'Basic grid pattern': alternating rows, 90% bricks, VALUELST starts, no powerup overrides",high
+404b76,scheme_set_all_clear,scheme,"default scheme then empty rows: 'All Clear', density 100",high
+404be9,scheme_read_title,scheme,"reads a .SCH file's -N name into a static buffer",high
+404cda,extra_shutdown,extra,"atexit: frees the 100-slot extras table (0x45e0a8)",high
+404d16,extra_init,extra,"allocs 100 x 0x98 extra records and registers extra_shutdown",high
+404d53,extra_clear_all,extra,"zeroes all extras and the counts",high
+404db8,extra_parse_dir,extra,"direction letter n/e/s/w to 0/1/2/3 (-1 if bad)",high
+404e3c,extra_alloc,extra,"next extra record (sequential, max 100), zeroed",high
+404e99,extra_load_res,extra,"parses EXTRA<n>.RES: A dirarrow, C conveyor, T trampoline (H = random), W warphole",high
+40551f,extra_setup_level,extra,"host/local loads EXTRA<n>.RES; network client waits until host sent every extra",high
+405654,extra_at_cell,extra,"live extra on cell x,y or NULL",high
+4056ca,extra_update_draw,extra,"per frame: animate and draw arrows, warps, conveyors, trampolines; warps knock out bricks",high
+405a81,extra_warp_target,extra,"cell of the paired warp hole (same warp group), else own cell",medium
+405b3a,extra_set,extra,"fills extra slot N from network data (x, y, active, type, dir, group, flag)",high
+405bba,extra_send_block,extra,"host: packs 10 extras from index N and sends them",high
+405ced,extra_clear_loaded,extra,"clears the extras-loaded flag (0x45e0ac)",medium
+405d0c,extra_remove_warps_trampolines,extra,"removes warp holes and trampolines (types 1 and 3) when the arena closes in",medium
+405d7e,extra_net_end,extra,"client: deactivate extras from index N on (end of host's list)",medium
+405de3,options_save_ini,options,"exit handler: writes options.ini (all settings plus two key sets)",high
+406086,options_first_run,options,"no options.ini: ask high/low memory and show its help page; else load options.ini",medium
+40614a,options_default_keys,options,"keyboard set A scancodes (arrows, space, enter, ...) plus a second button by layout",medium
+406238,options_load_ini,options,"parses options.ini key=value lines into globals, then clamps them",high
+406a2a,options_init,options,"defaults (modem, keys, BASIC.SCH), loads options.ini, registers options_save_ini",high
+406aa3,options_draw_field_preview,options,"draws a miniature arena of the selected field (random bricks) in the match setup box",high
+406dde,options_match_setup,options,"pre-match screen: choose field and wins needed; mirrors the host's choice on clients",high
+4074dc,options_edit_node_name,options,"text dialog to edit the network node name",medium
+407542,options_show_info,options,"message box with message 0x140 (menu item 18)",low
+407582,options_choose_scheme,options,"lists *.SCH with their titles; picked file becomes the current scheme",high
+4076fe,options_cycle_playtime,options,"steps match time through 60..600 s and unlimited (1001)",high
+4078fe,options_playtime_text,options,"string for the match-time option ('unlimited' or formatted seconds)",high
+40798b,options_modem_setup,options,"dialogs for modem port, IRQ, baud (19200..115200) and dial number",high
+407ad9,options_wait_key,options,"waits for a key press and returns its scancode (Esc aborts)",high
+407b9d,options_keyboard_config,options,"redefine the 2 x 6 keyboard keys; button 999 restores defaults",high
+407f4f,options_choose_protocol,options,"picker for the network protocol (0..3)",high
+407fee,options_toggle_memory,options,"confirm and toggle the small-memory option",medium
+4080dc,options_menu,options,"main options menu: 19 settings, toggled with Enter/Left/Right",high
+40902a,search_set_cell,search,"writes a value into the column-major search grid (0x45e0e4, 20 rows per column)",high
+409083,search_get_cell,search,"search grid value (1 off grid)",high
+4091a0,search_reset_grid,search,"copies the base obstacle grid (0x45e724) into the search grid",high
+4091c9,search_alloc_walker,search,"first free walker of the 100 (0x18 bytes each), zeroed",high
+409231,search_shutdown,search,"atexit: frees the walker table",high
+409264,search_init,search,"allocs 100 walkers and registers search_shutdown",high
+4092a1,search_path_to,search,"flood-fill walkers from x,y to tx,ty; returns first direction (1-based) and steps",high
+40970b,search_find_safe_cell,search,"flood from x,y to the reachable cell with the lowest danger value",high
+409c1f,search_find_powerup,search,"flood from x,y to the nearest powerup; returns first direction and the powerup",high
+40a0c2,ai_shutdown,ai,"atexit: frees the 10 AI records (0x45ed6c)",high
+40a0fe,ai_init,ai,"allocs 10 x 0x44 AI records, search_init, registers ai_shutdown",high
+40a140,ai_reset,ai,"clears AI records, random personality per player (VALUELST 900 types)",medium
+40a1c6,ai_think,ai,"an AI player's frame: danger map, then personality behaviours until one acts",high
+40a4f7,ai_shuffle_dir_offset,ai,"once per second re-rolls the random start direction for scans (0x45ed64)",medium
+40a542,ai_cell_open,ai,"no bomb and an empty cell",high
+40a59d,ai_cell_safe,ai,"no bomb, empty, no flame and zero danger",high
+40a628,ai_behave_random_step,ai,"1-in-10: step to a random safe neighbour",medium
+40a76e,ai_avoid_flame,ai,"cancels the chosen direction if it leads into a flame",high
+40a81f,ai_behave_wander,ai,"keeps walking a direction, random turns, new direction when blocked",medium
+40a994,ai_behave_patrol,ai,"long random walk turning at junctions",medium
+40abed,ai_behave_bomb_player,ai,"drops a bomb when an enemy is near and escape is possible (1-in-5)",medium
+40ad8d,ai_behave_bomb_bricks,ai,"drops a bomb next to bricks when escape is possible (1-in-VALUELST 915)",medium
+40af20,ai_find_bomb_in_line,ai,"direction of a bomb in a straight line within 9 cells, else -1",high
+40b046,ai_most_open_dir,ai,"direction with the most open cells (side openings count double)",high
+40b20f,ai_behave_escape_danger,ai,"in danger: path to the safest cell found by search_find_safe_cell",high
+40b594,ai_behave_dodge_bombs,ai,"on a bomb run the most open way; bomb in line run sideways",high
+40b8c2,ai_behave_chase_player,ai,"1-in-50 picks a live enemy and paths toward it for ~10 frames",medium
+40baf5,ai_behave_seek_powerup,ai,"paths to a nearby powerup (VALUELST 920 steps)",medium
+40bd44,ai_behave_trigger,ai,"remote-control owner: releases a pending trigger or fires own bomb",low
+40be02,ai_behave_punch_bomb,ai,"with punch: faces an adjacent bomb and presses button 2 (1-in-4)",medium
+40bee7,net1_stats_tick,net1,"each second shifts 200-sample in/out traffic history and adds to totals",medium
+40c035,net1_set_mode,net1,"network mode 0 none / 1 client / 2 host (host id = own node id)",high
+40c06a,net1_get_mode,net1,"network mode (0x460058): 0 none, 1 client, 2 host",high
+40c08c,net1_load_node_name,net1,"node name from nodename.ini, else a random message-file name",high
+40c140,net1_save_node_name,net1,"writes the node name to nodename.ini",high
+40c184,net1_next_seq,net1,"next guaranteed-packet sequence number (1..2000)",high
+40c1c4,net1_alloc_resend,net1,"first free slot of the 500-entry resend queue, zeroed",high
+40c22f,net1_free_resend,net1,"frees a resend entry's packet copy",high
+40c26e,net1_reset_queues,net1,"clears the node tables and frees all resend entries",high
+40c326,net1_drop_resends_of_type,net1,"frees queued guaranteed packets of a message type",high
+40c38f,net1_remove_node,net1,"deletes a node id: marks its acks done, frees fully-acked packets",high
+40c497,net1_is_our_session,net1,"packet's session/host id matches ours (0x4600d4)",high
+40c4db,net1_shutdown,net1,"atexit: frees queues and name buffers, saves node name, writes critlog.txt",high
+40c678,net1_write_netstats,net1,"debug: dumps traffic history to netstats.txt",medium
+40c74c,net1_init,net1,"random node id, allocs queues and names, loads node name, registers shutdown",high
+40c839,net1_connect,net1,"starts a session: check netonoff, pick protocol, open driver, modem dial/answer",high
+40cbb9,net1_disconnect,net1,"sends the leave message, closes the driver, resets to no network",high
+40cc33,net1_reset_counters,net1,"zeroes the packet counters",medium
+40cc66,net1_local_address,net1,"pointer to the local network address (0x46005c)",medium
+40cc87,net1_clear_out_packet,net1,"empties the outgoing packet buffer (600 bytes)",high
+40ccc1,net1_flush,net1,"sends the outgoing packet through the driver and clears it",high
+40cd1c,net1_append_message,net1,"adds a typed message to the outgoing packet, flushing when full; updates header",high
+40ce27,net1_send,net1,"queues a message; types >= 0x20 get a sequence number and a resend copy",high
+40cf93,net1_on_game_advert,net1,"client: records a host's game advertisement (id, info, name) in the game list",medium
+40d073,net1_on_host_gone,net1,"client: drops a host from the game list; clears our host if it was ours",medium
+40d10b,net1_on_host_gone_msg,net1,"message handler wrapper for net1_on_host_gone",medium
+40d12d,net1_on_join_accepted,net1,"client: host accepted our node id, host id = sender",medium
+40d175,net1_on_join_request,net1,"host: adds the client to the 4 slots with its name, replies accepted",medium
+40d251,net1_on_node_list,net1,"our session: connected, node count and list; other session: drop from game list",medium
+40d2f8,net1_on_client_leave,net1,"host: frees the leaving client's slot",medium
+40d432,net1_on_player_team,net1,"sets a player's team",high
+40d48e,net1_on_menu_key,net1,"queues a remote menu key press",medium
+40d4c8,net1_on_client_notice,net1,"client: sets flag 0x4600ec when the message names our node",low
+40d519,net1_on_player_state,net1,"stores a remote player's state values; marks host alive",medium
+40d5ee,net1_on_cell_raw,net1,"client: raw arena cell write x,y,value",high
+40d642,net1_on_map_row_request,net1,"host: sends arena row N",high
+40d687,net1_on_bomb_create,net1,"creates a bomb from network data and clears its cell",high
+40d724,net1_on_bomb_update,net1,"updates (or allocs) a bomb by id with position and state",low
+40d778,net1_on_client_ready,net1,"host: marks the sender's client slot ready",medium
+40d7e7,net1_on_powerup_set,net1,"sets the powerup on a cell unless a player stands on it",medium
+40d852,net1_on_powerup_row_request,net1,"host: sends powerup row N",high
+40d897,net1_on_extra,net1,"sets one extra from network data",high
+40d913,net1_on_extra_block,net1,"sets 10 extras from network data",high
+40d9b0,net1_on_extra_request,net1,"host: sends 10 extras from index N",high
+40d9f3,net1_on_extra_end,net1,"client: end of the host's extras list",medium
+40da36,net1_on_bomb_position,net1,"sets a bomb's x, y and state by id",medium
+40da8a,net1_on_player_setup,net1,"sets a player's control/sprite field (+4) and reloads it",low
+40dad5,net1_on_host_alive,net1,"client: host heartbeat flag (0x460040)",medium
+40db12,net1_on_lobby_level,net1,"client: host's selected field (0x460038)",high
+40db4f,net1_on_lobby_wins,net1,"client: host's wins-needed value (0x460044)",high
+40db8c,net1_on_game_state,net1,"client: sets the game flow state (0x464a68)",medium
+40dbc9,net1_on_match_decided,net1,"client: sets the match-over flag 0x464aec",low
+40dc06,net1_on_map_row,net1,"client: writes one arena row",high
+40dc77,net1_on_powerup_row,net1,"client: writes one row of powerups",high
+40dcfc,net1_on_ack,net1,"ack for a guaranteed packet; frees it once every node acked",high
+40de02,net1_on_set_clock,net1,"client: sets match clock value (0x4601b0)",low
+40de45,net1_on_node_quit,net1,"a node left: drops its players, frees its slot, removes the node",high
+40deff,net1_on_powerup_destroy,net1,"destroys the powerup on a cell",medium
+40df41,net1_on_set_cell,net1,"client: map_set_cell x,y,value",high
+40df95,net1_on_options,net1,"client: copies the host's match options (kills, teams, enclosement, time...)",high
+40e03d,net1_on_player_score,net1,"sets a live player's score fields (+0x6a, +0x6c)",medium
+40e0b2,net1_on_player_powers,net1,"copies 15 bytes of a player's powerup state (+0x56)",medium
+40e0f2,net1_on_player_disease,net1,"sets a player's disease timers and 14-byte state (+0x78..)",low
+40e143,net1_on_start_positions,net1,"client: the 10 player start cells",high
+40e21a,net1_on_bomb_punch,net1,"punches a bomb by id",medium
+40e25c,net1_on_bomb_kick,net1,"kicks a bomb by id in a direction",medium
+40e29e,net1_on_field,net1,"sets the current field/level number (0x46499c)",medium
+40e2d8,net1_on_kface_player,net1,"sets the player drawn with the kface easter-egg head (0x45be3c)",medium
+40e312,net1_on_values,net1,"stores a list of VALUELST overrides; marks scheme received (0x464954)",high
+40e38d,net1_on_bomb_remove,net1,"removes a bomb by id",medium

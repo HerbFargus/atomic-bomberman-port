@@ -1,0 +1,163 @@
+entry,name,module,summary,confidence
+43d398,gnw_window_move,gnw,"move a window to x,y (clamped to screen, x aligned to 4 if flag), redraw old+new area = fallout2-ce win_move",high
+43d454,gnw_window_refresh,gnw,"redraw a whole window to the screen = fallout2-ce windowRefresh (win_draw)",high
+43d478,gnw_window_refresh_rect,gnw,"redraw a window-relative rect = fallout2-ce windowRefreshRect (win_draw_rect)",high
+43d4d0,gnw_win_refresh,gnw,"core window blit: clip against windows above + cursor, blit via scr_blit = fallout2-ce _GNW_win_refresh",high
+43da90,gnw_window_refresh_all,gnw,"redraw every window intersecting a screen rect = fallout2-ce windowRefreshAll (win_refresh_all)",high
+43daa4,gnw_win_clip,gnw,"subtract rects of higher windows (and the cursor) from a rect list = fallout2-ce _win_clip",high
+43db50,gnw_win_drag,gnw,"drag a window with the mouse until button release, clamped to screen = fallout2-ce _win_drag",high
+43dcec,gnw_win_get_mouse_buf,gnw,"render all windows under the cursor rect into a buffer = fallout2-ce _win_get_mouse_buf",high
+43dd08,gnw_refresh_all,gnw,"refresh every window over a rect (optionally into a buffer), then the cursor = fallout2-ce _refresh_all",high
+43dd7c,gnw_window_get_window,gnw,"window id -> Window* via index table 0x4a3800 = fallout2-ce windowGetWindow (GNW_find)",high
+43dda4,gnw_window_get_buffer,gnw,"window pixel buffer (+0x2c) = fallout2-ce windowGetBuffer",high
+43ddc0,gnw_window_get_at_point,gnw,"topmost window id containing x,y = fallout2-ce windowGetAtPoint (win_get_top_win)",high
+43de0c,gnw_window_get_width,gnw,"window width (+0x18) or -1 = fallout2-ce windowGetWidth",high
+43de28,gnw_window_get_height,gnw,"window height (+0x1c) or -1 = fallout2-ce windowGetHeight",high
+43de44,gnw_window_get_rect,gnw,"copy a window's screen rect = fallout2-ce windowGetRect",high
+43de70,gnw_win_check_all_buttons,gnw,"top-down button hit test of all windows, stops at modal = fallout2-ce _win_check_all_buttons",high
+43ded0,gnw_button_get_button,gnw,"find button by id across windows, optionally return its window = fallout2-ce buttonGetButton (GNW_find_button)",high
+43df28,gnw_check_menu_bars,gnw,"route a key to a window's menu bar pulldown = fallout2-ce _GNW_check_menu_bars",high
+43dfb8,gnw_load_lbm,gnw,"load an IFF ILBM (BMHD/CMAP/BODY, ByteRun1) via db, remap colours through colour table 0x495390",high
+43e5cc,gnw_win_set_minimized_title,gnw,"first call creates the single-instance mutex; copies title, SetWindowText = fallout2-ce _win_set_minimized_title",high
+43e668,gnw_db_fopen_flags,gnw,"db_fopen with mode built from flag bits (1 w, 0x10 a, 0x100 t, 0x200 b); -1 on failure",medium
+43e6dc,gnw_db_read,gnw,"db_fread(buf,1,count,stream) wrapper",medium
+43e6f4,gnw_show_message_box,gnw,"arrow cursor + MessageBox(MB_ICONHAND) = fallout2-ce showMesageBox",high
+43e750,gnw_db_init,gnw,"open a database (DAT file + patches path, optional hash table); first becomes current = fallout1 db_init",high
+43e7d0,gnw_db_select,gnw,"make a database handle current (0x45c48c) = fallout1 db_select",high
+43e814,gnw_db_current,gnw,"current database handle or -1 = fallout1 db_current",high
+43e82c,gnw_db_total,gnw,"number of open databases (of 10 at 0x4a39b0) = fallout1 db_total",high
+43e848,gnw_db_close,gnw,"close a database: datafile, patches, hash table, free slot = fallout1 db_close",high
+43e908,gnw_db_exit,gnw,"close all databases = fallout1 db_exit",high
+43e928,gnw_db_dir_entry,gnw,"stat a file in patches dir or DAT: fills flags/offset/length = fallout1 db_dir_entry",high
+43ea48,gnw_db_load_file,gnw,"allocate a buffer and read a whole file (patches or stored DAT entry) into it",medium
+43ecd0,gnw_db_read_to_buf,gnw,"read whole file (plain/stored/LZSS-chunked) into caller buffer, progress callback = fallout1 db_read_to_buf",high
+43f134,gnw_db_fopen,gnw,"open a file from patches dir (hash checked) or the DAT, max 10 open = fallout1 db_fopen",high
+43f4c0,gnw_db_fread,gnw,"fread for db files (plain, stored, LZSS 0x4000 buffer) with progress callback = fallout1 db_fread",high
+43fa10,gnw_db_fgetc,gnw,"fgetc for db files, text-mode CRLF folding = fallout1 db_fgetc",high
+43fbdc,gnw_db_ungetc,gnw,"ungetc for db files = fallout1 db_ungetc",high
+43fc90,gnw_db_fgets,gnw,"fgets for db files = fallout1 db_fgets",high
+43fd08,gnw_db_fseek,gnw,"fseek for db files (re-decompresses for LZSS) = fallout1 db_fseek",high
+43fe94,gnw_db_ftell,gnw,"ftell for db files = fallout1 db_ftell",high
+43fee0,gnw_db_rewind,gnw,"rewind for db files = fallout1 db_rewind",high
+43ff50,gnw_db_fwrite,gnw,"fwrite on a writable (real) db file, else count-1 = fallout1 db_fwrite",high
+43ff68,gnw_db_fputc,gnw,"fputc on a writable db file = fallout1 db_fputc",high
+43ff80,gnw_db_fputs,gnw,"fputs on a writable db file = fallout1 db_fputs",high
+43ff98,gnw_db_fread_byte,gnw,"read one byte = fallout1 db_freadByte",high
+43ffac,gnw_db_fread_short,gnw,"read big-endian u16 = fallout1 db_freadShort",high
+44000c,gnw_db_fread_int,gnw,"read big-endian u32 = fallout1 db_freadInt",high
+44005c,gnw_db_fwrite_byte,gnw,"write one byte = fallout1 db_fwriteByte",high
+44008c,gnw_db_fwrite_short,gnw,"write big-endian u16 = fallout1 db_fwriteShort",high
+4400d8,gnw_db_fwrite_int,gnw,"write big-endian u32 as two shorts = fallout1 db_fwriteInt",high
+440108,gnw_db_fwrite_long,gnw,"write big-endian u32 as four bytes = fallout1 db_fwriteLong",medium
+440188,gnw_db_fwrite_float,gnw,"write a stack-passed 32-bit value big-endian (float arg) = fallout1 db_fwriteFloat",medium
+4401c0,gnw_db_fread_byte_count,gnw,"read N bytes = fallout1 db_freadByteCount",high
+440200,gnw_db_fread_short_count,gnw,"read N big-endian u16 = fallout1 db_freadShortCount",high
+44029c,gnw_db_fread_int_count,gnw,"read N big-endian u32 = fallout1 db_freadIntCount",high
+4402d0,gnw_db_fread_long_count,gnw,"read N big-endian u32 (inlined) = fallout1 db_freadLongCount",medium
+440338,gnw_db_fread_float_count,gnw,"read N big-endian 32-bit values = fallout1 db_freadFloatCount",medium
+44036c,gnw_db_fwrite_byte_count,gnw,"write N bytes = fallout1 db_fwriteByteCount",high
+4403b4,gnw_db_fwrite_short_count,gnw,"write N big-endian u16 = fallout1 db_fwriteShortCount",high
+440428,gnw_db_fwrite_int_count,gnw,"write N big-endian u32 via shorts = fallout1 db_fwriteIntCount",high
+440488,gnw_db_fwrite_long_count,gnw,"write N big-endian u32 via bytes = fallout1 db_fwriteLongCount",medium
+440540,gnw_db_fwrite_float_count,gnw,"write N 32-bit values via gnw_db_fwrite_long = fallout1 db_fwriteFloatCount",medium
+440580,gnw_db_fread_long_raw,gnw,"read big-endian u32 from a raw FILE* (DAT directory) = fallout1 db_fread_long",high
+4405dc,gnw_db_fwrite_long_raw,gnw,"write big-endian u32 to a raw FILE* = fallout1 db_fwrite_long",high
+440648,gnw_db_fprintf,gnw,"vfprintf on a writable db file = fallout1 db_fprintf",high
+440684,gnw_db_feof,gnw,"eof test for db files = fallout1 db_feof",high
+4406dc,gnw_db_get_file_list,gnw,"list files matching *.ext from DAT + patches dir, optional first-line descriptions = fallout1 db_get_file_list",high
+440d04,gnw_db_free_file_list,gnw,"free file list (+descriptions) = fallout1 db_free_file_list",high
+440d40,gnw_db_assoc_load_dir_entry,gnw,"assoc-array loader: 16-byte dir entry from raw FILE* = fallout1 db_assoc_load_dir_entry",high
+440d88,gnw_db_assoc_save_dir_entry,gnw,"assoc-array saver: 16-byte dir entry to raw FILE* = fallout1 db_assoc_save_dir_entry",high
+440dd0,gnw_db_assoc_load_db_dir_entry,gnw,"same loader over a db file = fallout1 db_assoc_load_db_dir_entry",high
+440e18,gnw_db_assoc_save_db_dir_entry,gnw,"same saver over a db file = fallout1 db_assoc_save_db_dir_entry",high
+440ef0,gnw_db_get_dir_list,gnw,"list subdirectories of a path from DAT + patches (skips . and ..)",medium
+441238,gnw_db_free_dir_list,gnw,"free a list from gnw_db_get_dir_list (count stored before array)",medium
+441284,gnw_db_filelength,gnw,"size of an open db file = fallout1 db_filelength",high
+4412ac,gnw_db_register_mem,gnw,"set db malloc/strdup/free (defaults if any NULL), only before first use = fallout1 db_register_mem",high
+441318,gnw_db_create_database,gnw,"allocate a free 0x1b0-byte slot of the 10 databases = fallout1 db_create_database",high
+441384,gnw_db_free_ptr,gnw,"free *p via db free hook and NULL it",low
+4413b0,gnw_db_init_database,gnw,"open DAT file, load directory assoc arrays, store datafile path = fallout1 db_init_database",high
+4415cc,gnw_db_close_database,gnw,"close DAT file and free its directory arrays/path",high
+44165c,gnw_db_init_patches,gnw,"store patches directory path (with trailing backslash) = fallout1 db_init_patches",high
+4416fc,gnw_db_close_patches,gnw,"free patches path = fallout1 db_close_patches",high
+441728,gnw_db_create_hash_table,gnw,"allocate a db's patch-file bit hash (+0x1ac) and build it",high
+441788,gnw_db_reset_hash_table,gnw,"clear a db's 0xfff-byte hash bitmap and rebuild from patches dir",high
+441814,gnw_db_build_hash_table,gnw,"recursively walk a directory adding each file to the hash bitmap",high
+441940,gnw_db_reset_hash_tables,gnw,"rebuild hash tables of all databases = fallout1 db_reset_hash_tables",high
+441978,gnw_db_add_hash_entry,gnw,"add/remove a path in the current db's hash = fallout1 db_add_hash_entry",high
+4419cc,gnw_db_add_hash_entry_to_database,gnw,"hash a path and set/clear its bit in a db's hash bitmap",high
+441a44,gnw_db_hash_set_bit,gnw,"set (BL=1) or clear a bit in the hash bitmap",high
+441af0,gnw_db_search_hash_table,gnw,"test whether a path's hash bit is set (patch file may exist)",high
+441b80,gnw_db_hash_string_to_index,gnw,"hash of a path's filename: product of chars & 0x7fffffff >> 16",high
+441c0c,gnw_db_destroy_hash_table,gnw,"free a db's hash bitmap",high
+441c30,gnw_db_add_fp_rec,gnw,"fill a free DB_FILE record (plain/stored/LZSS) and count it = fallout1 db_add_fp_rec",high
+441e50,gnw_db_fclose,gnw,"close a db file and clear its record = fallout1 db_fclose",high
+441ebc,gnw_db_find_empty_position,gnw,"free DB_FILE slot index (10 per db) = fallout1 db_find_empty_position",high
+441f00,gnw_db_find_dir_entry,gnw,"look up dir+file in the DAT directory assoc arrays = fallout1 db_find_dir_entry",high
+442024,gnw_db_findnext,gnw,"readdir into a find-state struct; 0 or -1",medium
+442054,gnw_db_malloc,gnw,"db allocator via hook 0x45c494",high
+442068,gnw_db_strdup,gnw,"db strdup via hook 0x45c498",high
+44207c,gnw_db_free,gnw,"db free via hook 0x45c49c",high
+442084,gnw_db_default_malloc,gnw,"thunk to clib malloc (0x4529cc), default db malloc hook",high
+44208c,gnw_db_default_strdup,gnw,"thunk to clib strdup (0x44ad68), default db strdup hook",high
+442094,gnw_db_default_free,gnw,"thunk to clib free (0x452b35), default db free hook",high
+44209c,gnw_db_preload_buffer,gnw,"refill an LZSS file's 0x4000 buffer: read chunk header, decode or copy",high
+44215c,gnw_db_fread_short_raw,gnw,"read big-endian u16 from a raw FILE* = fallout1 db_fread_short",high
+4421a0,gnw_draw_line,gnw,"Bresenham line into a buffer = fallout2-ce bufferDrawLine (draw_line)",high
+442384,gnw_draw_box,gnw,"rectangle outline in one colour = fallout2-ce bufferDrawRect (draw_box)",high
+44240c,gnw_draw_shaded_box,gnw,"rectangle outline, one colour top/left and another bottom/right = fallout2-ce bufferDrawRectShadowed",high
+442494,gnw_draw_circle,gnw,"midpoint circle outline into a buffer (GNW draw_circle)",high
+4425d0,gnw_cscale,gnw,"scale a buffer into another (16.16 fixed) = fallout2-ce _cscale",high
+442740,gnw_trans_cscale,gnw,"scaled copy skipping colour 0 = fallout2-ce _trans_cscale",high
+4428b4,gnw_buf_to_buf,gnw,"rectangle copy (via 0x44adb0) = fallout2-ce blitBufferToBuffer",high
+4428e4,gnw_trans_buf_to_buf,gnw,"rectangle copy skipping colour 0 (via 0x44aed5) = fallout2-ce blitBufferToBufferTrans",high
+442914,gnw_mask_buf_to_buf,gnw,"copy where mask byte != 0 = GNW mask_buf_to_buf",high
+442988,gnw_mask_trans_buf_to_buf,gnw,"copy where mask != 0 and source != 0 = GNW mask_trans_buf_to_buf",high
+442a00,gnw_trans_buf_to_buf_mirror,gnw,"horizontally mirrored copy skipping colour 0",medium
+442a5c,gnw_buf_fill,gnw,"fill a w x h area with a colour = fallout2-ce bufferFill",high
+442ac0,gnw_buf_texture,gnw,"tile a w/h-prefixed texture over an area with offset = fallout2-ce _buf_texture",high
+442c28,gnw_lighten_buf,gnw,"lighten an area through intensity table at 0x475323 = fallout2-ce _lighten_buf",high
+442c6c,gnw_swap_color_buf,gnw,"swap two colour indices in an area = fallout2-ce _swap_color_buf",high
+442cc0,gnw_buf_outline,gnw,"draw a 1-pixel outline around non-zero pixels = fallout2-ce bufferOutline",high
+442d90,gnw_mmx_set_enabled,gnw,"probe MMX once, enable if supported = fallout2-ce mmxSetEnabled",high
+442dc8,gnw_mode_320x200x8,gnw,"set 320x200x8 = fallout2-ce _init_mode_320_200",high
+442de4,gnw_mode_320x240x8,gnw,"set 320x240x8",high
+442e00,gnw_mode_320x400x8,gnw,"set 320x400x8 = fallout2-ce _init_mode_320_400",high
+442e38,gnw_mode_640x480x16,gnw,"set 640x480x16 = fallout2-ce _init_mode_640_480_16",high
+442e54,gnw_mode_640x400x8,gnw,"set 640x400x8 = fallout2-ce _init_mode_640_400",high
+442e68,gnw_mode_800x600x8,gnw,"set 800x600x8 = fallout2-ce _init_mode_800_600",high
+442e7c,gnw_mode_1024x768x8,gnw,"set 1024x768x8 = fallout2-ce _init_mode_1024_768",high
+442e90,gnw_mode_1280x1024x8,gnw,"set 1280x1024x8 = fallout2-ce _init_mode_1280_1024",high
+442eb8,gnw_get_start_mode,gnw,"empty stub called at window-system init (GNW get_start_mode, no-op on Win95)",medium
+442f68,gnw_init_mode,gnw,"set an 8-bit w x h mode = fallout2-ce _GNW95_init_mode",high
+442fec,gnw_get_shift_for_bit_mask,gnw,"bit index of a mask's highest bit = fallout2-ce getShiftForBitMask",high
+4432b4,gnw_dd_set_palette_entry,gnw,"set one palette entry (6-bit RGB): DD palette or 16-bit table, then update callback",high
+4433ac,gnw_dd_set_palette_in_range,gnw,"set palette entries start..start+count = fallout2-ce directDrawSetPaletteInRange",high
+4434f0,gnw_dd_get_palette_entry,gnw,"read one palette entry back as 6-bit RGB",high
+443608,gnw_dd_set_palette,gnw,"set all 256 entries = fallout2-ce directDrawSetPalette",high
+44372c,gnw_dd_get_palette,gnw,"get all 256 entries into static 768-byte buffer 0x4a3c10 = fallout2-ce directDrawGetPalette",high
+4439bc,gnw_convert_8to16_row,gnw,"convert N 8-bit pixels to 16-bit through table 0x4a39e0",high
+443ae4,gnw_show_rect_8to16_stack,gnw,"stack-args wrapper around gnw_show_rect_8to16 (scr_blit entry)",medium
+443dc8,gnw_check_windows_version,gnw,"require Win95/NT4+, else 'Wrong Windows Version' box = fallout2-ce _InitInstance",high
+443f64,__log_x87,crt,"x87 log body (fyl2x) with domain check; Watcom math helper",low
+443f66,__log_x87_chk,crt,"x87 log with domain/zero error reporting (0x44be4a)",low
+443fab,__log_x87_chk_thunk,crt,"thunk into __log_x87_chk with error code 0xb",low
+443faf,log,crt,"log() entry used by the game (0x41a454)",medium
+443fd4,__pow_x87,crt,"x87 pow: integer-exponent fast path, else exp(y*ln x); error handling",medium
+444107,__pow_int_x87,crt,"integer power by repeated squaring (FPU ops lost in decompile)",low
+44412a,pow,crt,"pow() entry (callers 0x41a614, color_42cf84)",medium
+44413a,memcmp,crt,"memcmp returning -1/0/1",high
+444158,__fseek_in_buffer,crt,"try to satisfy a relative seek inside the FILE buffer",medium
+44419a,fseek,crt,"Watcom fseek",high
+44428e,ftell,crt,"Watcom ftell",high
+4442df,filelength,crt,"lseek-based file length of a handle, position restored",high
+444338,strncmp,crt,"strncmp",high
+444362,exp,crt,"exp() wrapper into the x87 exp helper",low
+44436a,__exp_x87_entry,crt,"2-byte entry overlapping __exp_x87 (range check then 2^(x*log2e))",low
+44436c,__exp_x87,crt,"x87 exp with overflow/underflow checks (f2xm1/fscale)",medium
+4443d8,remove,crt,"thunk to remove/unlink (DeleteFileA)",high
+4443dd,__run_atexit,crt,"run registered atexit functions once (count 0x4a3e90 -> 0x21 sentinel)",medium
+444418,atexit,crt,"register an exit function (32 slots at 0x4a3e10)",high
+444460,gnw_mem_strdup,gnw,"strdup through mem malloc hook 0x45c4f8 = fallout2-ce internal_strdup",high
+4444b0,gnw_mem_malloc,gnw,"malloc through hook 0x45c4f8 = fallout2-ce internal_malloc",high
+4444b8,gnw_my_malloc,gnw,"default malloc: 0xfeedface/0xbeefcafe guards, 0xcc fill, block/byte stats = fallout2-ce memoryBlockMallocImpl",high
