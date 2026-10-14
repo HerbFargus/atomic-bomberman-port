@@ -3,7 +3,7 @@
 Goal: every function of `BM95.EXE` rewritten in C++, checked against the original, until none of the
 original code runs. The result is a standalone engine that loads the user's own game files and builds
 natively for Windows and Linux. This is the same route viper-racing-port took (its M3).
-Status: **scoped and agreed, not started** (2026-10-13). Decisions below.
+Status: **2.0 done** (2026-10-14); 2.1 next. Decisions below.
 
 ## What there is to rewrite
 
@@ -73,3 +73,17 @@ done, a Linux build only waits on the game code itself.
    (an M3).
 3. **Serial and modem: dropped from the native engine.** IPX over UDP covers LAN and internet play. The
    menus keep the options, and they report themselves unavailable.
+
+## Stage 2.0, done (2026-10-14)
+
+| Tool | Where | Checked |
+|---|---|---|
+| Session recorder | `hook/session.cpp`, `[session] record=1` / `play=<name>`, `tools/replay.py` | the user's match replays IDENTICAL (6,039 frames, ~10 s); corrupted hash and shifted clock caught |
+| Naming pass | `tools/names/`, `tools/autoname.py`, `tools/ghidra_names.bat`, `docs/code-map.md` | all 1,753 functions named, 300+ globals |
+| Thunk generator | `tools/gen_api.py` -> `hook/game_api.h`, `hook/watcom.h` | arguments from the binary (Ghidra wrong for 530); first rewrite `ani_frame_info` |
+| Per-function switch | `hook/port.h` / `port.cpp`, `PORT_FN`, `[port]` | shadow: 0 differences over 139k + 11k calls; injected bugs caught every time |
+| Fuzz harness | `test/fuzz.exe` (`test/build_fuzz.bat`) | 1,000,000 cases per target IDENTICAL in ~20 s; injected bugs caught; imports/faults trapped |
+
+How a rewrite goes in: write it in `hook/rw_<module>.cpp` with an adapter and `PORT_FN(...)`; add an input
+generator to `test/fuzz_targets.cpp` if it's pure; then fuzz it, shadow it in a replay, and replay every
+recorded session in `new` mode.
