@@ -82,6 +82,155 @@ void fuzz_vm_regions(FuzzCase& c) {
     c.regions.push_back({&g_vm, sizeof g_vm});
     c.region_names.push_back("the OS's allocations");
 }
+// ---- the OS's files, made up --------------------------------------------------------------------------
+// The file imports the runtime uses answer from FuzzFs (fuzz.h): a few files in memory, a handle table,
+// the three standard handles (character devices: writes vanish, reads get nothing) and a last error of its
+// own (GetLastError reads it). Like the arena, it is a case's region: compared and put back.
+static FuzzFs g_fs;
+static const uint32_t k_std_handle[3] = {0x10, 0x14, 0x18};
+static const uint32_t k_fs_handle0 = 0x100;
+
+static int fs_handle(uint32_t h) {                 // -1 bad, -2..-4 standard, else a slot
+    for (int i = 0; i < 3; i++) if (h == k_std_handle[i]) return -2 - i;
+    uint32_t k = (h - k_fs_handle0) / 4;
+    if (h < k_fs_handle0 || (h - k_fs_handle0) % 4 || k >= 12 || !g_fs.handles[k].used) return -1;
+    return (int)k;
+}
+static int fs_find(const char* name) {
+    for (int i = 0; i < 6; i++) if (g_fs.files[i].used && !_stricmp(g_fs.files[i].name, name)) return i;
+    return -1;
+}
+static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint32_t, void*, uint32_t disp, uint32_t, void*) {
+    int f = fs_find(name);
+    if (disp < 1 || disp > 5) { g_fs.last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE; }
+    if (f < 0 && (disp == OPEN_EXISTING || disp == TRUNCATE_EXISTING)) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE; }
+    if (f >= 0 && disp == CREATE_NEW) { g_fs.last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE; }
+    int h = 0;
+    while (h < 12 && g_fs.handles[h].used) h++;
+    if (h == 12) { g_fs.last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE; }
+    uint32_t err = 0;
+    if (f < 0) {
+        f = 0;
+        while (f < 6 && g_fs.files[f].used) f++;
+        if (f == 6 || strlen(name) >= sizeof g_fs.files[0].name) { g_fs.last_error = ERROR_DISK_FULL; return INVALID_HANDLE_VALUE; }
+        memset(&g_fs.files[f], 0, sizeof g_fs.files[f]);
+        g_fs.files[f].used = 1;
+        strcpy(g_fs.files[f].name, name);
+    } else {
+        if (disp == CREATE_ALWAYS || disp == OPEN_ALWAYS) err = ERROR_ALREADY_EXISTS;
+        if (disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) g_fs.files[f].size = 0;
+    }
+    g_fs.handles[h] = {1, (uint8_t)f, (uint8_t)(access >> 30), 0};   // access: bit 1 read, bit 0 write
+    g_fs.last_error = err;
+    return (void*)(k_fs_handle0 + 4 * h);
+}
+static int __stdcall fake_ReadFile(uint32_t h, uint8_t* buf, uint32_t n, uint32_t* got, void*) {
+    int k = fs_handle(h);
+    if (got) *got = 0;
+    if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (k < -1) return 1;
+    FuzzFs::Handle& hd = g_fs.handles[k];
+    if (!(hd.access & 2)) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }
+    FuzzFs::File& f = g_fs.files[hd.file];
+    uint32_t c = hd.pos >= f.size ? 0 : f.size - hd.pos < n ? f.size - hd.pos : n;
+    memcpy(buf, f.data + hd.pos, c);
+    hd.pos += c;
+    if (got) *got = c;
+    return 1;
+}
+static int __stdcall fake_WriteFile(uint32_t h, const uint8_t* buf, uint32_t n, uint32_t* put, void*) {
+    int k = fs_handle(h);
+    if (put) *put = 0;
+    if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (k < -1) { if (put) *put = n; return 1; }
+    FuzzFs::Handle& hd = g_fs.handles[k];
+    if (!(hd.access & 1)) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }
+    FuzzFs::File& f = g_fs.files[hd.file];
+    const uint32_t cap = sizeof f.data;
+    if (hd.pos > f.size && hd.pos < cap) memset(f.data + f.size, 0, hd.pos - f.size);
+    uint32_t c = hd.pos >= cap ? 0 : cap - hd.pos < n ? cap - hd.pos : n;
+    memcpy(f.data + hd.pos, buf, c);
+    hd.pos += c;
+    if (hd.pos > f.size) f.size = hd.pos > cap ? cap : hd.pos;
+    if (put) *put = c;
+    if (c < n) { g_fs.last_error = ERROR_DISK_FULL; return 0; }
+    return 1;
+}
+static uint32_t __stdcall fake_SetFilePointer(uint32_t h, int32_t lo, int32_t* hi, uint32_t method) {
+    int k = fs_handle(h);
+    if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return INVALID_SET_FILE_POINTER; }
+    if (k < -1) { g_fs.last_error = 0; return 0; }
+    FuzzFs::Handle& hd = g_fs.handles[k];
+    int64_t d = hi ? ((int64_t)*hi << 32) | (uint32_t)lo : lo;
+    int64_t base = method == FILE_BEGIN ? 0 : method == FILE_CURRENT ? hd.pos : method == FILE_END ? g_fs.files[hd.file].size : -1;
+    if (base < 0) { g_fs.last_error = ERROR_INVALID_PARAMETER; return INVALID_SET_FILE_POINTER; }
+    int64_t at = base + d;
+    if (at < 0 || at > 0x7fffffff) { g_fs.last_error = ERROR_NEGATIVE_SEEK; return INVALID_SET_FILE_POINTER; }
+    hd.pos = (uint32_t)at;
+    if (hi) *hi = 0;
+    g_fs.last_error = 0;
+    return hd.pos;
+}
+static int __stdcall fake_CloseHandle(uint32_t h) {
+    int k = fs_handle(h);
+    if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (k >= 0) g_fs.handles[k].used = 0;
+    return 1;
+}
+static uint32_t __stdcall fake_GetFileType(uint32_t h) {
+    int k = fs_handle(h);
+    if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return FILE_TYPE_UNKNOWN; }
+    return k < -1 ? FILE_TYPE_CHAR : FILE_TYPE_DISK;
+}
+static int __stdcall fake_DeleteFileA(const char* name) {
+    int f = fs_find(name);
+    if (f < 0) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return 0; }
+    for (auto& hd : g_fs.handles) if (hd.used && hd.file == f) { g_fs.last_error = ERROR_SHARING_VIOLATION; return 0; }
+    g_fs.files[f].used = 0;
+    return 1;
+}
+static uint32_t __stdcall fake_GetFileAttributesA(const char* name) {
+    if (fs_find(name) < 0) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_FILE_ATTRIBUTES; }
+    return FILE_ATTRIBUTE_ARCHIVE;
+}
+static uint32_t __stdcall fake_GetLastError() { return g_fs.last_error; }
+static uint32_t __stdcall fake_GetStdHandle(int32_t n) { return n >= -12 && n <= -10 ? k_std_handle[-10 - n] : (uint32_t)-1; }
+static int __stdcall fake_SetStdHandle(int32_t, uint32_t) { return 1; }
+
+void fuzz_fs_reset(Rng& r) {
+    memset(&g_fs, 0, sizeof g_fs);
+    static const char* names[] = {"a.txt", "B.DAT", "scheme.sch", "c"};
+    for (int i = 0; i < 4; i++) {
+        if (r.chance(25)) continue;
+        FuzzFs::File& f = g_fs.files[i];
+        f.used = 1;
+        strcpy(f.name, names[i]);
+        f.size = r.chance(20) ? 0 : (uint32_t)r.range(1, r.chance(70) ? 300 : (int)sizeof f.data);
+        bool text = r.chance(60);
+        for (uint32_t k = 0; k < f.size; k++) {
+            if (!text) { f.data[k] = (uint8_t)r.next(); continue; }
+            int c = r.range(0, 99);
+            f.data[k] = c < 8 ? '\n' : c < 14 ? '\r' : c < 15 ? 0x1a : c < 25 ? ' ' : (uint8_t)r.range('0', 'z');
+        }
+    }
+}
+void fuzz_fs_regions(FuzzCase& c) {
+    c.regions.push_back({&g_fs, sizeof g_fs});
+    c.region_names.push_back("the files");
+}
+uint32_t fuzz_fs_std_handle(int n) { return k_std_handle[n]; }
+const FuzzFs& fuzz_fs() { return g_fs; }
+
+static const struct { const char* name; void* fn; } k_faked[] = {
+    {"!VirtualAlloc", (void*)fake_VirtualAlloc}, {"!VirtualFree", (void*)fake_VirtualFree},
+    {"!CreateFileA", (void*)fake_CreateFileA}, {"!ReadFile", (void*)fake_ReadFile},
+    {"!WriteFile", (void*)fake_WriteFile}, {"!SetFilePointer", (void*)fake_SetFilePointer},
+    {"!CloseHandle", (void*)fake_CloseHandle}, {"!GetFileType", (void*)fake_GetFileType},
+    {"!DeleteFileA", (void*)fake_DeleteFileA}, {"!GetFileAttributesA", (void*)fake_GetFileAttributesA},
+    {"!GetLastError", (void*)fake_GetLastError}, {"!GetStdHandle", (void*)fake_GetStdHandle},
+    {"!SetStdHandle", (void*)fake_SetStdHandle},
+};
+
 // an original, called directly (a generator's setup)
 static PortFn* find(const char* name);
 uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) {
@@ -137,8 +286,8 @@ static bool map_exe(const char* path) {
             sp[6] = 0xE8; *(int32_t*)(sp + 7) = (int32_t)((uint8_t*)trap_import - (sp + 11)); // call trap_import
             slots->u1.Function = (DWORD)(uintptr_t)sp;
             const char* bang = strrchr(nm, '!');
-            if (bang && !strcmp(bang, "!VirtualAlloc")) slots->u1.Function = (DWORD)(uintptr_t)fake_VirtualAlloc;
-            if (bang && !strcmp(bang, "!VirtualFree")) slots->u1.Function = (DWORD)(uintptr_t)fake_VirtualFree;
+            for (const auto& fk : k_faked)
+                if (bang && !strcmp(bang, fk.name)) slots->u1.Function = (DWORD)(uintptr_t)fk.fn;
             sp += 16;
         }
     }

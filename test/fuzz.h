@@ -45,6 +45,16 @@ const FuzzTarget* fuzz_targets();   // ends with {0}
 struct FuzzVm { uint8_t owner[64]; };
 void fuzz_vm_reset();
 void fuzz_vm_regions(FuzzCase& c);
+// the made-up files (fuzz.cpp): the file imports for both sides, from a few files in memory
+struct FuzzFs {
+    struct File { uint8_t used; char name[39]; uint32_t size; uint8_t data[4096]; } files[6];
+    struct Handle { uint8_t used, file, access; uint32_t pos; } handles[12];   // access: 2 read, 1 write
+    uint32_t last_error;
+};
+void fuzz_fs_reset(Rng& r);
+void fuzz_fs_regions(FuzzCase& c);
+uint32_t fuzz_fs_std_handle(int n);
+const FuzzFs& fuzz_fs();
 uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0);
 
 #define G(type, addr) (*(type*)(addr))

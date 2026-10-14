@@ -3,6 +3,7 @@
 #include "bmport.h"
 #include "game_api.h"
 #include "port.h"
+#include "osreplay.h"
 #include <stdio.h>
 #include <string.h>
 #include <mmsystem.h>
@@ -33,54 +34,6 @@ static PortFn* volatile g_current;            // the function a shadow check is 
 static const int k_max_regions = 256;
 static const uint32_t k_region_pool = 96u << 20;     // bytes of footprint a shadow check can save
                                                      // (the whole heap: ~20 MB in a match)
-
-// ---- the OS's memory during a check -------------------------------------------------------------------
-// The heap gets regions from VirtualAlloc and gives them back with VirtualFree (the game's imports). A
-// check can't let the original and the rewrite each get their own region, or give one back while the
-// original's results still point into it: while the original runs its calls are recorded (frees
-// deferred, the region stays); the rewrite gets the same answers, a new region zeroed again as the OS
-// would hand it over; the new regions are compared too; the deferred frees happen after the check.
-struct OsCall { bool alloc; uint32_t a, n, result; uint8_t* copy; };
-static OsCall g_os[16];
-static int g_os_n, g_os_next, g_os_phase;    // phase: 1 the original runs, 2 the rewrite
-static bool g_os_bad;
-static uint64_t g_os_checks, g_os_calls;     // checks that went to the OS, and its calls in them
-typedef LPVOID(WINAPI* VirtualAlloc_t)(LPVOID, SIZE_T, DWORD, DWORD);
-typedef BOOL(WINAPI* VirtualFree_t)(LPVOID, SIZE_T, DWORD);
-static VirtualAlloc_t real_VirtualAlloc;
-static VirtualFree_t real_VirtualFree;
-static inline uint32_t pages(uint32_t n) { return (n + 0xfff) & ~0xfffu; }
-
-static LPVOID WINAPI game_VirtualAlloc(LPVOID addr, SIZE_T n, DWORD type, DWORD prot) {
-    if (g_os_phase == 1) {
-        LPVOID r = real_VirtualAlloc(addr, n, type, prot);
-        if (g_os_n < 16) g_os[g_os_n++] = {true, (uint32_t)addr, (uint32_t)n, (uint32_t)r, 0};
-        else g_os_bad = true;
-        return r;
-    }
-    if (g_os_phase == 2) {
-        OsCall* c = g_os_next < g_os_n ? &g_os[g_os_next] : 0;
-        if (!c || !c->alloc || c->a != (uint32_t)addr || c->n != (uint32_t)n) { g_os_bad = true; return 0; }
-        g_os_next++;
-        if (c->result) memset((void*)c->result, 0, pages(c->n));
-        return (LPVOID)c->result;
-    }
-    return real_VirtualAlloc(addr, n, type, prot);
-}
-static BOOL WINAPI game_VirtualFree(LPVOID addr, SIZE_T n, DWORD type) {
-    if (g_os_phase == 1) {
-        if (g_os_n < 16) g_os[g_os_n++] = {false, (uint32_t)addr, (uint32_t)n, type, 0};
-        else g_os_bad = true;
-        return TRUE;
-    }
-    if (g_os_phase == 2) {
-        OsCall* c = g_os_next < g_os_n ? &g_os[g_os_next] : 0;
-        if (!c || c->alloc || c->a != (uint32_t)addr || c->n != (uint32_t)n) { g_os_bad = true; return FALSE; }
-        g_os_next++;
-        return TRUE;
-    }
-    return real_VirtualFree(addr, n, type);
-}
 
 static uint32_t call_original(PortFn* f, const WatcomArgs& a) {
     if (f->flags & PORT_CDECL) return cdecl_call((uint32_t)f->trampoline, k_cdecl_words, a.stack);
@@ -158,45 +111,19 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     if (used > most + (1u << 20)) { most = used; logf("port: shadow footprints reach %u KB (%s)", used >> 10, f->name); }
     memcpy(g_before, (void*)k_static_lo, k_static_n);
 
-    g_os_n = g_os_next = 0;
-    g_os_bad = false;
-    g_os_phase = 1;
+    os_replay_original();
     uint32_t r_orig = call_original(f, a);
-    g_os_phase = 0;
-    for (int i = 0; i < g_os_n; i++)                // what the original left in new regions
-        if (g_os[i].alloc && g_os[i].result) {
-            uint32_t n = pages(g_os[i].n);
-            g_os[i].copy = (uint8_t*)VirtualAlloc(0, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-            if (g_os[i].copy) memcpy(g_os[i].copy, (void*)g_os[i].result, n);
-        }
     memcpy(g_after, (void*)k_static_lo, k_static_n);
     for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(region_after[i], regions[i].p, regions[i].n);
 
     memcpy((void*)k_static_lo, g_before, k_static_n);
     for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(regions[i].p, region_before[i], regions[i].n);
 
-    g_os_phase = 2;
+    os_replay_rewrite();
     uint32_t r_new = f->impl(a);
-    g_os_phase = 0;
 
     char msg[256], where[96];
-    if (g_os_bad || g_os_next != g_os_n) {
-        _snprintf(msg, sizeof msg, "made %d of the original's %d VirtualAlloc/VirtualFree calls%s", g_os_next, g_os_n,
-                  g_os_bad ? ", then a different one" : "");
-        report(f, msg);
-    }
-    for (int i = 0; i < g_os_n; i++)
-        if (g_os[i].copy) {
-            uint32_t n = pages(g_os[i].n);
-            const uint8_t* now = (const uint8_t*)g_os[i].result;
-            if (memcmp(now, g_os[i].copy, n)) {
-                uint32_t k = 0;
-                while (now[k] == g_os[i].copy[k]) k++;
-                _snprintf(msg, sizeof msg, "the new region at 0x%x differs at +%u: 0x%02x, the original 0x%02x",
-                          g_os[i].result, k, now[k], g_os[i].copy[k]);
-                report(f, msg);
-            }
-        }
+    if (os_replay_compare(msg, sizeof msg)) report(f, msg);
     if (!(f->flags & PORT_VOID) && r_new != r_orig) {
         _snprintf(msg, sizeof msg, "returned 0x%x, the original 0x%x", r_new, r_orig);
         report(f, msg);
@@ -223,15 +150,7 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     // the game carries on as the original left it
     memcpy((void*)k_static_lo, g_after, k_static_n);
     for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(regions[i].p, region_after[i], regions[i].n);
-    for (int i = 0; i < g_os_n; i++) {
-        if (g_os[i].copy) {                         // new regions as the original left them
-            memcpy((void*)g_os[i].result, g_os[i].copy, pages(g_os[i].n));
-            VirtualFree(g_os[i].copy, 0, MEM_RELEASE);
-        }
-        if (!g_os[i].alloc) real_VirtualFree((void*)g_os[i].a, g_os[i].n, g_os[i].result);   // deferred
-    }
-    if (g_os_n) { g_os_checks++; g_os_calls += g_os_n; }
-    g_os_n = 0;
+    os_replay_finish();
     g_depth--;
     g_current = 0;
     LeaveCriticalSection(&g_game_lock);
@@ -295,18 +214,13 @@ void port_install_all() {
     }
     if (counts[2]) {
         real_timeSetEvent = (timeSetEvent_t)iat_patch("winmm.dll", "timeSetEvent", (void*)my_timeSetEvent);
-        real_VirtualAlloc = (VirtualAlloc_t)iat_patch("kernel32.dll", "VirtualAlloc", (void*)game_VirtualAlloc);
-        real_VirtualFree = (VirtualFree_t)iat_patch("kernel32.dll", "VirtualFree", (void*)game_VirtualFree);
-        if (!real_VirtualAlloc) real_VirtualAlloc = VirtualAlloc;
-        if (!real_VirtualFree) real_VirtualFree = VirtualFree;
+        os_replay_install();
     }
     logf("port: %d rewrite(s) new, %d shadowed, %d original", counts[1], counts[2], counts[0]);
 }
 
 void port_report() {
-    if (g_os_checks)
-        logf("port: %llu shadow check(s) called VirtualAlloc/VirtualFree (%llu calls), replayed to the rewrite",
-             g_os_checks, g_os_calls);
+    os_replay_report();
     for (PortFn* f = g_fns; f; f = f->next)
         if (f->mode == 2)
             logf("port: %s (shadow): %llu calls, %llu checked, %llu %s", f->name, f->calls, f->checked,
