@@ -417,6 +417,8 @@ static bool pointer_in_client(POINT* p) {
     return p->x >= 0 && p->y >= 0 && p->x < cr.right && p->y < cr.bottom;
 }
 
+bool display_in_front() { return g_hwnd_for_pointer && GetForegroundWindow() == g_hwnd_for_pointer; }
+
 bool display_pointer(int* x, int* y) {
     POINT p;
     if (!pointer_in_client(&p)) return false;
@@ -465,6 +467,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_ERASEBKGND:
         return 1;                                    // OpenGL covers the client area
+    case WM_ACTIVATEAPP:
+        // GNW stops the whole game while its window isn't in front (0x45c4e0 = 0): in a network game
+        // that froze a player who switched away, and the host's relaying with them. It still does its
+        // own switching out (lets go of the keyboard, unhooks it); then the game is set running again.
+        if (!wp) {
+            LRESULT r = CallWindowProcA(g_game_wndproc, w, msg, wp, lp);
+            G(int, 0x45c4e0) = 1;
+            return r;
+        }
+        break;
     case WM_SETCURSOR:
         // the game draws its own cursor over the picture; elsewhere (bars, frame) the Windows one shows
         if (LOWORD(lp) == HTCLIENT) {

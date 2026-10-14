@@ -225,6 +225,7 @@ static MMRESULT WINAPI my_joyGetPosEx(UINT id, LPJOYINFOEX info) {
     pads_init(); pads_pump();
     if (id >= k_slots || !g_pad[id]) return JOYERR_UNPLUGGED;
     SDL_GameController* c = g_pad[id];
+    bool in_front = display_in_front();               // the game runs on in the background: pads don't
     // the left stick, as winmm's 0..65535; the d-pad, when held, wins
     int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX) + 32768;
     int y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY) + 32768;
@@ -232,13 +233,14 @@ static MMRESULT WINAPI my_joyGetPosEx(UINT id, LPJOYINFOEX info) {
     if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) x = 65535;
     if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_UP)) y = 0;
     if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) y = 65535;
+    if (!in_front) x = y = 32768;
     static const SDL_GameControllerButton order[8] = {
         SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
         SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
         SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START};
     DWORD buttons = 0, count = 0;
     for (int b = 0; b < 8; b++)
-        if (SDL_GameControllerGetButton(c, order[b])) { buttons |= 1u << b; count++; }
+        if (in_front && SDL_GameControllerGetButton(c, order[b])) { buttons |= 1u << b; count++; }
     DWORD size = info->dwSize;
     memset(info, 0, size);
     info->dwSize = size;

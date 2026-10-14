@@ -6,7 +6,7 @@
 // replaces game functions with new C++.
 //
 // M0 (proof): the arena cell lookup. M1: frame pacing (below), the display (display.cpp) and input
-// (input.cpp, which also holds the DirectInputCreateA export).
+// (input.cpp, which also holds the DirectInputCreateA export) and networking (net.cpp).
 //
 // The arena cell lookup (0x425fb9, in map.c's neighbourhood): the cell value at
 // column x, row y of the arena grid, or 1 (solid) off the grid. Players, bombs, flames and the AI all
@@ -39,11 +39,14 @@ static char g_ini[MAX_PATH];
 int ini_int(const char* section, const char* key, int fallback) {
     return GetPrivateProfileIntA(section, key, fallback, g_ini);
 }
+void ini_str(const char* section, const char* key, const char* fallback, char* out, int size) {
+    GetPrivateProfileStringA(section, key, fallback, out, size, g_ini);
+}
 
 // ---- imports -------------------------------------------------------------------------------------
 // Point BM95.EXE's import of dll!function at a replacement; returns the original. The exe lists USER32
 // twice (once as USER32.dll, once as USER32.DLL), so every matching slot in every descriptor is patched.
-void* iat_patch(const char* dll, const char* function, void* replacement) {
+static void* iat_patch_where(const char* dll, const char* function, int ordinal, void* replacement) {
     uint8_t* base = (uint8_t*)GetModuleHandleA(0);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -53,9 +56,12 @@ void* iat_patch(const char* dll, const char* function, void* replacement) {
         IMAGE_THUNK_DATA* names = (IMAGE_THUNK_DATA*)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
         IMAGE_THUNK_DATA* slots = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
         for (; names->u1.AddressOfData; names++, slots++) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            IMAGE_IMPORT_BY_NAME* n = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
-            if (strcmp((const char*)n->Name, function) != 0) continue;
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) {
+                if (function || (int)IMAGE_ORDINAL(names->u1.Ordinal) != ordinal) continue;
+            } else {
+                IMAGE_IMPORT_BY_NAME* n = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
+                if (!function || strcmp((const char*)n->Name, function) != 0) continue;
+            }
             void* old = (void*)slots->u1.Function;
             DWORD prot;
             VirtualProtect(&slots->u1.Function, sizeof(void*), PAGE_READWRITE, &prot);
@@ -65,6 +71,12 @@ void* iat_patch(const char* dll, const char* function, void* replacement) {
         }
     }
     return first;
+}
+void* iat_patch(const char* dll, const char* function, void* replacement) {
+    return iat_patch_where(dll, function, 0, replacement);
+}
+void* iat_patch_ordinal(const char* dll, int ordinal, void* replacement) {
+    return iat_patch_where(dll, 0, ordinal, replacement);
 }
 
 // ---- the game ------------------------------------------------------------------------------------
@@ -173,6 +185,7 @@ static void __cdecl frame_pace() {
         window_start = now; window_frames = n;
         g_moved_px = g_moving_ms = g_samples = g_skipped = 0;
     }
+    net_pump();
     display_frame_done();
     if (!g_fps_set && display_paces()) {
         display_wait_frame();
@@ -261,6 +274,7 @@ static void install() {
     pacing_init();
     display_init();
     input_init();
+    net_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
 
@@ -273,6 +287,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         strcpy(slash ? slash + 1 : path, "bmport.ini");
         strcpy(g_ini, path);
         strcpy(slash ? slash + 1 : path, "bmport.log");
+        char env[MAX_PATH];                           // a second copy in the same folder logs elsewhere
+        if (GetEnvironmentVariableA("BMPORT_LOG", env, MAX_PATH)) strcpy(slash ? slash + 1 : path, env);
         g_log = fopen(path, "w");
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
