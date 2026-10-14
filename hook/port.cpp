@@ -5,6 +5,7 @@
 #include "port.h"
 #include <stdio.h>
 #include <string.h>
+#include <mmsystem.h>
 
 static PortFn* g_fns;
 void port_register(PortFn* f) { f->next = g_fns; g_fns = f; }
@@ -28,6 +29,7 @@ static const uint32_t k_static_n = k_static_hi - k_static_lo;
 static uint8_t* g_before;              // the static data before the call
 static uint8_t* g_after;               // after the original
 static int g_depth;
+static PortFn* volatile g_current;            // the function a shadow check is running, for crash reports
 static const int k_max_regions = 16;
 
 static uint32_t call_original(PortFn* f, const WatcomArgs& a) {
@@ -44,10 +46,33 @@ static void report(PortFn* f, const char* what) {
         logf("port: %s: more differences; the count is in the summary at exit", f->name);
 }
 
+// Shadow checks save and restore the game's static data, so they run only on the game's main thread,
+// and the one other thread that runs game code -- the sound streaming timer (timeSetEvent, 10 ms) --
+// is held off while a check runs: its callback is wrapped to take the same lock.
+static CRITICAL_SECTION g_game_lock;
+static DWORD g_main_thread;
+
+typedef MMRESULT(WINAPI* timeSetEvent_t)(UINT, UINT, LPTIMECALLBACK, DWORD_PTR, UINT);
+static timeSetEvent_t real_timeSetEvent;
+struct TimerHop { LPTIMECALLBACK cb; DWORD_PTR user; };
+static void CALLBACK locked_timer(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR d1, DWORD_PTR d2) {
+    TimerHop* h = (TimerHop*)user;
+    EnterCriticalSection(&g_game_lock);
+    h->cb(id, msg, h->user, d1, d2);
+    LeaveCriticalSection(&g_game_lock);
+}
+static MMRESULT WINAPI my_timeSetEvent(UINT delay, UINT res, LPTIMECALLBACK cb, DWORD_PTR user, UINT flags) {
+    TimerHop* h = new TimerHop{cb, user};       // a few per run (one per stream): not freed
+    return real_timeSetEvent(delay, res, locked_timer, (DWORD_PTR)h, flags);
+}
+
 extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     f->calls++;
-    if (g_depth || (f->every > 1 && f->calls % f->every)) return call_original(f, a);
+    if (g_depth || GetCurrentThreadId() != g_main_thread || (f->every > 1 && f->calls % f->every))
+        return call_original(f, a);
+    EnterCriticalSection(&g_game_lock);
     g_depth++;
+    g_current = f;
     f->checked++;
 
     // the footprint: the function's own, and the random generator's state (the runtime keeps it in
@@ -101,6 +126,8 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     memcpy((void*)k_static_lo, g_after, k_static_n);
     for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(regions[i].p, region_after[i], regions[i].n);
     g_depth--;
+    g_current = 0;
+    LeaveCriticalSection(&g_game_lock);
     return r_orig;
 }
 
@@ -129,6 +156,8 @@ static void* make_trampoline(PortFn* f) {
 }
 
 void port_install_all() {
+    InitializeCriticalSection(&g_game_lock);
+    g_main_thread = GetCurrentThreadId();          // the DLL is loaded on the game's main thread
     char def[32];
     ini_str("port", "default", "new", def, sizeof def);
     int every_default = ini_int("port", "shadow_every", 1);
@@ -157,6 +186,7 @@ void port_install_all() {
         }
         counts[f->mode]++;
     }
+    if (counts[2]) real_timeSetEvent = (timeSetEvent_t)iat_patch("winmm.dll", "timeSetEvent", (void*)my_timeSetEvent);
     logf("port: %d rewrite(s) new, %d shadowed, %d original", counts[1], counts[2], counts[0]);
 }
 
@@ -166,3 +196,6 @@ void port_report() {
             logf("port: %s (shadow): %llu calls, %llu checked, %llu %s", f->name, f->calls, f->checked,
                  f->mismatches, f->mismatches ? "DIFFERENT" : "different");
 }
+
+// A crash report: which shadow check was running (if one was) when the game went down.
+const char* port_current_check() { return g_current ? g_current->name : 0; }

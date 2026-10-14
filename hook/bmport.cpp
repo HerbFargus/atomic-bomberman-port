@@ -257,6 +257,25 @@ static void install() {
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
 
+// The game going down: what, where, and which shadow check was running -- to bmport.log.
+const char* port_current_check();
+static LONG WINAPI crash_report(EXCEPTION_POINTERS* e) {
+    const EXCEPTION_RECORD* r = e->ExceptionRecord;
+    const CONTEXT* c = e->ContextRecord;
+    const char* check = port_current_check();
+    logf("CRASH: exception 0x%08lx at 0x%p (thread %lu)%s%s; eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx "
+         "edi %08lx ebp %08lx esp %08lx", r->ExceptionCode, r->ExceptionAddress, GetCurrentThreadId(),
+         check ? " during the shadow check of " : "", check ? check : "", c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi,
+         c->Edi, c->Ebp, c->Esp);
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
+        logf("CRASH: %s 0x%08lx", r->ExceptionInformation[0] ? "writing" : "reading", (unsigned long)r->ExceptionInformation[1]);
+    const uint32_t* sp = (const uint32_t*)c->Esp;
+    char line[256] = "CRASH: stack:";
+    for (int i = 0; i < 12; i++) sprintf(line + strlen(line), " %08x", sp[i]);
+    logf("%s", line);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
@@ -269,6 +288,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         char env[MAX_PATH];                           // a second copy in the same folder logs elsewhere
         if (GetEnvironmentVariableA("BMPORT_LOG", env, MAX_PATH)) strcpy(slash ? slash + 1 : path, env);
         g_log = fopen(path, "w");
+        SetUnhandledExceptionFilter(crash_report);
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
         session_exit();

@@ -2,6 +2,7 @@
 // function reads, from the random source, within what the game can produce.
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
+#include <string.h>
 #include "fuzz.h"
 
 // map_cell (rw_map.cpp): any grid up to 20 x 20, any cell values, x/y on and off the grid
@@ -46,7 +47,148 @@ static void make_ani_frame_info(Rng& r, FuzzCase& c) {
     c.describe = d;
 }
 
+// ---- stage 2.1a: the runtime's string, memory and conversion functions -----------------------------
+// a random string: letters of both cases, digits, signs, spaces and tabs, bytes above 127
+static void rand_string(Rng& r, char* out, int maxlen) {
+    static const char pool[] = "aAbBzZmMyY09+- \t\n\r\x01\x7f\x80\xe9\xff_.@[`{";
+    int n = r.range(0, maxlen);
+    for (int i = 0; i < n; i++) out[i] = r.chance(70) ? pool[r.next() % (sizeof pool - 1)] : (char)(r.next() & 0xff ? r.next() & 0xff : 'x');
+    out[n] = 0;
+}
+// two strings that often share a prefix, so comparisons go deep
+static void rand_pair(Rng& r, char* a, char* b, int maxlen) {
+    rand_string(r, a, maxlen);
+    if (r.chance(60)) {
+        strcpy(b, a);
+        int n = (int)strlen(b);
+        if (n && r.chance(70)) {
+            int k = r.range(0, n - 1);
+            b[k] = r.chance(50) ? (char)(b[k] ^ 0x20) : (char)r.next();
+            if (!b[k]) b[k] = 'q';
+        }
+        if (r.chance(20)) b[r.range(0, n)] = 0;
+    } else {
+        rand_string(r, b, maxlen);
+    }
+}
+static void str1(Rng& r, FuzzCase& c, int maxlen = 40) {
+    char* s = (char*)c.buffer(maxlen + 80, "the string");
+    rand_string(r, s, maxlen);
+    c.args.eax = (uint32_t)s;
+    c.describe = std::string("\"") + s + "\"";
+}
+static void str2(Rng& r, FuzzCase& c) {
+    char* a = (char*)c.buffer(200, "a");
+    char* b = (char*)c.buffer(200, "b");
+    rand_pair(r, a, b, 40);
+    c.args.eax = (uint32_t)a; c.args.edx = (uint32_t)b;
+    c.args.ebx = (uint32_t)r.range(0, 50);
+    c.describe = std::string("\"") + a + "\" \"" + b + "\"";
+}
+static void make_int(Rng& r, FuzzCase& c) {
+    int v = r.chance(30) ? r.range(-300, 300) : (int)r.next();
+    if (r.chance(5)) v = (int)0x80000000;
+    c.args.eax = (uint32_t)v;
+    c.describe = std::to_string(v);
+}
+static void make_atoi(Rng& r, FuzzCase& c) {
+    char* s = (char*)c.buffer(80, "the string");
+    int n = 0;
+    while (r.chance(30)) s[n++] = " \t\n\v\f\r"[r.range(0, 5)];
+    if (r.chance(40)) s[n++] = "+-"[r.range(0, 1)];
+    int digits = r.range(0, 14);
+    for (int i = 0; i < digits; i++) s[n++] = (char)('0' + r.range(0, 9));
+    if (r.chance(40)) s[n++] = (char)r.next();
+    s[n] = 0;
+    c.args.eax = (uint32_t)s;
+    c.describe = std::string("\"") + s + "\"";
+}
+static void make_itoa(Rng& r, FuzzCase& c) {
+    make_int(r, c);
+    c.args.edx = (uint32_t)c.buffer(40, "the buffer");
+    c.args.ebx = (uint32_t)(r.chance(50) ? 10 : r.range(2, 36));
+}
+static void mem3(Rng& r, FuzzCase& c, bool overlap) {
+    uint8_t* buf = c.buffer(256, "the memory");
+    for (int i = 0; i < 256; i++) buf[i] = (uint8_t)r.next();
+    int n = r.range(0, 90);
+    int a = r.range(0, 256 - n - 1), b = overlap && r.chance(60) ? a + r.range(-8, 8) : r.range(0, 256 - n - 1);
+    if (b < 0) b = 0;
+    if (b > 256 - n - 1) b = 256 - n - 1;
+    c.args.eax = (uint32_t)(buf + a); c.args.edx = (uint32_t)(buf + b); c.args.ebx = (uint32_t)n;
+    char d[64]; sprintf(d, "dst +%d, src +%d, %d bytes", a, b, n); c.describe = d;
+}
+static void make_memcmp(Rng& r, FuzzCase& c) {
+    uint8_t* a = c.buffer(100, "a");
+    uint8_t* b = c.buffer(100, "b");
+    for (int i = 0; i < 100; i++) a[i] = b[i] = (uint8_t)r.next();
+    if (r.chance(70)) b[r.range(0, 99)] = (uint8_t)r.next();
+    c.args.eax = (uint32_t)a; c.args.edx = (uint32_t)b; c.args.ebx = (uint32_t)r.range(0, 100);
+}
+static void make_memset(Rng& r, FuzzCase& c) {
+    uint8_t* buf = c.buffer(200, "the memory");
+    int n = r.range(0, 120), at = r.range(0, 200 - n);
+    c.args.eax = (uint32_t)(buf + at); c.args.edx = r.next(); c.args.ebx = (uint32_t)n;
+}
+static void make_strcat(Rng& r, FuzzCase& c) {
+    char* a = (char*)c.buffer(200, "dst");
+    char* b = (char*)c.buffer(80, "src");
+    rand_string(r, a, 40); rand_string(r, b, 40);
+    c.args.eax = (uint32_t)a; c.args.edx = (uint32_t)b;
+}
+static void make_strcpy(Rng& r, FuzzCase& c) { make_strcat(r, c); }
+static void make_strncpy(Rng& r, FuzzCase& c) { make_strcat(r, c); c.args.ebx = (uint32_t)r.range(0, 60); }
+static void make_strchr(Rng& r, FuzzCase& c) {
+    str1(r, c);
+    const char* s = (const char*)c.args.eax;
+    int n = (int)strlen(s);
+    c.args.edx = r.chance(60) && n ? (uint8_t)s[r.range(0, n - 1)] | (r.next() & 0xffffff00) : (r.chance(20) ? 0 : r.next());
+}
+static void make_strstr(Rng& r, FuzzCase& c) {
+    char* h = (char*)c.buffer(100, "haystack");
+    char* n = (char*)c.buffer(60, "needle");
+    rand_string(r, h, 40);
+    int hl = (int)strlen(h);
+    if (hl && r.chance(60)) { int a = r.range(0, hl - 1), l = r.range(0, hl - a); memcpy(n, h + a, l); n[l] = 0; if (r.chance(20) && l) n[l - 1] ^= 1; }
+    else rand_string(r, n, 4);
+    c.args.eax = (uint32_t)h; c.args.edx = (uint32_t)n;
+}
+static void make_char(Rng& r, FuzzCase& c) { c.args.eax = r.chance(70) ? (uint32_t)r.range(0, 255) : r.next(); }
+
+// qsort: elements of 1-12 bytes, sometimes misaligned (all three swap modes), up to 80 of them, and a
+// comparison that looks at one byte (many ties) -- a Watcom-convention function, like the game's
+static uint32_t g_cmp_byte;
+static uint32_t __cdecl fuzz_cmp_in(const WatcomArgs& a) {
+    int x = ((const uint8_t*)a.eax)[g_cmp_byte] & 7, y = ((const uint8_t*)a.edx)[g_cmp_byte] & 7;
+    return (uint32_t)(x - y);
+}
+WATCOM_ENTRY(fuzz_cmp_thunk, fuzz_cmp_in, 0)
+static void make_qsort(Rng& r, FuzzCase& c) {
+    uint32_t size = r.chance(40) ? 4 : (uint32_t)r.range(1, 12);
+    uint32_t n = (uint32_t)(r.chance(30) ? r.range(0, 16) : r.range(0, 80));
+    uint8_t* buf = c.buffer(n * size + 8, "the array");
+    uint32_t off = r.chance(70) ? 0 : (uint32_t)r.range(1, 3);
+    c.regions.back().p = buf + off;
+    c.regions.back().n = n * size;
+    for (uint32_t i = 0; i < n * size; i++) buf[off + i] = (uint8_t)r.next();
+    g_cmp_byte = r.next() % size;
+    c.args.eax = (uint32_t)(buf + off); c.args.edx = n; c.args.ebx = size; c.args.ecx = (uint32_t)fuzz_cmp_thunk;
+    char d[64]; sprintf(d, "%u x %u bytes at +%u", n, size, off); c.describe = d;
+}
+
 static const FuzzTarget k_targets[] = {
+    {"abs", 0, make_int}, {"atoi", 0, make_atoi}, {"itoa", 0, make_itoa},
+    {"memcmp", 0, make_memcmp},
+    {"memcpy", 0, [](Rng& r, FuzzCase& c) { mem3(r, c, true); }},
+    {"memmove", 0, [](Rng& r, FuzzCase& c) { mem3(r, c, true); }},
+    {"memset", 0, make_memset},
+    {"strcat", 0, make_strcat}, {"strchr", 0, make_strchr}, {"strrchr", 0, make_strchr},
+    {"strcmp", 0, str2}, {"stricmp", 0, str2}, {"strncmp", 0, str2}, {"strnicmp", 0, str2},
+    {"strcpy", 0, make_strcpy}, {"strncpy", 0, make_strncpy}, {"strlen", 0, [](Rng& r, FuzzCase& c) { str1(r, c); }},
+    {"strstr", 0, make_strstr}, {"strupr", 0, [](Rng& r, FuzzCase& c) { str1(r, c); }},
+    {"tolower", 0, make_char}, {"toupper", 0, make_char},
+    {"rand", 0, [](Rng&, FuzzCase&) {}}, {"srand", 0, make_int},
+    {"qsort", 200000, make_qsort},
     {"map_cell", 0, make_map_cell},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
