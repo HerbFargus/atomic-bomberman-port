@@ -273,7 +273,89 @@ static void make_vsprintf(Rng& r, FuzzCase& c) {
     c.args.ebx = (uint32_t)va;
 }
 
+// sscanf: input text from what numbers, strings and sets are made of, and a format of 1-5 fields
+static void make_sscanf(Rng& r, FuzzCase& c) {
+    static const char alpha[] = "0123456789000111+-xX.eE  \t\nabcfAF:%[]^zq";
+    // half the time the input is made field by field to suit the format, so scans get past the first
+    bool fitted = r.chance(50);
+    std::string text;
+    auto digits = [&](const char* set, int lo, int hi) { for (int i = r.range(lo, hi); i > 0; i--) text += set[r.next() % strlen(set)]; };
+    std::string fmt;
+    std::vector<uint32_t> args;
+    int nspec = r.range(1, 5);
+    for (int k = 0; k < nspec; k++) {
+        if (r.chance(25)) { char w = " \t"[r.range(0, 1)]; fmt += w; text += w; }
+        if (r.chance(15)) { char l = "x:.-"[r.range(0, 3)]; fmt += l; if (!r.chance(10)) text += l; }
+        fmt += '%';
+        bool assign = !r.chance(15);
+        if (!assign) fmt += '*';
+        if (r.chance(30)) fmt += std::to_string(r.range(0, 12));
+        if (r.chance(5)) fmt += 'N';
+        if (r.chance(25)) fmt += "hlLw"[r.range(0, 3)];
+        char conv = "ddddiiiioouuxxXpccss[[nnneEfgG%y"[r.next() % 32];
+        fmt += conv;
+        std::string set;
+        if (conv == '[') {
+            if (r.chance(30)) fmt += '^';
+            if (r.chance(15)) set += "]^"[r.range(0, 1)];
+            for (int i = r.range(1, 4); i > 0; i--) set += alpha[r.next() % 24];
+            fmt += set;
+            if (r.chance(90)) fmt += ']';
+        }
+        if (assign && conv != '%' && conv != 'y') args.push_back((uint32_t)c.buffer(128, "a field"));
+        if (r.chance(30)) text += "  \t"[r.range(0, 2)];
+        if (r.chance(20)) text += "+-"[r.range(0, 1)];
+        switch (conv) {
+        case 'd': case 'u': digits("0123456789", 0, 7); break;
+        case 'i': {
+            int form = r.range(0, 2);
+            if (form == 1) { text += r.chance(50) ? "0x" : "0X"; digits("0123456789abcdefABCDEFg", 0, 6); }
+            else if (form == 2) { text += '0'; digits("012345678", 0, 6); }
+            else digits("0123456789", 1, 7);
+            break;
+        }
+        case 'o': digits("0123456789", 0, 7); break;
+        case 'x': case 'X': case 'p':
+            if (r.chance(40)) text += r.chance(50) ? "0x" : "0X";
+            digits("0123456789abcdefABCDEFxg", 0, 8);
+            break;
+        case 'e': case 'E': case 'f': case 'g': case 'G':
+            digits("0123456789", 0, 5);
+            if (r.chance(70)) { text += '.'; digits("0123456789", 0, 6); }
+            if (r.chance(30)) { text += "eE"[r.range(0, 1)]; if (r.chance(50)) text += "+-"[r.range(0, 1)]; digits("0123456789", 0, 3); }
+            break;
+        case 's': case 'c': digits("abcqz019.-x]^", 1, 8); break;
+        case '[': if (!set.empty()) digits(set.c_str(), 0, 6); digits("abcq01", 0, 2); break;
+        case '%': if (r.chance(85)) text += '%'; break;
+        }
+    }
+    char* in = (char*)c.buffer(80, "the input", false);
+    if (!fitted) {
+        text.clear();
+        for (int i = r.range(0, 40); i > 0; i--) text += alpha[r.next() % (sizeof alpha - 1)];
+    } else if (r.chance(20) && !text.empty()) text.resize(r.range(0, (int)text.size() - 1));   // cut short
+    if (text.size() > 79) text.resize(79);
+    memcpy(in, text.c_str(), text.size() + 1);
+    for (auto& k : c.keep) if (k.size() == 128 + 16) memset(k.data(), 0xcc, k.size());
+    char* f = (char*)c.buffer(fmt.size() + 1, "the format", false);
+    memcpy(f, fmt.c_str(), fmt.size() + 1);
+    c.stack[0] = (uint32_t)in;
+    c.stack[1] = (uint32_t)f;
+    for (size_t i = 0; i < args.size() && i < 30; i++) c.stack[2 + i] = args[i];
+    c.args.stack = c.stack;
+    c.describe = "\"" + std::string(in) + "\" with \"" + fmt + "\"";
+}
+static void make_vsscanf(Rng& r, FuzzCase& c) {
+    make_sscanf(r, c);
+    uint32_t* va = (uint32_t*)c.buffer(4, "the va_list");
+    *va = (uint32_t)(c.stack + 2);
+    c.args.eax = c.stack[0];
+    c.args.edx = c.stack[1];
+    c.args.ebx = (uint32_t)va;
+}
+
 static const FuzzTarget k_targets[] = {
+    {"sscanf", 0, make_sscanf}, {"vsscanf", 0, make_vsscanf},
     {"sprintf", 0, make_sprintf}, {"vsprintf", 0, make_vsprintf},
     {"abs", 0, make_int}, {"atoi", 0, make_atoi}, {"itoa", 0, make_itoa},
     {"memcmp", 0, make_memcmp},

@@ -288,6 +288,32 @@ int main(int argc, char** argv) {
                ro == rn && !strcmp(out_o, out_n) ? "" : "   <-- differs");
         return 0;
     }
+    // -sprobe "<input>" "<format>": Watcom's sscanf and ours, with up to 8 fields (32 bytes each) shown
+    for (int i = 1; i + 2 < argc; i++) {
+        if (strcmp(argv[i], "-sprobe")) continue;
+        static uint8_t fo[8][32], fn[8][32];
+        uint32_t st[40] = {0};
+        PortFn* sp = find("sscanf");
+        st[0] = (uint32_t)argv[i + 1];
+        st[1] = (uint32_t)argv[i + 2];
+        memset(fo, 0xcc, sizeof fo); memset(fn, 0xcc, sizeof fn);
+        for (int k = 0; k < 8; k++) st[2 + k] = (uint32_t)fo[k];
+        uint32_t ro = cdecl_call(sp->addr, k_cdecl_words, st);
+        for (int k = 0; k < 8; k++) st[2 + k] = (uint32_t)fn[k];
+        WatcomArgs wa{}; wa.stack = st;
+        uint32_t rn = sp->impl(wa);
+        printf("input \"%s\" format \"%s\"\n  returned: orig %d, ours %d%s\n", argv[i + 1], argv[i + 2], (int)ro,
+               (int)rn, ro == rn ? "" : "   <-- differs");
+        for (int k = 0; k < 8; k++) {
+            if (!memcmp(fo[k], fn[k], 32) && fo[k][0] == 0xcc) continue;
+            printf("  field %d orig:", k);
+            for (int j = 0; j < 12; j++) printf(" %02x", fo[k][j]);
+            printf("\n          ours:");
+            for (int j = 0; j < 12; j++) printf(" %02x", fn[k][j]);
+            printf("%s\n", memcmp(fo[k], fn[k], 32) ? "   <-- differs" : "");
+        }
+        return 0;
+    }
     g_ref.assign((uint8_t*)k_watch_lo, (uint8_t*)k_watch_hi);
     dirty_pages();
     int failed = 0, ran = 0;
