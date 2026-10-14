@@ -1792,7 +1792,8 @@ static void make_fmt_inf_nan(Rng& r, FuzzCase& c) {     // (v on the stack, out)
 // ---- GNW 2.2a: drawing, the blits, colour -------------------------------------------------------------
 // The platform layer (2.8) stays out of the fuzz: its entries return at once (both sides call them)
 static void gnw_stub_platform() {
-    static const uint32_t k_platform[] = {0x443608 /* gnw_dd_set_palette */, 0x44372c /* gnw_dd_get_palette */};
+    static const uint32_t k_platform[] = {0x443608 /* gnw_dd_set_palette */, 0x44372c /* gnw_dd_get_palette */,
+                                          0x44495c /* gnw_keyboard_device_reset */};
     for (uint32_t a : k_platform) *(uint8_t*)a = 0xc3;    // (the image is mapped writable)
 }
 struct Canvas { uint8_t* p; int32_t w, h, pitch; };
@@ -2730,7 +2731,716 @@ static void make_db_fseek_blocks(Rng& r, FuzzCase& c) {
     c.describe = std::string(s ? "" : "(not opened) ") + "block file of " + std::to_string(size) + ", to " + std::to_string(off);
 }
 
+// ---- GNW 2.2c: the keyboard --------------------------------------------------------------------------------
+// The keyboard's state: keys down, the event ring, the locks, the layout, the key table, the vcr recording
+static const uint8_t k_scans[] = {0x1e, 0x10, 0x30, 0x2e, 0x12, 0x17, 0x18, 0x16, 0x11, 0x2c, 0x15, 0x32, 0x27, 0x2a,
+    0x36, 0x1d, 0x38, 0x3a, 0x45, 0x46, 0x1a, 0x0d, 0x29, 0x28, 0x02, 0x1c, 0x4b, 0x52, 0x53, 0x37, 0x4a, 0x4e, 0x9c,
+    0xb5, 0xb8, 0xc8, 0xcb, 0xd3, 0xc6, 0x9d, 0x01, 0x39};
+static uint8_t kb_scan(Rng& r) { return r.chance(85) ? k_scans[r.range(0, (int)sizeof k_scans - 1)] : (uint8_t)r.next(); }
+// an event's byte 1: kb_simulate_key leaves the original's stack garbage there (nothing reads it)
+static void kb_normalize() { for (int k = 0; k < 64; k++) G(uint8_t, 0x4a1ea0 + k * 4 + 1) = 0; }
+static void kb_setup(Rng& r, FuzzCase& c, bool io = true) {
+    if (io) io_setup(r, c);
+    gnw_stub_platform();
+    uint8_t* keys = (uint8_t*)0x4a2ba0;
+    memset(keys, 0, 0x100);
+    for (int k = r.range(0, 4); k > 0; k--) keys[kb_scan(r)] = (uint8_t)r.range(1, 2);
+    if (r.chance(80)) keys[0xc6] = 0;
+    G(uint8_t, 0x4a2ca8) = (uint8_t)r.range(0, 4);
+    G(uint8_t, 0x45c3be) = (uint8_t)r.range(0, 7);
+    G(uint8_t, 0x45c3a8) = (uint8_t)(r.chance(85) ? 1 : 0);
+    G(uint32_t, 0x45c3ac) = r.next() & 1;
+    G(uint32_t, 0x45c3b0) = r.chance(70) ? 0 : 1;
+    G(uint16_t, 0x45c3bc) = r.chance(80) ? 0 : 0x80;
+    static const uint32_t layouts[] = {0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 5, 7, 0x100};
+    G(uint32_t, 0x4a2ca4) = layouts[r.range(0, 12)];
+    static const uint32_t decoders[] = {0x434104, 0x4343ac, 0x4348a4, 0x434ea8, 0x435150};
+    G(uint32_t, 0x45c3c0) = decoders[r.range(0, 4)];
+    // the ring: a few events in a row from the tail
+    uint32_t t = (uint32_t)r.range(0, 63), n = (uint32_t)(r.chance(10) ? 0 : r.range(1, 6));
+    G(uint32_t, 0x45c3b8) = t;
+    G(uint32_t, 0x45c3b4) = (t + n) & 0x3f;
+    if (r.chance(5)) G(uint32_t, 0x45c3b4) = (t + 63) & 0x3f;                 // full
+    for (uint32_t k = 0; k < 64; k++) {
+        uint8_t* e = (uint8_t*)(0x4a1ea0 + k * 4);
+        e[0] = kb_scan(r);
+        e[1] = (uint8_t)r.next();
+        uint16_t m = (uint16_t)(r.chance(50) ? 0 : r.next() & 0x1ff);
+        if (r.chance(30)) m |= 1;                                                   // Caps
+        memcpy(e + 2, &m, 2);
+    }
+    // what the decoders look for, from the tail: a dead key, perhaps Shift, then a vowel; or a letter with Caps
+    if (n >= 1 && r.chance(60)) {
+        static const uint8_t dead[] = {0x1a, 0x0d, 0x29, 0x28}, vowels[] = {0x1e, 0x10, 0x12, 0x17, 0x18, 0x16, 0x2c, 0x15};
+        uint8_t* e = (uint8_t*)(0x4a1ea0 + t * 4);
+        if (r.chance(60)) {
+            e[0] = dead[r.range(0, 3)];
+            uint32_t k = 1;
+            if (r.chance(30)) { ((uint8_t*)(0x4a1ea0 + ((t + k) & 0x3f) * 4))[0] = r.chance(50) ? 0x2a : 0x36; k++; }
+            ((uint8_t*)(0x4a1ea0 + ((t + k) & 0x3f) * 4))[0] = vowels[r.range(0, 7)];
+            G(uint32_t, 0x45c3b4) = (t + k + 1 + (uint32_t)r.range(0, 2)) & 0x3f;
+        } else e[0] = vowels[r.range(0, 7)];
+        if (r.chance(50)) e[2] |= 1;
+    }
+    // the key table: words, some 0xffff
+    uint16_t* table = (uint16_t*)0x4a1fa0;
+    for (int k = 0; k < 0x600; k++) table[k] = (uint16_t)(r.chance(20) ? 0xffff : r.range(0, 255));
+    for (int k = 0; k < 256; k++) G(uint8_t, 0x4a2cb0 + k) = (uint8_t)(r.chance(80) ? k : r.next());   // DirectInput -> scan
+    // the vcr: recording into a buffer (0x45c530 0), playing (1) or off
+    G(uint32_t, 0x45c530) = (uint32_t)(r.chance(60) ? 0 : r.chance(50) ? 1 : 2);
+    G(uint32_t, 0x45c528) = gnw_alloc(0x18 * 0x1000);       // (GNW's heap, whole: vcr_stop frees it, a dump writes it all)
+    if (G(uint32_t, 0x45c528)) memset((void*)G(uint32_t, 0x45c528), 0, 0x18 * 0x1000);
+    G(uint32_t, 0x45c52c) = (uint32_t)(r.chance(10) ? 0xfff : r.range(0, 7));
+    G(uint32_t, 0x45c534) = r.next();
+    G(uint32_t, 0x45c538) = r.next();
+    G(uint8_t, 0x45c53c) = (uint8_t)r.next();
+    c.normalize = kb_normalize;
+}
+static void make_kb(Rng& r, FuzzCase& c) {          // most of them: EAX a key or a layout
+    kb_setup(r, c);
+    // (keys are bytes: one past the table writes memory outside what the fuzz restores between the sides)
+    uint32_t a = r.chance(70) ? kb_scan(r) | (r.chance(40) ? 0x80 : 0) : r.chance(50) ? 0xe0 : r.next() & 0xff;
+    if (r.chance(15)) a = r.chance(60) ? 0x3a : r.chance(50) ? 0x45 : 0x46;      // the lock keys
+    if (r.chance(15)) a = (uint32_t)r.range(0, 6);
+    c.args = {a, (uint32_t)c.buffer(4, "the result"), r.next(), r.next(), c.stack};
+    char t[160];
+    uint16_t key = (uint16_t)a;
+    if (key & 0x80) key &= 0x7f;
+    key = (uint16_t)(key + G(uint16_t, 0x45c3bc));
+    sprintf(t, "eax 0x%x, layout %u, key 0x%x at 0x%x = %u, held %u", a, G(uint32_t, 0x4a2ca4), key, 0x4a2ba0 + key, G(uint8_t, 0x4a2ba0 + key), G(uint8_t, 0x4a2ca8));
+    c.describe = t;
+}
+static void make_kb_peek(Rng& r, FuzzCase& c) {     // (n, &event)
+    kb_setup(r, c);
+    c.args = {(uint32_t)r.range(-2, 66), (uint32_t)c.buffer(4, "the event"), r.next(), r.next(), c.stack};
+    c.describe = "n " + std::to_string((int)c.args.eax);
+}
+static void make_kb_event(Rng& r, FuzzCase& c) {    // a DirectInput event {scan, down}
+    kb_setup(r, c);
+    uint8_t* e = c.buffer(8, "the event", false);
+    e[0] = r.chance(80) ? kb_scan(r) : (uint8_t)r.next();
+    e[1] = (uint8_t)(r.chance(50) ? 0 : r.range(1, 255));
+    c.args = {(uint32_t)e, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "scan 0x" + std::to_string(e[0]) + (e[1] ? " down" : " up");
+}
+
+// ---- GNW 2.2c: text -----------------------------------------------------------------------------------------
+// A font: {count, height, spacing, glyphs, bits}, glyphs {width, offset} (always 256 of them, the ones past the
+// count random), the bits rows of (width + 7) / 8 bytes. As a file: the header, `count` glyphs, the bits.
+struct FuzzFont { int32_t count, height, spacing; std::vector<int32_t> glyphs; std::vector<uint8_t> bits; };
+static FuzzFont random_font(Rng& r) {
+    FuzzFont f;
+    f.count = r.chance(70) ? 256 : r.chance(80) ? r.range(1, 255) : r.range(0, 3);
+    f.height = r.chance(10) ? r.range(0, 1) : r.range(2, 12);
+    f.spacing = r.range(0, 3);
+    int32_t at = 0;
+    for (int k = 0; k < 256; k++) {
+        const int32_t w = r.chance(5) ? 0 : r.range(1, r.chance(80) ? 9 : 16);
+        f.glyphs.push_back(w);
+        f.glyphs.push_back(at);
+        at += ((w + 7) >> 3) * f.height;
+    }
+    for (int k = 0; k < at + 8; k++) f.bits.push_back((uint8_t)(r.chance(50) ? 0 : r.next()));
+    return f;
+}
+static std::vector<uint8_t> font_file(Rng& r, const FuzzFont& f) {
+    std::vector<uint8_t> v(0x14);
+    memcpy(v.data(), &f.count, 4);
+    memcpy(v.data() + 4, &f.height, 4);
+    memcpy(v.data() + 8, &f.spacing, 4);
+    for (int k = 0; k < f.count * 2; k++) {
+        const uint8_t* b = (const uint8_t*)&f.glyphs[k];
+        v.insert(v.end(), b, b + 4);
+    }
+    const int32_t used = f.count ? ((f.glyphs[(f.count - 1) * 2] + 7) >> 3) * f.height + f.glyphs[(f.count - 1) * 2 + 1] : 0;
+    v.insert(v.end(), f.bits.begin(), f.bits.begin() + used);
+    if (r.chance(10)) v.resize((size_t)r.range(0, (int)v.size()));          // cut short
+    return v;
+}
+static uint32_t k_text_manager[11];                         // GNW's own, as the code holds it (0x431af0)
+static void text_setup(Rng& r, FuzzCase& c) {
+    db_setup(r, c, true, 0);
+    G(uint32_t, 0x45c4ac) = 0;     // no progress callback (the game sets none; with one a short read never ends)
+    memcpy(k_text_manager, (void*)0x431af0, 0x2c);
+    // the font files: three of font0..9
+    std::string files_desc;
+    for (int slot = 3; slot < 6; slot++) {
+        if (r.chance(15)) continue;
+        char name[16];
+        sprintf(name, "font%d.fon", r.chance(60) ? slot - 3 : r.range(0, 9));
+        FuzzFont f = random_font(r);
+        if (!f.count) f.count = 1;          // (0: the original sizes the bits from glyph -1, garbage)
+        const std::vector<uint8_t> ff = font_file(r, f);
+        put_fake_file(slot, name, ff);
+        files_desc += std::string(" ") + name + ":" + std::to_string(f.count) + "/" + std::to_string(f.height) + "/" + std::to_string(ff.size());
+    }
+    // the fonts already loaded
+    int loaded[10], n_loaded = 0;
+    for (int n = 0; n < 10; n++) {
+        uint32_t* p = (uint32_t*)(0x49d810 + n * 0x14);
+        memset(p, 0, 0x14);
+        if (n && r.chance(30)) continue;
+        FuzzFont f = random_font(r);
+        p[0] = (uint32_t)f.count;
+        p[1] = (uint32_t)f.height;
+        p[2] = (uint32_t)f.spacing;
+        p[3] = gnw_alloc(256 * 8);
+        p[4] = gnw_alloc((uint32_t)f.bits.size());
+        if (!p[3] || !p[4]) { p[0] = 0; continue; }
+        memcpy((void*)p[3], f.glyphs.data(), 256 * 8);
+        memcpy((void*)p[4], f.bits.data(), f.bits.size());
+        loaded[n_loaded++] = n;
+    }
+    G(uint32_t, 0x49da90) = 0x49d810 + (n_loaded ? loaded[r.range(0, n_loaded - 1)] : 0) * 0x14;
+    // the managers: GNW's (0-9), and others over other fonts with the same functions
+    const int nm = r.chance(10) ? 0 : r.range(1, 4);
+    for (int k = 0; k < 10; k++) memset((void*)(0x49d8d8 + k * 0x2c), 0, 0x2c);
+    for (int k = 0; k < nm; k++) {
+        uint32_t* m = (uint32_t*)(0x49d8d8 + k * 0x2c);
+        memcpy(m, k_text_manager, 0x2c);
+        if (k || r.chance(20)) { m[0] = (uint32_t)r.range(10 * k, 10 * k + 5); m[1] = m[0] + (uint32_t)r.range(0, 9); }
+    }
+    G(int32_t, 0x45c374) = r.chance(3) ? 10 : nm;
+    G(int32_t, 0x45c370) = r.range(0, 9);
+    for (int k = 0; k < 8; k++) G(uint32_t, 0x45c378 + k * 4) = k_text_manager[3 + k];
+    G(uint8_t, 0x495390) = (uint8_t)r.next();
+    char t[80];
+    sprintf(t, "font %d (%d loaded), %d managers", (int)((G(uint32_t, 0x49da90) - 0x49d810) / 0x14), n_loaded, nm);
+    c.describe = t + files_desc;
+}
+static char* text_string(Rng& r, FuzzCase& c) {
+    const int n = r.chance(5) ? 0 : r.range(1, 24);
+    char* s = (char*)c.buffer((size_t)n + 1, "the string", false);
+    for (int k = 0; k < n; k++) s[k] = (char)(r.chance(80) ? r.range(' ', '~') : r.range(1, 255));
+    s[n] = 0;
+    return s;
+}
+static void make_text(Rng& r, FuzzCase& c) {            // no arguments, a font number, or a string
+    text_setup(r, c);
+    const uint32_t n = r.chance(90) ? (uint32_t)r.range(0, 9) : r.chance(50) ? 10u : (uint32_t)r.range(11, 40);
+    c.args = {n, (uint32_t)c.buffer(4, "the manager found"), r.next(), r.next(), c.stack};
+    c.describe += " n " + std::to_string(n);
+}
+static void make_text_string(Rng& r, FuzzCase& c) {     // (string)
+    text_setup(r, c);
+    char* s = text_string(r, c);
+    c.args = {(uint32_t)s, r.next(), r.next(), r.next(), c.stack};
+    c.describe += std::string(" \"") + s + "\"";
+}
+static void make_text_char(Rng& r, FuzzCase& c) {       // (character; the high bytes ignored)
+    text_setup(r, c);
+    c.args = {r.chance(70) ? (uint32_t)r.range(0, 255) : r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_text_add_manager(Rng& r, FuzzCase& c) {
+    text_setup(r, c);
+    uint32_t* m = (uint32_t*)c.buffer(0x2c, "the new manager", false);
+    memcpy(m, k_text_manager, 0x2c);
+    m[0] = (uint32_t)r.range(-2, 50);
+    m[1] = r.chance(80) ? m[0] + (uint32_t)r.range(0, 9) : (uint32_t)r.range(-2, 50);
+    c.args = {r.chance(5) ? 0 : (uint32_t)m, r.next(), r.next(), r.next(), c.stack};
+    c.describe += " fonts " + std::to_string((int32_t)m[0]) + ".." + std::to_string((int32_t)m[1]);
+}
+static void make_text_to_buf(Rng& r, FuzzCase& c) {     // (buf, string, width, pitch; colour and flags)
+    text_setup(r, c);
+    char* s = text_string(r, c);
+    const int32_t pitch = r.range(1, 200), width = r.chance(80) ? r.range(0, pitch) : r.range(0, 300);
+    const int32_t h = G(int32_t, G(uint32_t, 0x49da90) + 4);
+    // (a row before it: a height-0 font underlines the row above)
+    uint8_t* buf = c.buffer((size_t)((h + 3) * pitch + width + 64), "the pixels") + pitch;
+    c.stack[0] = (uint32_t)r.range(0, 255) | (uint32_t)(r.chance(50) ? 0 : r.range(1, 7)) << 16 | (r.chance(10) ? r.next() & 0xfff80000 : 0);
+    c.args = {(uint32_t)buf, (uint32_t)s, (uint32_t)width, (uint32_t)pitch, c.stack};
+    c.describe += std::string(" \"") + s + "\" width " + std::to_string(width) + " pitch " + std::to_string(pitch);
+}
+
+// ---- GNW 2.2c: the mouse ------------------------------------------------------------------------------------
+// The DirectInput mouse (0x45c518): Acquire, Unacquire and GetDeviceState answer what the case says
+static struct { int32_t acquire, unacquire, state, dx, dy; uint8_t left, right; } g_dimouse;
+static long __stdcall dim_acquire(void*) { return g_dimouse.acquire; }
+static long __stdcall dim_unacquire(void*) { return g_dimouse.unacquire; }
+static long __stdcall dim_state(void*, uint32_t n, uint8_t* s) {
+    if (g_dimouse.state == 0 && n == 0x10) {
+        memset(s, 0, 0x10);
+        memcpy(s, &g_dimouse.dx, 4);
+        memcpy(s + 4, &g_dimouse.dy, 4);
+        s[0xc] = g_dimouse.left;
+        s[0xd] = g_dimouse.right;
+    }
+    return g_dimouse.state;
+}
+static void* g_dim_vtbl[10] = {0, 0, 0, 0, 0, 0, 0, (void*)dim_acquire, (void*)dim_unacquire, (void*)dim_state};
+static void* g_dim_object[1] = {g_dim_vtbl};
+// The screen blits (0x49d7f8 keyed, 0x49d7fc plain): what they were asked for is logged, and compared
+static uint32_t g_blit_log[24];
+static void blit_log(int n, const uint32_t* a) {
+    uint32_t* at = &g_blit_log[g_blit_log[0] < 2 ? 1 + g_blit_log[0] * 11 : 12];
+    at[0] = (uint32_t)n;
+    for (int k = 0; k < n; k++) at[1 + k] = a[k];
+    g_blit_log[0]++;
+}
+static void __cdecl blit_keyed(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6,
+                               uint32_t a7, uint32_t a8, uint32_t a9) {
+    const uint32_t a[10] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 & 0xff};
+    blit_log(10, a);
+}
+static void __cdecl blit_plain(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6,
+                               uint32_t a7, uint32_t a8) {
+    const uint32_t a[9] = {a0, a1, a2, a3, a4, a5, a6, a7, a8};
+    blit_log(9, a);
+}
+static int32_t mouse_coord(Rng& r) { return r.chance(85) ? r.range(-40, 680) : (int32_t)r.next(); }
+static void mouse_setup(Rng& r, FuzzCase& c, bool io = true) {
+    if (io) io_setup(r, c);
+    gnw_stub_platform();
+    memset(&g_dimouse, 0, sizeof g_dimouse);
+    g_dimouse.acquire = r.chance(85) ? 0 : r.chance(50) ? 1 : (int32_t)0x80070005;
+    g_dimouse.unacquire = r.chance(85) ? 0 : 1;
+    g_dimouse.state = r.chance(85) ? 0 : (int32_t)0x8007001e;
+    g_dimouse.dx = r.chance(30) ? 0 : r.chance(85) ? r.range(-30, 30) : (int32_t)r.next();
+    g_dimouse.dy = r.chance(30) ? 0 : r.chance(85) ? r.range(-30, 30) : (int32_t)r.next();
+    g_dimouse.left = (uint8_t)(r.chance(60) ? 0 : r.chance(80) ? 0x80 : r.next());
+    g_dimouse.right = (uint8_t)(r.chance(70) ? 0 : r.chance(80) ? 0x80 : r.next());
+    G(uint32_t, 0x45c518) = r.chance(90) ? (uint32_t)g_dim_object : 0;
+    memset(g_blit_log, 0, sizeof g_blit_log);
+    c.regions.push_back({g_blit_log, sizeof g_blit_log});
+    c.region_names.push_back("the screen blits asked for");
+    // the screen, no windows (window_refresh_all off or on: either way only the cursor is drawn)
+    int32_t* scr = (int32_t*)0x4a3be0;
+    if (r.chance(80)) { scr[0] = 0; scr[1] = 0; scr[2] = 639; scr[3] = 479; }
+    else { scr[0] = r.range(-5, 50); scr[1] = r.range(-5, 50); scr[2] = scr[0] + r.range(0, 400); scr[3] = scr[1] + r.range(0, 300); }
+    G(uint32_t, 0x45c468) = r.next() & 1;
+    G(uint32_t, 0x4a3994) = 0;
+    // the arrow and the colours it's given
+    for (int k = 0; k < 0x40; k++) {
+        static const uint8_t v[] = {0, 1, 0xf, 0, 1, 0xf, 2, 0xff};
+        G(uint8_t, 0x45c310 + k) = r.chance(90) ? v[r.range(0, 7)] : (uint8_t)r.next();
+    }
+    G(uint8_t, 0x49d38f) = (uint8_t)r.next();
+    G(uint8_t, 0x497498) = (uint8_t)r.next();
+    G(uint8_t, 0x495390) = (uint8_t)(r.chance(20) ? 1 : r.next());
+    // the cursor
+    G(int32_t, 0x49d7dc) = r.chance(85) ? 1 : 0;
+    G(int32_t, 0x49d7b4) = r.chance(50) ? 1 : 0;
+    G(int32_t, 0x49d7d0) = r.chance(85) ? 0 : 1;
+    const int32_t w = r.chance(10) ? r.range(0, 2) : r.range(1, 32), h = r.chance(10) ? r.range(0, 2) : r.range(1, 32);
+    const int32_t pitch = w + (r.chance(50) ? 0 : r.range(1, 8));
+    G(int32_t, 0x49d7e4) = w;
+    G(int32_t, 0x49d7bc) = h;
+    G(int32_t, 0x49d7e0) = pitch;
+    G(int32_t, 0x49d7f0) = r.chance(85) ? r.range(0, w > 0 ? w - 1 : 0) : r.range(-5, 40);
+    G(int32_t, 0x49d7ec) = r.chance(85) ? r.range(0, h > 0 ? h - 1 : 0) : r.range(-5, 40);
+    G(int32_t, 0x49d7cc) = mouse_coord(r);
+    G(int32_t, 0x49d7c8) = mouse_coord(r);
+    G(int32_t, 0x49d7b8) = mouse_coord(r);
+    G(int32_t, 0x49d7c0) = mouse_coord(r);
+    G(uint8_t, 0x49d800) = (uint8_t)(r.chance(60) ? r.range(0, 2) : r.next());
+    const int frames = r.range(1, 4);
+    const int ns = pitch * h * frames + w * h * frames + 64;
+    uint8_t* s = c.buffer((uint32_t)ns, "the shapes", false);
+    for (int k = 0; k < ns; k++) s[k] = (uint8_t)(r.chance(70) ? r.range(0, 3) : r.next());
+    G(uint32_t, 0x45c358) = (uint32_t)s;
+    // the buffer it's composited into: always there (with none, show -> win_get_mouse_buf -> refresh_all(rect, 0)
+    // -> show recurses for ever: the game never has a cursor without one)
+    G(uint32_t, 0x45c354) = gnw_alloc((uint32_t)(w * h > 0 ? w * h : 1));
+    if (G(uint32_t, 0x45c354)) memset((void*)G(uint32_t, 0x45c354), 0x5a, (size_t)(w * h));
+    G(uint32_t, 0x45c35c) = r.chance(40) ? (uint32_t)s : 0;
+    G(int32_t, 0x49d7e8) = frames;
+    G(int32_t, 0x49d7d8) = r.chance(30) ? frames - 1 : r.range(0, frames - 1);
+    const uint32_t now = fuzz_fs().ticks;
+    G(uint32_t, 0x49d7b0) = (uint32_t)r.range(0, 300);
+    G(uint32_t, 0x45c368) = now - (uint32_t)r.range(-50, 400);
+    // tickers: none, or the cursor's
+    uint32_t* node = (uint32_t*)c.buffer(0x20, "the ticker");
+    memset(node, 0, 0x20);
+    node[1] = 0x431100;
+    G(uint32_t, 0x4a37a8) = r.chance(50) ? (uint32_t)node : 0;
+    // the buttons
+    G(uint32_t, 0x45c36c) = (uint32_t)r.range(0, 3);
+    G(uint32_t, 0x49d7d4) = r.chance(70) ? (uint32_t)r.range(0, 0x3f) : r.next();
+    G(uint32_t, 0x49d80c) = (uint32_t)r.range(0, 0x3f);
+    G(uint32_t, 0x49d7c4) = r.next();
+    // when the buttons went down: often just about 250 ms ago (the clock moves 1-20 ms a call)
+    G(uint32_t, 0x49d808) = now - (uint32_t)(r.chance(40) ? r.range(230, 250) : r.range(-50, 400));
+    G(uint32_t, 0x49d804) = now - (uint32_t)(r.chance(40) ? r.range(230, 250) : r.range(-50, 400));
+    G(uint32_t, 0x45c350) = r.next() & 1;
+    G(uint32_t, 0x49d7f4) = r.next();
+    G(uint32_t, 0x49d7f8) = r.chance(50) ? (uint32_t)blit_keyed : 0;
+    G(uint32_t, 0x49d7fc) = (uint32_t)blit_plain;
+    // the sensitivity
+    static const double sens[] = {1.0, 1.0, 0.5, 2.0, 1.5, 0.25, 2.5};
+    double d = r.chance(90) ? sens[r.range(0, 6)] : r.range(0, 1000) / 100.0;
+    memcpy((void*)0x45c360, &d, 8);
+    // the vcr: recording (0x45c530 0), playing (1) or off; what stops playing (0x45c53c)
+    G(uint32_t, 0x45c530) = (uint32_t)(r.chance(40) ? 0 : r.chance(50) ? 1 : 2);
+    // (a whole one from GNW's heap: vcr_dump writes all 0x1000 entries, vcr_stop frees it)
+    G(uint32_t, 0x45c528) = gnw_alloc(0x18 * 0x1000);
+    if (G(uint32_t, 0x45c528)) memset((void*)G(uint32_t, 0x45c528), 0, 0x18 * 0x1000);
+    G(uint32_t, 0x45c52c) = (uint32_t)(r.chance(3) ? 0xfff : r.range(0, 7));
+    G(uint32_t, 0x45c534) = r.next();
+    G(uint32_t, 0x45c538) = r.next();
+    G(uint8_t, 0x45c53c) = (uint8_t)r.next();
+    G(uint32_t, 0x45c540) = r.next();
+    char t[120];
+    sprintf(t, "at %d,%d %dx%d hot %d,%d hidden %d present %d", G(int32_t, 0x49d7cc), G(int32_t, 0x49d7c8), w, h,
+            G(int32_t, 0x49d7f0), G(int32_t, 0x49d7ec), G(int32_t, 0x49d7b4), G(int32_t, 0x49d7dc));
+    c.describe = t;
+}
+static void make_mouse(Rng& r, FuzzCase& c) {           // no arguments (or a point)
+    mouse_setup(r, c);
+    c.args = {(uint32_t)mouse_coord(r), (uint32_t)mouse_coord(r), r.next(), r.next(), c.stack};
+}
+static void make_mouse_anim(Rng& r, FuzzCase& c) {      // the ticker: only registered with a frame strip
+    mouse_setup(r, c);
+    G(uint32_t, 0x45c35c) = G(uint32_t, 0x45c358);
+}
+static void make_mouse_rect(Rng& r, FuzzCase& c) {      // (l, t, r, b) near the hotspot
+    mouse_setup(r, c);
+    int32_t k[4];
+    for (int i = 0; i < 2; i++) {
+        const int32_t at = G(int32_t, i ? 0x49d7c8 : 0x49d7cc) + G(int32_t, i ? 0x49d7ec : 0x49d7f0);
+        k[i] = r.chance(80) ? at + r.range(-10, 10) : mouse_coord(r);
+        k[i + 2] = r.chance(80) ? k[i] + r.range(-2, 20) : mouse_coord(r);
+    }
+    c.args = {(uint32_t)k[0], (uint32_t)k[1], (uint32_t)k[2], (uint32_t)k[3], c.stack};
+    c.describe += " rect " + std::to_string(k[0]) + "," + std::to_string(k[1]) + "-" + std::to_string(k[2]) + "," + std::to_string(k[3]);
+}
+static void make_mouse_out(Rng& r, FuzzCase& c) {       // (&a, &b): out-pointers
+    mouse_setup(r, c);
+    c.args = {(uint32_t)c.buffer(16, "the result"), (uint32_t)c.buffer(4, "the second result"), r.next(), r.next(), c.stack};
+}
+static void make_mouse_shape(Rng& r, FuzzCase& c) {     // (shape, w, h, pitch; hot x, hot y, key)
+    mouse_setup(r, c);
+    const int32_t w = r.chance(40) ? G(int32_t, 0x49d7e4) : r.range(1, 32);
+    const int32_t h = r.chance(40) ? G(int32_t, 0x49d7bc) : r.range(1, 32);
+    const int32_t p = w + (r.chance(50) ? 0 : r.range(1, 8));
+    uint8_t* s = c.buffer((uint32_t)(p * h + 8), "the new shape", false);
+    for (int k = 0; k < p * h + 8; k++) s[k] = (uint8_t)(r.chance(70) ? r.range(0, 3) : r.next());
+    c.stack[0] = (uint32_t)(r.chance(85) ? r.range(0, w > 0 ? w - 1 : 0) : r.range(-5, 40));
+    c.stack[1] = (uint32_t)(r.chance(85) ? r.range(0, h > 0 ? h - 1 : 0) : r.range(-5, 40));
+    c.stack[2] = r.chance(70) ? (uint32_t)r.range(0, 2) : r.next();
+    c.args = {r.chance(20) ? 0 : (uint32_t)s, (uint32_t)w, (uint32_t)h, (uint32_t)p, c.stack};
+    c.describe += " new " + std::to_string(w) + "x" + std::to_string(h) + (c.args.eax ? "" : " (the arrow)");
+}
+static void make_mouse_input(Rng& r, FuzzCase& c) {     // (dx, dy, buttons)
+    mouse_setup(r, c);
+    auto delta = [&]() -> uint32_t {
+        if (r.chance(35)) return 0;
+        if (r.chance(85)) return (uint32_t)r.range(-30, 30);
+        return r.chance(50) ? 0x10000u + (uint32_t)r.range(-3, 3) : r.next();
+    };
+    const uint32_t dx = delta(), dy = delta();
+    const uint32_t b = r.chance(40) ? G(uint32_t, 0x45c36c) : r.chance(90) ? (uint32_t)r.range(0, 3) : r.next();
+    c.args = {dx, dy, b, r.next(), c.stack};
+    c.describe += " move " + std::to_string((int32_t)dx) + "," + std::to_string((int32_t)dy) + " buttons " + std::to_string(b);
+}
+static void make_mouse_info(Rng& r, FuzzCase& c) {      // the read (x87: the sensitivity sum)
+    x87_setup(r, c, r.range(0, 2));
+    const std::string d = c.describe;
+    mouse_setup(r, c, false);
+    c.describe = d + " " + c.describe + " read " + std::to_string(g_dimouse.dx) + "," + std::to_string(g_dimouse.dy);
+}
+
+// ---- GNW 2.2c: the input queue, tickers, the dump, the clock --------------------------------------------------
+// Tickers the case makes: each logs that it ran (and keeps ECX/EDX, as GNW's process_bk needs of a ticker)
+static uint32_t g_tick_log[8];
+static void __cdecl tick_note(uint32_t k) { g_tick_log[0]++; g_tick_log[1 + (g_tick_log[0] & 3)] = k + g_tick_log[0] * 16; }
+static __declspec(naked) void fake_ticker_1() {
+    __asm push ecx
+    __asm push edx
+    __asm push 1
+    __asm call tick_note
+    __asm add esp, 4
+    __asm pop edx
+    __asm pop ecx
+    __asm ret
+}
+static __declspec(naked) void fake_ticker_2() {
+    __asm push ecx
+    __asm push edx
+    __asm push 2
+    __asm call tick_note
+    __asm add esp, 4
+    __asm pop edx
+    __asm pop ecx
+    __asm ret
+}
+static __declspec(naked) void fake_ticker_3() {
+    __asm push ecx
+    __asm push edx
+    __asm push 3
+    __asm call tick_note
+    __asm add esp, 4
+    __asm pop edx
+    __asm pop ecx
+    __asm ret
+}
+static uint32_t ticker_fn(Rng& r) {
+    static const uint32_t fns[] = {(uint32_t)fake_ticker_1, (uint32_t)fake_ticker_2, (uint32_t)fake_ticker_3, 0x431100};
+    return fns[r.range(0, 3)];
+}
+static void input_setup(Rng& r, FuzzCase& c, bool io = true) {
+    mouse_setup(r, c, io);
+    kb_setup(r, c, false);
+    if (io) stdio_reset();                                   // (the dump writes its BMP with fopen/fwrite)
+    G(uint32_t, 0x45c35c) = G(uint32_t, 0x45c358);           // (the cursor's ticker may be in the list: its strip)
+    G(uint32_t, 0x45c518) = r.chance(90) ? (uint32_t)g_dim_object : 0;     // (kb_setup's stubs leave it)
+    memset(g_tick_log, 0, sizeof g_tick_log);
+    c.regions.push_back({g_tick_log, sizeof g_tick_log});
+    c.region_names.push_back("the tickers run");
+    // the queue: some keys in it (or none, or full)
+    for (int k = 0; k < 40; k++) {
+        int32_t* e = (int32_t*)(0x4a35b0 + k * 12);
+        e[0] = r.chance(80) ? r.range(0, 0x200) : (int32_t)r.next();
+        e[1] = mouse_coord(r);
+        e[2] = mouse_coord(r);
+    }
+    const int32_t out = r.chance(25) ? -1 : r.range(0, 39);
+    const int32_t n = out == -1 ? 0 : r.chance(10) ? 40 : r.range(1, 39);
+    G(int32_t, 0x4a37b8) = out;
+    G(int32_t, 0x4a37c0) = out == -1 ? (r.chance(80) ? 0 : r.range(0, 39)) : (out + n) % 40;
+    G(int32_t, 0x4a37a0) = r.next();
+    G(int32_t, 0x4a37a4) = r.next();
+    // the pause key never comes (its loop waits on get_input); the dump key sometimes; GNW's dump writer
+    G(uint32_t, 0x4a37b4) = 0x7ffffff0;
+    G(uint32_t, 0x4a37bc) = 0x43a7c0;
+    G(uint32_t, 0x4a37b0) = r.chance(70) ? 0x200 + (uint32_t)r.range(0, 8) : 0x7ffffff1;
+    G(uint32_t, 0x4a3798) = 0x43a9d0;
+    G(uint32_t, 0x4a379c) = 0;
+    G(uint32_t, 0x4a3c08) = (uint32_t)blit_plain;
+    if (r.chance(70)) {                                      // a small screen (the dump fits the file)
+        int32_t* scr = (int32_t*)0x4a3be0;
+        scr[0] = r.range(0, 5); scr[1] = r.range(0, 5); scr[2] = scr[0] + r.range(0, 60); scr[3] = scr[1] + r.range(0, 40);
+    }
+    // the tickers: a list of 0-4 from GNW's heap, some marked removed
+    G(uint32_t, 0x4a37a8) = 0;
+    for (int k = r.range(0, 4); k > 0; k--) {
+        uint32_t* t = (uint32_t*)gnw_alloc(12);
+        if (!t) break;
+        t[0] = r.chance(25) ? 1 : 0;
+        t[1] = ticker_fn(r);
+        t[2] = G(uint32_t, 0x4a37a8);
+        G(uint32_t, 0x4a37a8) = (uint32_t)t;
+    }
+    G(int32_t, 0x4a37ac) = r.chance(85) ? 0 : 1;
+    G(int32_t, 0x4a37c4) = r.chance(85) ? 0 : 1;
+    G(uint32_t, 0x4a37c8) = r.next();
+    // the vcr off, mostly (the game never starts it); the timed messages' ticker idle
+    G(uint32_t, 0x45c530) = r.chance(80) ? 2 : 0;           // (playing back: the vcr targets' own setup)
+    G(uint32_t, 0x45c528) = gnw_alloc(0x18 * 0x1000);
+    if (G(uint32_t, 0x45c528)) memset((void*)G(uint32_t, 0x45c528), 0, 0x18 * 0x1000);
+    G(int32_t, 0x45c52c) = r.range(0, 7);
+    G(int32_t, 0x45c550) = 0x7fffffff;                       // (playing: no file, nothing to load)
+    G(uint32_t, 0x45c54c) = 0;
+    G(uint32_t, 0x45c544) = fuzz_fs().ticks;
+    G(uint32_t, 0x45c554) = 0;
+    G(int32_t, 0x49d798) = -1;
+    G(int32_t, 0x45c308) = 0;
+    char t[80];
+    sprintf(t, " queue %d+%d tickers %s", out, n, G(uint32_t, 0x4a37a8) ? "some" : "none");
+    c.describe += t;
+}
+static void make_input(Rng& r, FuzzCase& c) {           // no arguments, a key, a function or a reading
+    input_setup(r, c);
+    uint32_t a = r.chance(60) ? (uint32_t)r.range(0, 0x210) : r.chance(30) ? 0xffffffff : r.next();
+    if (r.chance(15)) a = G(uint32_t, 0x4a37b0);
+    if (r.chance(20)) a = ticker_fn(r);
+    if (r.chance(15)) a = fuzz_fs().ticks + (uint32_t)r.range(-100, 100);
+    c.args = {a, r.chance(50) ? 0u : 0x43a7c0u, r.next(), r.next(), c.stack};
+    c.describe += " eax 0x" + std::to_string(a);
+}
+static void make_blit_to_dump(Rng& r, FuzzCase& c) {    // a screen blit's 9 arguments, into the dump's copy
+    input_setup(r, c);
+    const int32_t* s = (const int32_t*)0x4a3be0;
+    const int32_t W = s[2] - s[0] + 1, H = s[3] - s[1] + 1;
+    G(uint32_t, 0x4a379c) = (uint32_t)c.buffer((size_t)(W * H + 64), "the screen copy");
+    const int32_t w = r.range(1, 32), h = r.range(1, 32);
+    uint8_t* src = c.buffer((size_t)(w * h), "the cursor", false);
+    for (int k = 0; k < w * h; k++) src[k] = (uint8_t)r.next();
+    const int32_t sx = r.range(0, w - 1), sy = r.range(0, h - 1);
+    const int32_t cw = r.range(0, w - sx), ch = r.range(0, h - sy);
+    const int32_t x = r.range(0, W - 1 > 0 ? W - 1 : 0), y = r.range(0, H - 1 > 0 ? H - 1 : 0);
+    const int32_t cw2 = cw < W - x ? cw : W - x, ch2 = ch < H - y ? ch : H - y;
+    const uint32_t a[9] = {(uint32_t)src, (uint32_t)w, (uint32_t)h, (uint32_t)sx, (uint32_t)sy, (uint32_t)cw2, (uint32_t)ch2, (uint32_t)x, (uint32_t)y};
+    memcpy(c.stack, a, sizeof a);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_screendump(Rng& r, FuzzCase& c) {      // (w, h, pixels, palette)
+    input_setup(r, c);
+    const int32_t w = r.range(0, 40), h = r.range(0, 30);
+    uint8_t* px = c.buffer((size_t)(w * h + 1), "the pixels", false);
+    for (int k = 0; k < w * h; k++) px[k] = (uint8_t)r.next();
+    uint8_t* pal = c.buffer(0x300, "the palette", false);
+    for (int k = 0; k < 0x300; k++) pal[k] = (uint8_t)(r.chance(90) ? r.range(0, 63) : r.next());
+    if (r.chance(30)) put_fake_file(3, "scr00000.bmp", std::vector<uint8_t>(10, 1));   // one there already
+    if (r.chance(15)) put_fake_file(4, "scr00001.bmp", std::vector<uint8_t>(10, 2));
+    c.args = {(uint32_t)w, (uint32_t)h, (uint32_t)px, (uint32_t)pal, c.stack};
+    c.describe += " " + std::to_string(w) + "x" + std::to_string(h);
+}
+
+// ---- GNW 2.2c: the vcr -----------------------------------------------------------------------------------
+static void vcr_random_entry(Rng& r, uint32_t* e, uint32_t& t, uint32_t& f) {
+    t += (uint32_t)r.range(0, 60);
+    f += (uint32_t)(r.chance(70) ? r.range(0, 2) : r.range(0, 10));
+    e[0] = r.chance(10) ? 1 : r.chance(45) ? 2 : r.chance(90) ? 3 : (uint32_t)r.range(0, 6);
+    e[1] = t;
+    e[2] = f;
+    // (a key as kb_simulate_key records it: a scan code; past 0xff a press indexes outside the key table,
+    // into memory the fuzz doesn't put back between the two runs)
+    e[3] = e[0] == 2 ? (uint32_t)(r.chance(80) ? kb_scan(r) : r.next() & 0xff) : (uint32_t)r.range(-20, 20);
+    e[4] = (uint32_t)r.range(-20, 20);
+    e[5] = e[0] == 1 ? (uint32_t)r.range(0, 4) : (uint32_t)r.range(0, 3);
+    if (e[0] == 1) { e[3] = (uint32_t)r.range(0, 600); e[4] = (uint32_t)r.range(0, 400); }
+}
+static void vcr_setup(Rng& r, FuzzCase& c, int state) {
+    db_setup(r, c, true, 0);
+    G(uint32_t, 0x45c4ac) = 0;
+    input_setup(r, c, false);
+    G(uint32_t, 0x45c530) = (uint32_t)state;
+    // a playback's start waits for the buttons to come up: they do (and with a cursor that can't take
+    // the mouse's news, no event is left over)
+    g_dimouse.left = g_dimouse.right = 0;
+    G(int32_t, 0x49d7d0) = 0;                                // (disabled, mouse_info never reads them: it waits for ever)
+    if (!G(int32_t, 0x49d7dc) || G(int32_t, 0x49d7b4) || G(int32_t, 0x49d7d0)) G(uint32_t, 0x49d7d4) = 0;
+    // the entries in memory: a run of times and frames from where the playback is
+    uint32_t* e = (uint32_t*)G(uint32_t, 0x45c528);
+    uint32_t t = (uint32_t)r.range(0, 100), f = (uint32_t)r.range(0, 5);
+    const int n = r.range(0, 12);
+    for (int k = 0; k < n && e; k++) vcr_random_entry(r, e + k * 6, t, f);
+    for (int k = n; k < 0x1000 && e; k++) e[k * 6 + 2] = 0xffffffff;   // (never due: a playback stops there)
+    G(int32_t, 0x45c52c) = r.chance(10) ? 0xfff : r.range(0, n);
+    G(int32_t, 0x45c550) = r.chance(20) ? r.range(0, n) : n;
+    if (e && state != 1 && r.chance(10)) G(uint32_t, 0x45c528) = 0;   // (none while playing: the game never)
+    // the last played, the frame and the clock near the next entry's
+    uint32_t* last = (uint32_t*)0x4a40a0;
+    for (int k = 0; k < 6; k++) last[k] = 0;
+    const uint32_t* nx = e && G(int32_t, 0x45c52c) < 0x1000 ? e + G(int32_t, 0x45c52c) * 6 : 0;
+    // (the frame never behind the last one played: the wait's sum would wrap and wait for ever)
+    const bool loads = G(int32_t, 0x45c52c) >= G(int32_t, 0x45c550);
+    last[1] = nx && nx[1] && !loads ? nx[1] - (uint32_t)r.range(0, 40) : 0;
+    last[2] = nx && nx[2] < 0xffffff00 && !loads ? nx[2] - (uint32_t)r.range(0, nx[2] < 3 ? (int)nx[2] : 3) : 0;
+    G(uint32_t, 0x45c538) = nx && nx[2] < 0xffffff00 ? nx[2] + (uint32_t)r.range(0, 3) : (uint32_t)r.range(0, 9);
+    G(uint32_t, 0x45c544) = fuzz_fs().ticks - (nx ? nx[1] : 0) + (uint32_t)r.range(-30, 30);
+    G(uint32_t, 0x45c540) = r.next();
+    G(uint32_t, 0x45c554) = 0;
+    G(uint32_t, 0x45c55c) = (uint32_t)r.range(0, 4);
+    G(uint32_t, 0x45c558) = (uint32_t)r.range(0, 7);
+    // the file: a recording's (written to) or a playback's (entries big-endian, maybe cut short)
+    if (r.chance(85)) {
+        std::vector<uint8_t> v;
+        uint32_t ft = 0, ff = 0;
+        for (int k = r.range(0, 10); k > 0; k--) {
+            uint32_t fe[6];
+            vcr_random_entry(r, fe, ft, ff);
+            for (int i = 0; i < 3; i++) be32(v, fe[i]);
+            if (fe[0] == 2) { v.push_back((uint8_t)(fe[3] >> 8)); v.push_back((uint8_t)fe[3]); }
+            else if (fe[0] == 1 || fe[0] == 3) for (int i = 3; i < 6; i++) be32(v, fe[i]);
+        }
+        if (r.chance(15) && !v.empty()) v.resize((size_t)r.range(0, (int)v.size() - 1));
+        put_fake_file(3, "vcr.dat", v);
+        static const char* const modes[] = {"rb", "wb", "ab"};
+        const char* mode = modes[state == 1 ? (r.chance(85) ? 0 : 1) : r.range(0, 2)];
+        G(uint32_t, 0x45c54c) = fuzz_original_at(0x43f134, (uint32_t)db_text(c, "vcr.dat"), (uint32_t)db_text(c, mode), 0, 0, "gnw_db_fopen");
+    }
+    char d[80];
+    sprintf(d, " vcr %d: next %d of %d, file %s", state, G(int32_t, 0x45c52c), G(int32_t, 0x45c550), G(uint32_t, 0x45c54c) ? "open" : "none");
+    c.describe += d;
+}
+static void make_vcr(Rng& r, FuzzCase& c) {             // stop/update/clear/dump/load: any state
+    vcr_setup(r, c, r.chance(45) ? 1 : r.chance(60) ? 0 : 2);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_vcr_entry(Rng& r, FuzzCase& c) {       // write_entry/read_entry: (entry, stream)
+    vcr_setup(r, c, 2);
+    uint32_t* e = (uint32_t*)c.buffer(0x18, "the entry");
+    uint32_t t = 0, f = 0;
+    vcr_random_entry(r, e, t, f);
+    if (e[0] == 2 && r.chance(40)) e[3] = r.next() & 0xffff;   // (only stored here: any 16 bits)
+    c.args = {(uint32_t)e, G(uint32_t, 0x45c54c), r.next(), r.next(), c.stack};
+}
+
+// ---- GNW 2.2c: the timed messages ---------------------------------------------------------------------------
+static void tm_setup(Rng& r, FuzzCase& c) {
+    input_setup(r, c);
+    G(uint32_t, 0x45c468) = 0;                               // (no windows: destroying one does nothing)
+    for (int k = 0; k < 50; k++) G(int32_t, 0x4a3800 + k * 4) = -1;   // (window ids: none in use)
+    G(uint32_t, 0x45c37c) = 0x432114;                        // the text height (GNW's), of a font
+    G(uint32_t, 0x49da90) = 0x49d810;
+    G(int32_t, 0x49d814) = r.range(0, 16);
+    const int32_t first = r.chance(20) ? -1 : r.range(0, 4);
+    G(int32_t, 0x49d798) = first;
+    G(int32_t, 0x49d7a0) = first == -1 ? (r.chance(80) ? 0 : r.range(0, 4)) : r.range(0, 4);
+    const uint32_t now = fuzz_fs().ticks;
+    for (int k = 0; k < 5; k++) {
+        uint32_t* m = (uint32_t*)(0x49d758 + k * 12);
+        m[0] = now - (uint32_t)(r.chance(50) ? r.range(2990, 3010) : r.range(0, 6000));
+        m[1] = r.chance(20) ? 0xffffffff : (uint32_t)r.range(0, 6);   // (-1: the button's, with no windows)
+        m[2] = (uint32_t)r.range(0, 4);
+        G(int32_t, 0x49d728 + k * 8) = r.range(0, 1);
+        G(int32_t, 0x49d72c + k * 8) = r.range(0, 480);
+    }
+    G(uint32_t, 0x49d794) = r.chance(80) ? 3000 : (uint32_t)r.range(0, 5000);
+    G(int32_t, 0x45c308) = r.chance(90) ? 0 : 1;
+    if (r.chance(50)) {                                      // its ticker registered
+        uint32_t* t = (uint32_t*)gnw_alloc(12);
+        if (t) { t[0] = 0; t[1] = 0x430b28; t[2] = G(uint32_t, 0x4a37a8); G(uint32_t, 0x4a37a8) = (uint32_t)t; }
+    }
+    char d[60];
+    sprintf(d, " messages %d..%d", first, G(int32_t, 0x49d7a0));
+    c.describe += d;
+}
+static void make_tm(Rng& r, FuzzCase& c) {              // no arguments, a ring index (0-4), or a button
+    tm_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 4), r.next(), r.next(), r.next(), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
+    {"gnw_kb_map_ascii_english_us", 0, make_kb},
+    {"gnw_kb_map_ascii_french", 0, make_kb},
+    {"gnw_kb_map_ascii_german", 0, make_kb},
+    {"gnw_kb_map_ascii_italian", 0, make_kb},
+    {"gnw_kb_map_ascii_spanish", 0, make_kb},
+    {"gnw_kb_init", 0, make_kb},
+    {"gnw_kb_close", 0, make_kb},
+    {"gnw_kb_clear", 0, make_kb},
+    {"gnw_kb_getch", 0, make_kb},
+    {"gnw_kb_is_disabled", 0, make_kb},
+    {"gnw_kb_set_layout", 0, make_kb},
+    {"gnw_kb_get_layout", 0, make_kb},
+    {"gnw_kb_simulate_key", 0, make_kb},
+    {"gnw_kb_init_lock_status", 0, make_kb},
+    {"gnw_clear_time_stamps", 0, make_kb},
+    {"gnw_kb_next_ascii", 0, make_kb},
+    {"gnw_kb_next_ascii_english_us", 0, make_kb},
+    {"gnw_kb_next_ascii_french", 0, make_kb},
+    {"gnw_kb_next_ascii_german", 0, make_kb},
+    {"gnw_kb_next_ascii_italian", 0, make_kb},
+    {"gnw_kb_next_ascii_spanish", 0, make_kb},
+    {"gnw_text_init", 0, make_text}, {"gnw_text_exit", 0, make_text}, {"gnw_text_load_font", 0, make_text},
+    {"gnw_text_add_manager", 0, make_text_add_manager}, {"gnw_text_font_set_builtin", 0, make_text},
+    {"gnw_text_font", 0, make_text}, {"gnw_text_find_manager", 0, make_text}, {"gnw_text_to_buf", 0, make_text_to_buf},
+    {"gnw_text_width", 0, make_text_string}, {"gnw_text_char_width", 0, make_text_char},
+    {"gnw_text_mono_width", 0, make_text_string}, {"gnw_text_max", 0, make_text}, {"gnw_text_height", 0, make_text},
+    {"gnw_text_spacing", 0, make_text}, {"gnw_text_size", 0, make_text_string},
+    {"gnw_mouse_init", 0, make_mouse}, {"gnw_mouse_exit", 0, make_mouse}, {"gnw_mouse_colorize", 0, make_mouse},
+    {"gnw_mouse_set_shape", 0, make_mouse_shape}, {"gnw_mouse_anim", 0, make_mouse_anim}, {"gnw_mouse_show", 0, make_mouse},
+    {"gnw_mouse_hide", 0, make_mouse}, {"gnw_mouse_info", 0, make_mouse_info},
+    {"gnw_mouse_simulate_input", 0, make_mouse_input}, {"gnw_mouse_in", 0, make_mouse_rect},
+    {"gnw_mouse_click_in", 0, make_mouse_rect}, {"gnw_mouse_get_rect", 0, make_mouse_out},
+    {"gnw_mouse_get_position", 0, make_mouse_out}, {"gnw_mouse_set_position", 0, make_mouse},
+    {"gnw_mouse_clip", 0, make_mouse}, {"gnw_mouse_get_buttons", 0, make_mouse}, {"gnw_mouse_hidden", 0, make_mouse},
+    {"gnw_color_malloc_default", 0, make_gnw_mem}, {"gnw_color_realloc_default", 0, make_raw_realloc},
+    {"gnw_mem_realloc", 0, make_gnw_mem_block},
+    {"gnw_get_time", 0, make_input}, {"gnw_ticks_since", 0, make_input}, {"gnw_add_input_buffer", 0, make_input},
+    {"gnw_get_input_buffer", 0, make_input}, {"gnw_flush_input_buffer", 0, make_input}, {"gnw_process_bk", 0, make_input},
+    {"gnw_add_ticker", 0, make_input}, {"gnw_remove_ticker", 0, make_input}, {"gnw_run_tickers", 0, make_input},
+    {"gnw_register_pause", 0, make_input}, {"gnw_dump_screen", 300, make_input},
+    {"gnw_buf_blit_to_dump", 0, make_blit_to_dump}, {"gnw_default_screendump", 0, make_screendump},
+    {"gnw_vcr_stop", 0, make_vcr}, {"gnw_vcr_update", 0, make_vcr}, {"gnw_vcr_clear", 0, make_vcr},
+    {"gnw_vcr_dump", 0, make_vcr}, {"gnw_vcr_load", 0, make_vcr},
+    {"gnw_vcr_write_entry", 0, make_vcr_entry}, {"gnw_vcr_read_entry", 0, make_vcr_entry},
+    {"gnw_intr_init", 0, make_tm}, {"gnw_intr_exit", 0, make_tm}, {"gnw_tm_watch_msgs", 0, make_tm},
+    {"gnw_tm_kill_msg", 0, make_tm}, {"gnw_tm_kill_out_of_order", 0, make_tm}, {"gnw_tm_click_response", 0, make_tm},
+    {"gnw_tm_index_active", 0, make_tm},
+    {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
     {"gnw_db_fputc", 0, make_db_fputc}, {"gnw_db_fread", 0, make_db_fread}, {"gnw_db_fread@disk", 0, make_db_fread_disk}, {"gnw_db_read", 0, make_db_read},

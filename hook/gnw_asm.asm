@@ -8,6 +8,7 @@ bits 32
 section .text
 global SYM(gnw_set_mix_table_color)
 global SYM(gnw_color_set_brightness)
+global SYM(gnw_mouse_info)
 global SYM(gnw_mmx_blit)
 global SYM(gnw_mmx_blit_trans)
 global SYM(gnw_mmx_is_supported)
@@ -634,10 +635,91 @@ L_42cfe4:
     pop ebx                                  ; 42d01b
     ret 8                                    ; 42d01c
 
+SYM(gnw_mouse_info):                    ; 4313c8 gnw_mouse_info
+    push ebx                                 ; 4313c8
+    push edx                                 ; 4313c9
+    push ebp                                 ; 4313ca
+    sub esp, 0x14                            ; 4313cb
+    cmp dword [0x49d7dc], 0                  ; 4313ce
+    je L_4314b6                              ; 4313d5
+    mov ebx, dword [0x49d7b4]                ; 4313db
+    test ebx, ebx                            ; 4313e1
+    jne L_4314b6                             ; 4313e3
+    cmp dword [0x49d7d0], 0                  ; 4313e9
+    jne L_4314b6                             ; 4313f0
+    mov eax, esp                             ; 4313f6
+    call [X_44489c]                          ; 4313f8 -> gnw_mouse_read
+    cmp eax, 1                               ; 4313fd
+    jne L_431429                             ; 431400
+    mov eax, dword [esp]                     ; 431402
+    mov dword [esp + 0xc], eax               ; 431405
+    mov eax, dword [esp + 4]                 ; 431409
+    mov dword [esp + 0x10], eax              ; 43140d
+    cmp byte [esp + 8], 1                    ; 431411
+    jne L_43141d                             ; 431416
+    mov ebx, 1                               ; 431418
+L_43141d:
+    cmp byte [esp + 9], 1                    ; 43141d
+    jne L_431431                             ; 431422
+    or bl, 2                                 ; 431424
+    jmp L_431431                             ; 431427
+L_431429:
+    mov dword [esp + 0x10], ebx              ; 431429
+    mov dword [esp + 0xc], ebx               ; 43142d
+L_431431:
+    fld qword [0x45c360]                     ; 431431
+    fild dword [esp + 0xc]                   ; 431437
+    fmul st1                                 ; 43143b
+    call [X_433b38]                          ; 43143d -> x87_round
+    fistp dword [esp + 0xc]                  ; 431442
+    fild dword [esp + 0x10]                  ; 431446
+    fmulp st1                                ; 43144a
+    mov ebp, dword [0x45c530]                ; 43144c
+    call [X_433b38]                          ; 431452 -> x87_round
+    fistp dword [esp + 0x10]                 ; 431457
+    cmp ebp, 1                               ; 43145b
+    sete al                                  ; 43145e
+    and eax, 0xff                            ; 431461
+    je L_4314a9                              ; 431466
+    test byte [0x45c53c], 4                  ; 431468
+    je L_431475                              ; 43146f
+    test ebx, ebx                            ; 431471
+    jne L_43148c                             ; 431473
+L_431475:
+    test byte [0x45c53c], 2                  ; 431475
+    je L_43149d                              ; 43147c
+    cmp dword [esp + 0xc], 0                 ; 43147e
+    jne L_43148c                             ; 431483
+    cmp dword [esp + 0x10], 0                ; 431485
+    je L_43149d                              ; 43148a
+L_43148c:
+    mov dword [0x45c540], 2                  ; 43148c
+    call [X_444e74]                          ; 431496 -> gnw_vcr_stop
+    jmp L_4314b6                             ; 43149b
+L_43149d:
+    mov ebx, dword [0x45c36c]                ; 43149d
+    xor edx, edx                             ; 4314a3
+    xor eax, eax                             ; 4314a5
+    jmp L_4314b1                             ; 4314a7
+L_4314a9:
+    mov edx, dword [esp + 0x10]              ; 4314a9
+    mov eax, dword [esp + 0xc]               ; 4314ad
+L_4314b1:
+    call [X_4314c0]                          ; 4314b1 -> gnw_mouse_simulate_input
+L_4314b6:
+    add esp, 0x14                            ; 4314b6
+    pop ebp                                  ; 4314b9
+    pop edx                                  ; 4314ba
+    pop ebx                                  ; 4314bb
+    ret                                      ; 4314bc
+
 section .data
 ; where branches out of the ranges go (the game's own code)
 X_42c434: dd 0x42c434                        ; gnw_calculate_color
 X_42c460: dd 0x42c460                        ; gnw_color_to_rgb
 X_42c534: dd 0x42c534                        ; gnw_set_system_palette
+X_4314c0: dd 0x4314c0                        ; gnw_mouse_simulate_input
 X_433b38: dd 0x433b38                        ; x87_round
 X_443fd4: dd 0x443fd4                        ; __pow_x87
+X_44489c: dd 0x44489c                        ; gnw_mouse_read
+X_444e74: dd 0x444e74                        ; gnw_vcr_stop

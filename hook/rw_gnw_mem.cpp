@@ -93,6 +93,7 @@ void memchk_validate_block_(uint32_t b) {
 #define ADAPTER(f) uint32_t __cdecl f##_in(const WatcomArgs& a)
 ADAPTER(mem_malloc) { return watcall(MG(0x45c4f8), a.eax, a.edx, a.ebx, a.ecx); }
 ADAPTER(internal_free) { return watcall(MG(0x45c500), a.eax, a.edx, a.ebx, a.ecx); }
+ADAPTER(mem_realloc) { return watcall(MG(0x45c4fc), a.eax, a.edx, a.ebx, a.ecx); }
 ADAPTER(my_malloc) { return my_malloc_(a.eax); }
 ADAPTER(memchk_realloc) { return memchk_realloc_(a.eax, a.edx); }
 ADAPTER(memchk_free) { memchk_free_(a.eax); return 0; }
@@ -107,6 +108,7 @@ static int fp_prep(const WatcomArgs& a, PortRegion* r, int) { r[0] = {(void*)a.e
 
 PORT_FN(gnw_mem_malloc, mem_malloc_in, 0, fp_heap, 0, 0xff, 0x15, 0xf8, 0xc4, 0x45)
 PORT_FN(gnw_internal_free, internal_free_in, 0, fp_heap, PORT_VOID, 0xff, 0x15, 0x00, 0xc5, 0x45)
+PORT_FN(gnw_mem_realloc, mem_realloc_in, 0, fp_heap, 0, 0xff, 0x15, 0xfc, 0xc4, 0x45)
 PORT_FN(gnw_my_malloc, my_malloc_in, 0, fp_heap, 0, 0x53, 0x51, 0x52, 0x56, 0x57)
 PORT_FN(memchk_realloc, memchk_realloc_in, 0, fp_heap, 0, 0x53, 0x51, 0x56, 0x57, 0x55)
 PORT_FN(memchk_free, memchk_free_in, 0, fp_heap, PORT_VOID, 0x53, 0x51, 0x52, 0x56, 0x89)

@@ -414,6 +414,8 @@ void colors_close_() {
 #define ADAPTER(f) uint32_t __cdecl f##_in(const WatcomArgs& a)
 ADAPTER(color_init_io) { CG(0x49d3f0) = a.eax; CG(0x49d3e8) = a.edx; CG(0x49d3ec) = a.ebx; return a.eax; }
 ADAPTER(color_free_default) { return watcall(game::free_addr, a.eax, a.edx, a.ebx, a.ecx); }
+ADAPTER(color_malloc_default) { return watcall(game::malloc_addr, a.eax, a.edx, a.ebx, a.ecx); }
+ADAPTER(color_realloc_default) { return watcall(game::realloc_addr, a.eax, a.edx, a.ebx, a.ecx); }
 ADAPTER(calculate_color) { return calculate_color_(a.eax, a.edx); }
 ADAPTER(color_to_rgb) { return color_to_rgb_(a.eax); }
 ADAPTER(set_system_palette) { set_system_palette_((const uint8_t*)a.eax); return 0; }
@@ -440,6 +442,8 @@ static int fp_blend(const WatcomArgs& a, PortRegion* r, int) { r[0] = {(void*)a.
 
 PORT_FN(gnw_color_init_io, color_init_io_in, 0, 0, 0, 0xa3, 0xf0, 0xd3, 0x49, 0x00)
 PORT_FN(gnw_color_free_default, color_free_default_in, 0, fp_heap, 0, 0xe9, 0x44, 0x67, 0x02, 0x00)
+PORT_FN(gnw_color_malloc_default, color_malloc_default_in, 0, fp_heap, 0, 0xe9, 0xeb, 0x65, 0x02, 0x00)
+PORT_FN(gnw_color_realloc_default, color_realloc_default_in, 0, fp_heap, 0, 0xe9, 0xd2, 0x66, 0x02, 0x00)
 PORT_FN(gnw_calculate_color, calculate_color_in, 0, 0, 0, 0x81, 0xe2, 0xff, 0x00, 0x00)
 PORT_FN(gnw_color_to_rgb, color_to_rgb_in, 0, 0, 0, 0x53, 0x52, 0x31, 0xd2, 0x88)
 PORT_FN(gnw_set_system_palette, set_system_palette_in, 0, 0, PORT_VOID, 0x53, 0x52, 0x81, 0xec, 0x00)

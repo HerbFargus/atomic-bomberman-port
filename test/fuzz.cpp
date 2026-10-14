@@ -305,11 +305,18 @@ void fuzz_fs_time(Rng& r) {
     *(int32_t*)(g_fs.tzi + 0xa8) = r.chance(80) ? -60 : r.range(-120, 60);           // DaylightBias
 }
 static uint32_t __stdcall fake_GetCurrentProcessId() { return 0x5a3c; }
+static uint32_t __stdcall fake_timeGetTime() { g_fs.ticks += 1 + (g_fs.ticks * 2654435761u >> 27); return g_fs.ticks; }
+static short __stdcall fake_GetKeyState(int vk) {
+    const int k = vk == 0x14 ? 0 : vk == 0x90 ? 1 : vk == 0x91 ? 2 : 3;
+    return (short)(g_fs.key_toggled[k] & 1);
+}
 static uint32_t __stdcall fake_GetStdHandle(int32_t n) { return n >= -12 && n <= -10 ? k_std_handle[-10 - n] : (uint32_t)-1; }
 static int __stdcall fake_SetStdHandle(int32_t, uint32_t) { return 1; }
 
 void fuzz_fs_reset(Rng& r) {
     memset(&g_fs, 0, sizeof g_fs);
+    g_fs.ticks = r.next();
+    for (int k = 0; k < 4; k++) g_fs.key_toggled[k] = (uint8_t)r.range(0, 1);
     static const char* names[] = {"a.txt", "B.DAT", "scheme.sch", "c"};
     for (int i = 0; i < 4; i++) {
         if (r.chance(25)) continue;
@@ -344,6 +351,7 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!FindFirstFileA", (void*)fake_FindFirstFileA}, {"!FindNextFileA", (void*)fake_FindNextFileA},
     {"!FindClose", (void*)fake_FindClose}, {"!GetLocalTime", (void*)fake_GetLocalTime},
     {"!SetConsoleCtrlHandler", (void*)fake_SetConsoleCtrlHandler},
+    {"!timeGetTime", (void*)fake_timeGetTime}, {"!GetKeyState", (void*)fake_GetKeyState},
     {"!GetTimeZoneInformation", (void*)fake_GetTimeZoneInformation},
     // pure conversions: the real ones (the same answers for both sides)
     {"!FileTimeToLocalFileTime", (void*)FileTimeToLocalFileTime}, {"!LocalFileTimeToFileTime", (void*)LocalFileTimeToFileTime},

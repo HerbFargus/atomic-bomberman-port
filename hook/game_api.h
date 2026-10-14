@@ -3793,6 +3793,11 @@ inline uint32_t gnw_debug_clear() { return watcall(gnw_debug_clear_addr); }
 constexpr uint32_t gnw_debug_mono_addr = 0x42c184;
 inline uint32_t gnw_debug_mono(uint32_t eax) { return watcall(gnw_debug_mono_addr, eax); }
 
+// debug output to the screen: printf the string when this is the current debug function (0x45bfd0) (= fallout2-ce _debug_screen)
+// 42c1e8: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
+constexpr uint32_t gnw_debug_screen_addr = 0x42c1e8;
+inline uint32_t gnw_debug_screen(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_debug_screen_addr, eax, edx, ebx, ecx); }
+
 // writes a char to the mono screen at 0xB0000 (= fallout2-ce _debug_putc)
 // 42c21c: 1 register argument(s)
 constexpr uint32_t gnw_debug_putc_addr = 0x42c21c;
@@ -3812,6 +3817,16 @@ inline uint32_t gnw_debug_exit() { return watcall(gnw_debug_exit_addr); }
 // 42c3c8: 3 register argument(s)
 constexpr uint32_t gnw_color_init_io_addr = 0x42c3c8;
 inline uint32_t gnw_color_init_io(uint32_t eax, uint32_t edx, uint32_t ebx) { return watcall(gnw_color_init_io_addr, eax, edx, ebx); }
+
+// the colour code's default allocator: jumps to malloc (0x45bff0)
+// 42c3dc: 0 register argument(s)
+constexpr uint32_t gnw_color_malloc_default_addr = 0x42c3dc;
+inline uint32_t gnw_color_malloc_default() { return watcall(gnw_color_malloc_default_addr); }
+
+// the colour code's default reallocator: jumps to realloc (0x45bff4)
+// 42c3e4: 0 register argument(s)
+constexpr uint32_t gnw_color_realloc_default_addr = 0x42c3e4;
+inline uint32_t gnw_color_realloc_default() { return watcall(gnw_color_realloc_default_addr); }
 
 // default colour free proc, thunk to free (= fallout2-ce colorFreeDefaultImpl)
 // 42c3ec: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -4283,6 +4298,11 @@ inline uint32_t gnw_text_find_manager(uint32_t eax, uint32_t edx) { return watca
 constexpr uint32_t gnw_text_to_buf_addr = 0x431f70;
 inline uint32_t gnw_text_to_buf(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s0) { const uint32_t args[1] = {s0}; return watcall_stack(gnw_text_to_buf_addr, 1, args, eax, edx, ebx, ecx); }
 
+// the current font's height (= fallout2-ce textFontGetLineHeightImpl)
+// 432114: 0 register argument(s)
+constexpr uint32_t gnw_text_height_addr = 0x432114;
+inline uint32_t gnw_text_height() { return watcall(gnw_text_height_addr); }
+
 // string width in pixels incl. spacing (= fallout2-ce textFontGeStringWidthImpl)
 // 432120: 1 register argument(s)
 constexpr uint32_t gnw_text_width_addr = 0x432120;
@@ -4297,6 +4317,16 @@ inline uint32_t gnw_text_char_width(uint32_t eax) { return watcall(gnw_text_char
 // 432178: 1 register argument(s)
 constexpr uint32_t gnw_text_mono_width_addr = 0x432178;
 inline uint32_t gnw_text_mono_width(uint32_t eax) { return watcall(gnw_text_mono_width_addr, eax); }
+
+// the current font's letter spacing (= fallout2-ce textFontGetLetterSpacingImpl)
+// 432198: 0 register argument(s)
+constexpr uint32_t gnw_text_spacing_addr = 0x432198;
+inline uint32_t gnw_text_spacing() { return watcall(gnw_text_spacing_addr); }
+
+// a string's buffer size: its width times the line height (= fallout2-ce textFontGetBufferSizeImpl)
+// 4321a4: 1 register argument(s); Ghidra guessed 0 reg + 0 stack
+constexpr uint32_t gnw_text_size_addr = 0x4321a4;
+inline uint32_t gnw_text_size(uint32_t eax) { return watcall(gnw_text_size_addr, eax); }
 
 // widest glyph plus spacing (= fallout2-ce textFontGetMonospacedCharacterWidthImpl)
 // 4321b8: 0 register argument(s)
@@ -4796,6 +4826,36 @@ inline uint32_t netdrv_null_init() { return watcall(netdrv_null_init_addr); }
 // 43ba06: 0 register argument(s)
 constexpr uint32_t netdrv_null_unsupported_addr = 0x43ba06;
 inline uint32_t netdrv_null_unsupported() { return watcall(netdrv_null_unsupported_addr); }
+
+// driver 0 (none): push 4, then the "not available" exit of netdrv_null_unsupported
+// 43ba16: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_1_addr = 0x43ba16;
+inline uint32_t netdrv_null_entry_1() { return watcall(netdrv_null_entry_1_addr); }
+
+// driver 0 (none): push 5, then the "not available" exit of netdrv_null_unsupported
+// 43ba1d: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_2_addr = 0x43ba1d;
+inline uint32_t netdrv_null_entry_2() { return watcall(netdrv_null_entry_2_addr); }
+
+// driver 0 (none): push 6, then the "not available" exit of netdrv_null_unsupported
+// 43ba24: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_3_addr = 0x43ba24;
+inline uint32_t netdrv_null_entry_3() { return watcall(netdrv_null_entry_3_addr); }
+
+// driver 0 (none): push 7, then the "not available" exit of netdrv_null_unsupported
+// 43ba2b: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_4_addr = 0x43ba2b;
+inline uint32_t netdrv_null_entry_4() { return watcall(netdrv_null_entry_4_addr); }
+
+// driver 0 (none): push 8, then the "not available" exit of netdrv_null_unsupported
+// 43ba32: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_5_addr = 0x43ba32;
+inline uint32_t netdrv_null_entry_5() { return watcall(netdrv_null_entry_5_addr); }
+
+// driver 0 (none): push 9, then the "not available" exit of netdrv_null_unsupported
+// 43ba39: 0 register argument(s)
+constexpr uint32_t netdrv_null_entry_6_addr = 0x43ba39;
+inline uint32_t netdrv_null_entry_6() { return watcall(netdrv_null_entry_6_addr); }
 
 // WSAStartup, allocate the 64-slot receive ring
 // 43ba46: 0 register argument(s); Ghidra guessed 1 reg + 0 stack
@@ -5809,6 +5869,11 @@ inline uint32_t gnw_mem_malloc(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_
 // 4444b8: 1 register argument(s)
 constexpr uint32_t gnw_my_malloc_addr = 0x4444b8;
 inline uint32_t gnw_my_malloc(uint32_t eax) { return watcall(gnw_my_malloc_addr, eax); }
+
+// realloc through the memory procs (0x45c4fc)
+// 444548: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
+constexpr uint32_t gnw_mem_realloc_addr = 0x444548;
+inline uint32_t gnw_mem_realloc(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_mem_realloc_addr, eax, edx, ebx, ecx); }
 
 // realloc with 0xfeedface/0xbeefcafe header+footer, tracks block/byte counts (= fallout2-ce memoryBlockRealloc)
 // 444550: 2 register argument(s)

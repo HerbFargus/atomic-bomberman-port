@@ -139,7 +139,7 @@ static void speed_probe() {
     }
 }
 
-static void __cdecl frame_pace() {
+void __cdecl frame_pace() {
     LONG n = InterlockedIncrement(&g_frames);
     static int64_t window_start, window_frames;
     int64_t now = qpc();
@@ -254,7 +254,11 @@ static void install() {
     audio_init();
     port_install_all();
     net_init();
-    jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
+    // (get_input's rewrite paces the frame itself)
+    if (port_mode("gnw_get_input") != 1)
+        jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
+    else
+        logf("get_input: rewritten (stage 2.2c), paces the frame itself");
 }
 
 // The game going down: what, where, and which shadow check was running -- to bmport.log.

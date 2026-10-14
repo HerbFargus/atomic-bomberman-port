@@ -13,3 +13,5 @@ void logf(const char* fmt, ...) {
 }
 // the shadow thunks PORT_FN defines are never entered here
 extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs&, PortFn*) { return 0; }
+// get_input's rewrite paces the frame first: nothing to show here
+void __cdecl frame_pace() {}

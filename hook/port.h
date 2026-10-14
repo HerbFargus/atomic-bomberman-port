@@ -57,6 +57,7 @@ struct PortFn {
 void port_register(PortFn* f);
 void port_install_all();
 void port_report();
+int port_mode(const char* name);      // 0 original, 1 new, 2 shadow, -1 none
 extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f);
 
 // The shadow thunk: like WATCOM_ENTRY, but it hands port_shadow_entry this function's PortFn too.

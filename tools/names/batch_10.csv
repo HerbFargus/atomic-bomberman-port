@@ -1,0 +1,16 @@
+# functions only reached through pointers that tools/find_starts.py missed (no prologue): added to
+# out/all_starts.txt by hand in stage 2.2c
+entry,name,module,summary,confidence
+42c1e8,gnw_debug_screen,gnw,debug output to the screen: printf the string when this is the current debug function (0x45bfd0) (= fallout2-ce _debug_screen),high
+42c3dc,gnw_color_malloc_default,gnw,the colour code's default allocator: jumps to malloc (0x45bff0),high
+42c3e4,gnw_color_realloc_default,gnw,the colour code's default reallocator: jumps to realloc (0x45bff4),high
+432114,gnw_text_height,gnw,the current font's height (= fallout2-ce textFontGetLineHeightImpl),high
+432198,gnw_text_spacing,gnw,the current font's letter spacing (= fallout2-ce textFontGetLetterSpacingImpl),high
+4321a4,gnw_text_size,gnw,a string's buffer size: its width times the line height (= fallout2-ce textFontGetBufferSizeImpl),high
+444548,gnw_mem_realloc,gnw,realloc through the memory procs (0x45c4fc),high
+43ba16,netdrv_null_entry_1,net,"driver 0 (none): push 4, then the ""not available"" exit of netdrv_null_unsupported",high
+43ba1d,netdrv_null_entry_2,net,"driver 0 (none): push 5, then the ""not available"" exit of netdrv_null_unsupported",high
+43ba24,netdrv_null_entry_3,net,"driver 0 (none): push 6, then the ""not available"" exit of netdrv_null_unsupported",high
+43ba2b,netdrv_null_entry_4,net,"driver 0 (none): push 7, then the ""not available"" exit of netdrv_null_unsupported",high
+43ba32,netdrv_null_entry_5,net,"driver 0 (none): push 8, then the ""not available"" exit of netdrv_null_unsupported",high
+43ba39,netdrv_null_entry_6,net,"driver 0 (none): push 9, then the ""not available"" exit of netdrv_null_unsupported",high

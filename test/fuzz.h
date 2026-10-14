@@ -71,6 +71,8 @@ struct FuzzFs {
     uint32_t last_error;
     uint32_t calls, trace;      // how many calls came, and a hash of each one's kind and numbers
     uint16_t local_time[8];     // what GetLocalTime says (a SYSTEMTIME)
+    uint32_t ticks;             // timeGetTime's clock (each call 1-20 ms on)
+    uint8_t key_toggled[4];     // GetKeyState's low bit for Caps, Num and Scroll Lock (and the rest)
     uint32_t tz_id;             // what GetTimeZoneInformation returns, and fills in
     uint8_t tzi[0xac];
 };

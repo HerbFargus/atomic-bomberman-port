@@ -227,5 +227,12 @@ void port_report() {
                  f->mismatches, f->mismatches ? "DIFFERENT" : "different");
 }
 
+// How a rewrite was installed: 0 original, 1 new, 2 shadow, -1 no such rewrite
+int port_mode(const char* name) {
+    for (PortFn* f = g_fns; f; f = f->next)
+        if (!strcmp(f->name, name)) return f->mode;
+    return -1;
+}
+
 // A crash report: which shadow check was running (if one was) when the game went down.
 const char* port_current_check() { return g_current ? g_current->name : 0; }

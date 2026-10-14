@@ -14,3 +14,8 @@ range 42c7d8 42c9e2
 entry 42c7d8 gnw_set_mix_table_color
 range 42cf84 42d01f
 entry 42cf84 gnw_color_set_brightness
+
+# the mouse's read: the deltas scaled by the sensitivity (a double, rounded on the x87), the vcr's stop
+# conditions, then gnw_mouse_simulate_input
+range 4313c8 4314bd
+entry 4313c8 gnw_mouse_info

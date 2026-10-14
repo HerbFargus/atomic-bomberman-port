@@ -38,7 +38,7 @@ enum Kind : uint8_t {
     OUT_U16,
 };
 struct Arg { Kind kind; uint16_t aux; };
-enum { ZERO_NEW = 1, DEFER_FREE = 2 };
+enum { ZERO_NEW = 1, DEFER_FREE = 2, WINMM = 4 };   // WINMM: the import is winmm.dll's (else kernel32's)
 
 struct Import {
     const char* name;
@@ -75,6 +75,7 @@ Import g_imports[] = {
     {"SetStdHandle", 2, {{VAL}, {VAL}}},
     {"VirtualAlloc", 4, {{VAL}, {VAL}, {VAL}, {VAL}}, ZERO_NEW},
     {"VirtualFree", 3, {{VAL}, {VAL}, {VAL}}, DEFER_FREE},
+    {"timeGetTime", 0, {}, WINMM},             // GNW's clock (the session's recorder is under it)
 };
 const int k_imports = sizeof g_imports / sizeof g_imports[0];
 
@@ -227,7 +228,7 @@ void os_replay_install() {
         s[11] = 0xE8; *(int32_t*)(s + 12) = (int32_t)((uint8_t*)os_entry - (s + 16));   // call os_entry
         s[16] = 0x83; s[17] = 0xC4; s[18] = 0x08;                              // add esp, 8
         s[19] = 0xC2; *(uint16_t*)(s + 20) = (uint16_t)(imp->nargs * 4);       // ret n*4
-        imp->real = iat_patch("kernel32.dll", imp->name, s);
+        imp->real = iat_patch(imp->flags & WINMM ? "winmm.dll" : "kernel32.dll", imp->name, s);
         if (imp->real) n++;
     }
     FlushInstructionCache(GetCurrentProcess(), code, 32 * k_imports);
