@@ -472,6 +472,11 @@ static uint32_t heap_pick(Rng& r, bool remove) {
 }
 static void heap_setup(Rng& r, FuzzCase& c) {
     fuzz_vm_reset();
+    // the thread's data (errno at +4, _doserrno +8, the random state +0xc, gmtime's tm +0x14): the
+    // startup that would allocate it never ran in this image
+    uint8_t* td = c.buffer(0x100, "the thread data");
+    memset(td, 0, 0x100);
+    G(uint32_t, 0x4a5e28) = (uint32_t)td;
     G(uint32_t, 0x45cc68) = 0;
     G(uint32_t, 0x45cc6c) = 0;
     G(uint32_t, 0x45cc70) = 0;
@@ -1155,7 +1160,215 @@ static void make_med3(Rng& r, FuzzCase& c) {
     c.describe = "med3";
 }
 
+// ---- directories on the made-up files --------------------------------------------------------------------
+static const char* const k_paths[] = {"*.*", "*.txt", "a*", "?.DAT", "c", "c\\", "dir\\*.dat", "missing*", "", ".",
+                                      "scheme.sch", "x/*.*", "b.dat", "*", "*.?", "S*.SCH", "dir/", "c/*.*"};
+static char* dir_path(Rng& r, FuzzCase& c) {
+    char* p = (char*)c.buffer(32, "a path", false);
+    strcpy(p, k_paths[r.range(0, 17)]);
+    return p;
+}
+static uint32_t dir_mask(Rng& r) {
+    static const uint32_t m[] = {0xfffffff7, 0xffffffe7, 0x10, 0x20, 0x21, 0xff, 0, 1, 0x80};
+    return m[r.range(0, 8)];
+}
+static std::vector<uint32_t> g_dirs;
+static void dir_setup(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    g_dirs.clear();
+    for (int k = r.range(0, 3); k > 0; k--) {
+        uint32_t d = fuzz_original("opendir", (uint32_t)dir_path(r, c));
+        if (!d) continue;
+        for (int n = r.range(0, 3); n > 0; n--) fuzz_original("readdir", d);
+        g_dirs.push_back(d);
+    }
+}
+static uint32_t dir_pick(Rng& r) { return g_dirs.empty() || r.chance(5) ? 0 : g_dirs[r.next() % g_dirs.size()]; }
+static void make_opendir(Rng& r, FuzzCase& c) {     // opendir, __opendir, __opendir_is_dir_path
+    dir_setup(r, c);
+    c.args = {(uint32_t)dir_path(r, c), dir_mask(r), 0, 0, c.stack};
+    c.describe = std::string("\"") + (char*)c.args.eax + "\"";
+}
+static void make_dir_record(Rng& r, FuzzCase& c) {  // readdir, closedir
+    dir_setup(r, c);
+    c.args = {dir_pick(r), 0, 0, 0, c.stack};
+    c.describe = "a DIR";
+}
+static void make_find_first(Rng& r, FuzzCase& c) {  // __opendir_find_first, _dos_findfirst
+    dir_setup(r, c);
+    uint8_t* rec = c.buffer(0x121, "the record");
+    memset(rec, 0xcc, 0x121);
+    c.args = {(uint32_t)dir_path(r, c), dir_mask(r), (uint32_t)rec, 0, c.stack};
+    c.describe = std::string("\"") + (char*)c.args.eax + "\"";
+}
+static void make_find_t(Rng& r, FuzzCase& c) {      // _dos_findnext, _dos_findclose
+    dir_setup(r, c);
+    uint8_t* rec = c.buffer(0x121, "the record");
+    memset(rec, 0xcc, 0x121);
+    fuzz_original("_dos_findfirst", (uint32_t)dir_path(r, c), dir_mask(r), (uint32_t)rec);
+    for (int n = r.range(0, 2); n > 0; n--) fuzz_original("_dos_findnext", (uint32_t)rec);
+    c.args = {(uint32_t)rec, 0, 0, 0, c.stack};
+    c.describe = "a find_t";
+}
+static uint8_t* find_data(Rng& r, FuzzCase& c, uint32_t* handle) {
+    uint8_t* fd = c.buffer(0x140, "the find data");
+    memset(fd, 0, 0x140);
+    typedef uint32_t(__stdcall * FF)(const char*, void*);
+    *handle = ((FF)0x457dde)(dir_path(r, c), fd);    // (the game's FindFirstFileA thunk: the made-up files)
+    if (*handle == 0xffffffff) {
+        for (int i = 0; i < 0x140; i++) fd[i] = (uint8_t)r.next();
+        fd[0x2c + r.range(0, 30)] = 0;
+    }
+    if (r.chance(20)) *(uint32_t*)fd = r.chance(50) ? 0 : r.next();
+    return fd;
+}
+static void make_dir_info(Rng& r, FuzzCase& c) {
+    dir_setup(r, c);
+    uint32_t h;
+    uint8_t* fd = find_data(r, c, &h);
+    uint8_t* rec = c.buffer(0x121, "the record");
+    memset(rec, 0xcc, 0x121);
+    c.args = {(uint32_t)rec, (uint32_t)fd, 0, 0, c.stack};
+    c.describe = "dir info";
+}
+static void make_find_next_attr(Rng& r, FuzzCase& c) {
+    dir_setup(r, c);
+    uint32_t h;
+    uint8_t* fd = find_data(r, c, &h);
+    c.args = {h, dir_mask(r), (uint32_t)fd, 0, c.stack};
+    c.describe = "next with attr";
+}
+static void make_dos_dt(Rng& r, FuzzCase& c) {      // __MakeDOSDT(ft, &date, &time); ECX set: __FromDOSDT(date, time, &ft)
+    uint8_t* ft = c.buffer(8, "the file time");
+    uint64_t t = 0x01b0000000000000ull + ((uint64_t)r.next() << 20);
+    memcpy(ft, &t, 8);
+    uint8_t* d = c.buffer(4, "the date and time");
+    memset(d, 0xcc, 4);
+    if (!c.args.ecx) c.args = {(uint32_t)ft, (uint32_t)d, (uint32_t)(d + 2), 0, c.stack};
+    else {                                          // (a valid DOS date and time: see __FromDOSDT)
+        uint32_t date = (uint32_t)r.range(0, 119) << 9 | (uint32_t)r.range(1, 12) << 5 | (uint32_t)r.range(1, 28);
+        uint32_t time = (uint32_t)r.range(0, 23) << 11 | (uint32_t)r.range(0, 59) << 5 | (uint32_t)r.range(0, 29);
+        c.args = {date, time, (uint32_t)ft, 0, c.stack};
+    }
+    c.describe = "dos dt";
+}
+
+static void make_from_dos_dt(Rng& r, FuzzCase& c) { c.args.ecx = 1; make_dos_dt(r, c); }
+
+// ---- time: a made-up clock and OS zone, TZ in the environment or not -----------------------------------
+static uint8_t g_tz0[0xa0];                          // 0x45cc80..0x45cd20 as the image starts
+static const char* const k_tz[] = {"PST8PDT", "EST5EDT,M3.2.0/2,M11.1.0", "CET-1CEST,M3.5.0,M10.5.0/3", "GMT0",
+                                   "JST-9", "AEST-10AEDT,M10.1.0,M4.1.0/3", "XYZ+3:30ABC", "EST5EDT,J60,J300",
+                                   "UTC", "NZST-12NZDT,M9.5.0,M4.1.0/3", "A+1B,100,200/1:30:15", ":ABC-5:45:10DEF",
+                                   "LONGERTHANTHIRTYCHARACTERSZONENAME5X", "E5E,M3.5.6/23:59:59,M10.5.6",
+                                   "AA3BB2:30,M3.2.0,M10.1.0", "Q-1:15R-2:45:30,J1,J365", "GMT0", "UTC0DST,M1.5.4,M12.5.4"};
+static void time_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    fuzz_fs_reset(r);
+    fuzz_fs_time(r);
+    fuzz_fs_regions(c);
+    static bool saved = false;
+    if (!saved) { memcpy(g_tz0, (void*)0x45cc80, sizeof g_tz0); saved = true; }
+    memcpy((void*)0x45cc80, g_tz0, sizeof g_tz0);
+    char* env = (char*)c.buffer(80, "the environment", false);
+    char** environ_ = (char**)c.buffer(16, "environ", false);
+    if (r.chance(60)) {
+        sprintf(env, "TZ=%s", k_tz[r.range(0, 17)]);
+        environ_[0] = env;
+        environ_[1] = 0;
+    } else environ_[0] = 0;
+    G(uint32_t, 0x45cc74) = (uint32_t)environ_;
+    if (r.chance(50)) fuzz_original("tzset");
+}
+static int32_t* tm_buffer(Rng& r, FuzzCase& c, const char* name, bool random) {
+    int32_t* tm = (int32_t*)c.buffer(36, name);
+    if (!random) { memset(tm, 0xcc, 36); return tm; }
+    tm[0] = r.range(-100, 200); tm[1] = r.range(-100, 200); tm[2] = r.range(-30, 60);
+    tm[3] = r.range(-5, 40); tm[4] = r.chance(80) ? r.range(0, 11) : r.range(-30, 40);
+    tm[5] = r.chance(80) ? r.range(70, 205) : r.range(-10, 300); tm[6] = r.range(0, 6); tm[7] = r.range(0, 365);
+    tm[8] = r.range(-1, 1);
+    return tm;
+}
+static void make_time(Rng& r, FuzzCase& c) {        // time, __getlocaltime_tm, tzset, __GetNTTimeZoneInfo, __set_tz_cache
+    time_setup(r, c);
+    c.args = {r.chance(30) ? 0 : (uint32_t)tm_buffer(r, c, "the out", false), (uint32_t)r.range(0, 1), 0, 0, c.stack};
+    c.describe = "time";
+}
+static void make_mktime(Rng& r, FuzzCase& c) {       // mktime, __isindst
+    time_setup(r, c);
+    int32_t* tm = tm_buffer(r, c, "the tm", true);
+    int k = r.range(0, 9);
+    if (k < 2) {                                     // around the epoch: 1969-12-31 / 1970-01-01
+        bool dec = r.chance(50);
+        tm[5] = dec ? 69 : 70; tm[4] = dec ? 11 : 0; tm[3] = dec ? 31 : 1; tm[2] = r.chance(50) ? 23 : 0;
+    } else if (k < 6) {                              // in a rule's month, near its end, a real weekday
+        const int32_t* rule = (const int32_t*)(r.chance(50) ? 0x45cc80 : 0x45cca4);
+        tm[4] = rule[4] >= 0 && rule[4] < 12 ? rule[4] : r.range(0, 11);
+        tm[3] = r.range(20, 31);
+        tm[0] = rule[0] + r.range(-1, 1); tm[1] = rule[1] + r.range(-1, 1); tm[2] = rule[2] + r.range(-1, 1);
+        int32_t probe[9];
+        memcpy(probe, tm, 36);
+        probe[8] = 0;
+        fuzz_original("mktime", (uint32_t)probe);   // (for its weekday and day of the year)
+        tm[6] = probe[6]; tm[7] = probe[7];
+        tm[8] = -1;
+    }
+    c.args = {(uint32_t)tm, 0, 0, 0, c.stack};
+    c.describe = "tm";
+}
+static void make_rule(Rng& r, FuzzCase& c) {         // __dst_rule_yday, __dst_rules_inverted
+    time_setup(r, c);
+    c.args = {0x45cc80, r.chance(50) ? 0x45cca4u : 0x45cc80u, (uint32_t)r.range(60, 210), 0, c.stack};
+    c.args.edx = r.chance(50) ? (uint32_t)r.range(60, 210) : c.args.edx;   // (yday takes the year in EDX)
+    c.args.ebx = (uint32_t)r.range(60, 210);
+    c.describe = "rule";
+}
+static void make_time_less(Rng& r, FuzzCase& c) {
+    c.args = {(uint32_t)tm_buffer(r, c, "a", true), (uint32_t)tm_buffer(r, c, "b", true), 0, 0, c.stack};
+    c.describe = "time_less";
+}
+static void make_brktime(Rng& r, FuzzCase& c) {
+    time_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 80000), r.next() % 200000, (uint32_t)r.range(-90000, 90000), (uint32_t)tm_buffer(r, c, "the tm", false), c.stack};
+    c.describe = "brktime";
+}
+static void make_gmtime(Rng& r, FuzzCase& c) {       // _gmtime(t*, tm), gmtime(t*)
+    time_setup(r, c);
+    uint32_t* t = (uint32_t*)c.buffer(4, "the time", false);
+    *t = r.next();
+    c.args = {(uint32_t)t, (uint32_t)tm_buffer(r, c, "the tm", false), 0, 0, c.stack};
+    c.describe = "gmtime";
+}
+static void make_leapyear(Rng& r, FuzzCase& c) {
+    c.args = {r.chance(80) ? (uint32_t)r.range(1500, 2500) : r.next(), 0, 0, 0, c.stack};
+    c.describe = "leap";
+}
+static void make_tz_parse(Rng& r, FuzzCase& c) {     // __tz_parse_num, _name_offset, _rule
+    time_setup(r, c);
+    char* s = (char*)c.buffer(48, "the text", false);
+    const char* src = k_tz[r.range(0, 17)];
+    strcpy(s, src + r.range(0, (int)strlen(src)));
+    uint8_t* a = c.buffer(40, "out 1");
+    uint8_t* b = c.buffer(40, "out 2");
+    memset(a, 0xcc, 40);
+    memset(b, 0xcc, 40);
+    c.args = {(uint32_t)s, (uint32_t)a, (uint32_t)b, 0, c.stack};
+    c.describe = std::string("\"") + s + "\"";
+}
+
 static const FuzzTarget k_targets[] = {
+    {"time", 0, make_time}, {"__getlocaltime_tm", 0, make_time}, {"tzset", 0, make_time},
+    {"__GetNTTimeZoneInfo", 0, make_time}, {"__set_tz_cache", 0, make_time}, {"mktime", 0, make_mktime},
+    {"__isindst", 0, make_mktime}, {"__dst_rule_yday", 0, make_rule}, {"__dst_rules_inverted", 0, make_rule},
+    {"__time_less", 0, make_time_less}, {"__brktime", 0, make_brktime}, {"_gmtime", 0, make_gmtime},
+    {"gmtime", 0, make_gmtime}, {"__leapyear", 0, make_leapyear}, {"__tz_parse_num", 0, make_tz_parse},
+    {"__tz_parse_name_offset", 0, make_tz_parse}, {"__tz_parse_rule", 0, make_tz_parse},
+    {"opendir", 0, make_opendir}, {"__opendir", 0, make_opendir}, {"__opendir_is_dir_path", 0, make_opendir},
+    {"readdir", 0, make_dir_record}, {"closedir", 0, make_dir_record},
+    {"__opendir_find_first", 0, make_find_first}, {"_dos_findfirst", 0, make_find_first},
+    {"_dos_findnext", 0, make_find_t}, {"_dos_findclose", 0, make_find_t},
+    {"__GetNTDirInfo", 0, make_dir_info}, {"__NTFindNextFileWithAttr", 0, make_find_next_attr},
+    {"__MakeDOSDT", 0, make_dos_dt}, {"__FromDOSDT", 0, make_from_dos_dt},
     {"utoa", 0, make_utoa}, {"utoa_451060", 0, make_utoa}, {"itoa_4510aa", 0, make_utoa},
     {"strupr_450d0e", 0, make_one_string}, {"__stpcpy", 0, make_stpcpy}, {"strdup", 0, make_strdup},
     {"strncat", 0, make_strncat}, {"getenv", 0, make_env}, {"__setenvp", 0, make_env}, {"_bprintf", 0, make_bprintf},

@@ -47,12 +47,17 @@ void fuzz_vm_reset();
 void fuzz_vm_regions(FuzzCase& c);
 // the made-up files (fuzz.cpp): the file imports for both sides, from a few files in memory
 struct FuzzFs {
-    struct File { uint8_t used; char name[39]; uint32_t size; uint8_t data[12288]; } files[6];
+    struct File { uint8_t used; char name[39]; uint32_t size, attrs; uint8_t data[12288]; } files[6];
+    struct Find { uint8_t used, next; char pattern[38]; } finds[4];   // FindFirstFileA's handles
     struct Handle { uint8_t used, file, access; uint32_t pos; } handles[12];   // access: 2 read, 1 write
     uint32_t last_error;
     uint32_t calls, trace;      // how many calls came, and a hash of each one's kind and numbers
+    uint16_t local_time[8];     // what GetLocalTime says (a SYSTEMTIME)
+    uint32_t tz_id;             // what GetTimeZoneInformation returns, and fills in
+    uint8_t tzi[0xac];
 };
 void fuzz_fs_reset(Rng& r);
+void fuzz_fs_time(Rng& r);
 void fuzz_fs_regions(FuzzCase& c);
 uint32_t fuzz_fs_std_handle(int n);
 const FuzzFs& fuzz_fs();

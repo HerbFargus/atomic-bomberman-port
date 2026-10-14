@@ -212,7 +212,97 @@ static uint32_t __stdcall fake_GetFileAttributesA(const char* name) {
     if (fs_find(name) < 0) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_FILE_ATTRIBUTES; }
     return FILE_ATTRIBUTE_ARCHIVE;
 }
+// finds: the pattern's last part (after any \ or /) against the names, * and ? (any case; "*.*" is all)
+static bool fs_match(const char* p, const char* n) {
+    if (!strcmp(p, "*.*")) return true;
+    for (;; p++, n++) {
+        if (*p == '*') {
+            for (const char* k = n;; k++) { if (fs_match(p + 1, k)) return true; if (!*k) return false; }
+        }
+        if (!*p) return !*n;
+        if (!*n) return false;
+        if (*p != '?' && tolower((uint8_t)*p) != tolower((uint8_t)*n)) return false;
+    }
+}
+static const uint32_t k_find_handle0 = 0x200;
+static bool fs_find_fill(FuzzFs::Find& f, uint8_t* fd) {
+    for (; f.next < 6; f.next++) {
+        FuzzFs::File& file = g_fs.files[f.next];
+        if (!file.used || !fs_match(f.pattern, file.name)) continue;
+        memset(fd, 0, 0x140);
+        *(uint32_t*)fd = file.attrs;
+        uint64_t t = 0x01bc000000000000ull + (uint64_t)f.next * 864000000000ull * 37 + file.size * 10000000ull;
+        for (int k = 0; k < 3; k++) memcpy(fd + 4 + 8 * k, &t, 8);
+        *(uint32_t*)(fd + 0x20) = file.size;
+        strcpy((char*)fd + 0x2c, file.name);
+        f.next++;
+        return true;
+    }
+    return false;
+}
+static const uint32_t INVALID_HANDLE_VALUE_U = 0xffffffff;
+static uint32_t __stdcall fake_FindFirstFileA(const char* path, uint8_t* fd) {
+    fs_note(6, (uint32_t)strlen(path), 0);
+    const char* base = path;
+    for (const char* q = path; *q; q++) if (*q == '\\' || *q == '/') base = q + 1;
+    int k = 0;
+    while (k < 4 && g_fs.finds[k].used) k++;
+    if (k == 4 || strlen(base) >= sizeof g_fs.finds[0].pattern) { g_fs.last_error = ERROR_NO_MORE_FILES; return INVALID_HANDLE_VALUE_U; }
+    FuzzFs::Find& f = g_fs.finds[k];
+    memset(&f, 0, sizeof f);
+    f.used = 1;
+    strcpy(f.pattern, base);
+    if (!fs_find_fill(f, fd)) { f.used = 0; g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_U; }
+    return k_find_handle0 + 4 * k;
+}
+static int fs_find_handle(uint32_t h) {
+    uint32_t k = (h - k_find_handle0) / 4;
+    return h >= k_find_handle0 && !((h - k_find_handle0) % 4) && k < 4 && g_fs.finds[k].used ? (int)k : -1;
+}
+static int __stdcall fake_FindNextFileA(uint32_t h, uint8_t* fd) {
+    fs_note(7, h, 0);
+    int k = fs_find_handle(h);
+    if (k < 0) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (!fs_find_fill(g_fs.finds[k], fd)) { g_fs.last_error = ERROR_NO_MORE_FILES; return 0; }
+    return 1;
+}
+static int __stdcall fake_FindClose(uint32_t h) {
+    fs_note(8, h, 0);
+    int k = fs_find_handle(h);
+    if (k < 0) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
+    g_fs.finds[k].used = 0;
+    return 1;
+}
 static uint32_t __stdcall fake_GetLastError() { return g_fs.last_error; }
+static void __stdcall fake_GetLocalTime(uint16_t* st) { fs_note(9, 0, 0); memcpy(st, g_fs.local_time, 16); }
+static uint32_t __stdcall fake_GetTimeZoneInformation(uint8_t* tzi) {
+    fs_note(10, 0, 0);
+    memcpy(tzi, g_fs.tzi, 0xac);
+    return g_fs.tz_id;
+}
+// a clock and a zone for the case: any date 1970-2105, any time, an OS zone with names and biases
+void fuzz_fs_time(Rng& r) {
+    uint16_t* t = g_fs.local_time;
+    t[0] = (uint16_t)(r.chance(10) ? r.range(1601, 2200) : r.range(1970, 2105));
+    t[1] = (uint16_t)r.range(1, 12);
+    t[2] = (uint16_t)r.range(0, 6);
+    t[3] = (uint16_t)r.range(1, 28 + (r.chance(30) ? 3 : 0));
+    t[4] = (uint16_t)r.range(0, 23);
+    t[5] = (uint16_t)r.range(0, 59);
+    t[6] = (uint16_t)r.range(0, 59);
+    t[7] = (uint16_t)r.range(0, 999);
+    static const uint32_t ids[] = {0, 1, 2, 2, 2, 0xffffffff};
+    g_fs.tz_id = ids[r.range(0, 5)];
+    memset(g_fs.tzi, 0, sizeof g_fs.tzi);
+    *(int32_t*)g_fs.tzi = r.range(-14, 14) * 60 + (r.chance(20) ? 30 : 0);          // Bias
+    static const char* names[] = {"Pacific Standard Time", "W. Europe Daylight Time", "UTC", " lead", "A  B"};
+    const char* sn = names[r.range(0, 4)];
+    const char* dn = names[r.range(0, 4)];
+    for (int i = 0; sn[i] && i < 31; i++) ((uint16_t*)(g_fs.tzi + 4))[i] = (uint8_t)sn[i];
+    for (int i = 0; dn[i] && i < 31; i++) ((uint16_t*)(g_fs.tzi + 0x58))[i] = (uint8_t)dn[i];
+    *(int32_t*)(g_fs.tzi + 0x54) = r.chance(80) ? 0 : r.range(-60, 60);              // StandardBias
+    *(int32_t*)(g_fs.tzi + 0xa8) = r.chance(80) ? -60 : r.range(-120, 60);           // DaylightBias
+}
 static uint32_t __stdcall fake_GetCurrentProcessId() { return 0x5a3c; }
 static uint32_t __stdcall fake_GetStdHandle(int32_t n) { return n >= -12 && n <= -10 ? k_std_handle[-10 - n] : (uint32_t)-1; }
 static int __stdcall fake_SetStdHandle(int32_t, uint32_t) { return 1; }
@@ -225,6 +315,7 @@ void fuzz_fs_reset(Rng& r) {
         FuzzFs::File& f = g_fs.files[i];
         f.used = 1;
         strcpy(f.name, names[i]);
+        f.attrs = i == 3 ? 0x10 : i == 1 && r.chance(50) ? 0x21 : r.chance(10) ? 0 : 0x20;   // ("c" a directory)
         f.size = r.chance(20) ? 0 : (uint32_t)r.range(1, r.chance(70) ? 300 : (int)sizeof f.data);
         bool text = r.chance(60);
         for (uint32_t k = 0; k < f.size; k++) {
@@ -249,6 +340,12 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!DeleteFileA", (void*)fake_DeleteFileA}, {"!GetFileAttributesA", (void*)fake_GetFileAttributesA},
     {"!GetLastError", (void*)fake_GetLastError}, {"!GetStdHandle", (void*)fake_GetStdHandle},
     {"!SetStdHandle", (void*)fake_SetStdHandle}, {"!GetCurrentProcessId", (void*)fake_GetCurrentProcessId},
+    {"!FindFirstFileA", (void*)fake_FindFirstFileA}, {"!FindNextFileA", (void*)fake_FindNextFileA},
+    {"!FindClose", (void*)fake_FindClose}, {"!GetLocalTime", (void*)fake_GetLocalTime},
+    {"!GetTimeZoneInformation", (void*)fake_GetTimeZoneInformation},
+    // pure conversions: the real ones (the same answers for both sides)
+    {"!FileTimeToLocalFileTime", (void*)FileTimeToLocalFileTime}, {"!LocalFileTimeToFileTime", (void*)LocalFileTimeToFileTime},
+    {"!FileTimeToDosDateTime", (void*)FileTimeToDosDateTime}, {"!DosDateTimeToFileTime", (void*)DosDateTimeToFileTime},
 };
 
 static int caught(EXCEPTION_POINTERS* e);
