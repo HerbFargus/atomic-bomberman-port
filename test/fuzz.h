@@ -41,4 +41,10 @@ struct FuzzTarget {
 };
 const FuzzTarget* fuzz_targets();   // ends with {0}
 
+// the made-up OS memory (fuzz.cpp): VirtualAlloc/VirtualFree for both sides, from one arena
+struct FuzzVm { uint8_t owner[64]; };
+void fuzz_vm_reset();
+void fuzz_vm_regions(FuzzCase& c);
+uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0);
+
 #define G(type, addr) (*(type*)(addr))

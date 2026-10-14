@@ -39,6 +39,59 @@ extern "C" void __cdecl trap_import(int idx) {
     RaiseException(k_trap_code, 0, 0, 0);
 }
 
+// ---- the OS's memory, made up -------------------------------------------------------------------------
+// VirtualAlloc and VirtualFree aren't trapped: both sides get the same answers from a 1 MB arena of
+// 16 KB slots, lowest fit first, zeroed when handed out. The arena and its slot table are a case's
+// regions (fuzz_vm_regions), so they are compared and put back like the rest of its memory.
+static const uint32_t k_vm_slot = 0x4000, k_vm_slots = 64;
+static uint8_t* g_vm_arena;
+static FuzzVm g_vm;
+
+static void* __stdcall fake_VirtualAlloc(void* addr, uint32_t size, uint32_t, uint32_t) {
+    if (addr || !size) return 0;
+    uint32_t n = (size + k_vm_slot - 1) / k_vm_slot;
+    for (uint32_t i = 0; i + n <= k_vm_slots; i++) {
+        uint32_t k = 0;
+        while (k < n && !g_vm.owner[i + k]) k++;
+        if (k < n) { i += k; continue; }
+        for (k = 0; k < n; k++) g_vm.owner[i + k] = (uint8_t)(i + 1);
+        memset(g_vm_arena + i * k_vm_slot, 0, n * k_vm_slot);
+        return g_vm_arena + i * k_vm_slot;
+    }
+    return 0;
+}
+static int __stdcall fake_VirtualFree(void* addr, uint32_t size, uint32_t type) {
+    uint32_t off = (uint32_t)((uint8_t*)addr - g_vm_arena);
+    if (type != MEM_RELEASE || size || off % k_vm_slot || off / k_vm_slot >= k_vm_slots) return 0;
+    uint32_t i = off / k_vm_slot;
+    if (g_vm.owner[i] != i + 1) return 0;
+    for (uint32_t k = i; k < k_vm_slots && g_vm.owner[k] == i + 1; k++) {
+        g_vm.owner[k] = 0;
+        memset(g_vm_arena + k * k_vm_slot, 0xdd, k_vm_slot);
+    }
+    return 1;
+}
+void fuzz_vm_reset() {
+    if (!g_vm_arena) g_vm_arena = (uint8_t*)VirtualAlloc(0, k_vm_slot * k_vm_slots, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    memset(&g_vm, 0, sizeof g_vm);
+    memset(g_vm_arena, 0xdd, k_vm_slot * k_vm_slots);
+}
+void fuzz_vm_regions(FuzzCase& c) {
+    c.regions.push_back({g_vm_arena, k_vm_slot * k_vm_slots});
+    c.region_names.push_back("the heap's memory");
+    c.regions.push_back({&g_vm, sizeof g_vm});
+    c.region_names.push_back("the OS's allocations");
+}
+// an original, called directly (a generator's setup)
+static PortFn* find(const char* name);
+uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) {
+    static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
+    if (trace) fprintf(stderr, "  setup: %s(0x%x, 0x%x, 0x%x, 0x%x)", name, eax, edx, ebx, ecx);
+    uint32_t r = watcall(find(name)->addr, eax, edx, ebx, ecx);
+    if (trace) fprintf(stderr, " = 0x%x\n", r);
+    return r;
+}
+
 static bool map_exe(const char* path) {
     FILE* f = fopen(path, "rb");
     if (!f) { printf("can't open %s\n", path); return false; }
@@ -83,8 +136,25 @@ static bool map_exe(const char* path) {
             sp[5] = 0x50;                                                                   // push eax
             sp[6] = 0xE8; *(int32_t*)(sp + 7) = (int32_t)((uint8_t*)trap_import - (sp + 11)); // call trap_import
             slots->u1.Function = (DWORD)(uintptr_t)sp;
+            const char* bang = strrchr(nm, '!');
+            if (bang && !strcmp(bang, "!VirtualAlloc")) slots->u1.Function = (DWORD)(uintptr_t)fake_VirtualAlloc;
+            if (bang && !strcmp(bang, "!VirtualFree")) slots->u1.Function = (DWORD)(uintptr_t)fake_VirtualFree;
             sp += 16;
         }
+    }
+    // Game functions that are outside effects themselves, trapped at their first byte like an import:
+    // exit (its runtime teardown also unhooks the SEH chain the runs depend on) and printf (stdio isn't
+    // set up here).
+    static const struct { uint32_t addr; const char* name; } k_trapped[] = {{0x44c98b, "exit"}, {0x4528a6, "printf"}};
+    for (const auto& t : k_trapped) {
+        int idx = (int)g_import_names.size();
+        g_import_names.push_back(std::string("the game's ") + t.name);
+        sp[0] = 0xB8; *(int32_t*)(sp + 1) = idx;
+        sp[5] = 0x50;
+        sp[6] = 0xE8; *(int32_t*)(sp + 7) = (int32_t)((uint8_t*)trap_import - (sp + 11));
+        uint8_t* fn = (uint8_t*)t.addr;
+        fn[0] = 0xE9; *(int32_t*)(fn + 1) = (int32_t)(sp - (fn + 5));                    // jmp to the stub
+        sp += 16;
     }
     printf("mapped %s at 0x%x (%u bytes, %zu imports trapped)\n", path, k_base, size, g_import_names.size());
     return true;

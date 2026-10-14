@@ -354,7 +354,222 @@ static void make_vsscanf(Rng& r, FuzzCase& c) {
     c.args.ebx = (uint32_t)va;
 }
 
+// ---- the heap -----------------------------------------------------------------------------------------
+// Each case starts from an empty heap (and empty made-up OS memory), runs up to 120 random calls of the
+// *original* malloc/free/realloc/_expand/_heapshrink to build a heap, then the target call once.
+static std::vector<uint32_t> g_live;
+
+static uint32_t heap_size(Rng& r) {
+    int k = r.range(0, 99);
+    if (k < 60) return (uint32_t)r.range(1, 64);
+    if (k < 85) return (uint32_t)r.range(65, 2000);
+    if (k < 98) return (uint32_t)r.range(2001, 40000);
+    static const uint32_t odd[] = {0, 0xffffffd4, 0xffffffd5, 0xffffffff, 0x7fffffff, 0x200000};
+    return odd[r.range(0, 5)];
+}
+static uint32_t heap_pick(Rng& r, bool remove) {
+    if (g_live.empty() || r.chance(3)) return 0;
+    size_t i = r.next() % g_live.size();
+    uint32_t p = g_live[i];
+    if (remove) { g_live[i] = g_live.back(); g_live.pop_back(); }
+    return p;
+}
+static void heap_setup(Rng& r, FuzzCase& c) {
+    fuzz_vm_reset();
+    G(uint32_t, 0x45cc68) = 0;
+    G(uint32_t, 0x45cc6c) = 0;
+    G(uint32_t, 0x45cc70) = 0;
+    G(uint32_t, 0x4a6068) = 0;
+    G(uint16_t, 0x4a6070) = 0;
+    G(uint32_t, 0x45cd24) = 1;
+    G(uint32_t, 0x45c924) = 0;
+    static const uint32_t blk[] = {0x1000, 0x2001, 0x8000, 0x8000};   // (0x2001: _amblksiz is used even)
+    G(uint32_t, 0x45ca44) = blk[r.range(0, 3)];
+    g_live.clear();
+    // A block that stays, as the game always has some: Watcom's _heapshrink, releasing the only heap
+    // while it's malloc's rover, leaves the rover on it (it falls back to the list head -- the same heap),
+    // and the next malloc reads the freed region.
+    fuzz_original("malloc", (uint32_t)r.range(1, 64));
+    for (int ops = r.range(0, 120); ops > 0; ops--) {
+        int k = r.range(0, 99);
+        if (k < 55) {
+            uint32_t p = fuzz_original("malloc", heap_size(r));
+            if (p) g_live.push_back(p);
+        } else if (k < 85) {
+            fuzz_original("free", heap_pick(r, true));
+        } else if (k < 95) {
+            uint32_t p = heap_pick(r, true);
+            uint32_t size = heap_size(r) & 0xffff;
+            uint32_t q = fuzz_original("realloc", p, size);
+            if (q) g_live.push_back(q); else if (p && size) g_live.push_back(p);   // (size 0 freed it)
+        } else if (k < 98) {
+            uint32_t p = heap_pick(r, false);
+            if (p) fuzz_original("_expand", p, heap_size(r) & 0xffff);
+        } else fuzz_original("_heapshrink");
+    }
+    fuzz_vm_regions(c);
+    c.args.stack = c.stack;
+}
+static void make_malloc(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = heap_size(r);
+    c.describe = "malloc(" + std::to_string(c.args.eax) + ") with " + std::to_string(g_live.size()) + " blocks";
+}
+static void make_free(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = heap_pick(r, false);
+    c.describe = "free, " + std::to_string(g_live.size()) + " blocks";
+}
+static void make_realloc(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = heap_pick(r, false);
+    c.args.edx = heap_size(r);
+    c.describe = "realloc(" + std::to_string(c.args.edx) + "), " + std::to_string(g_live.size()) + " blocks";
+}
+static void make_calloc(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = r.chance(5) ? r.next() : (uint32_t)r.range(0, 20);
+    c.args.edx = r.chance(5) ? r.next() : (uint32_t)r.range(0, 300);
+    c.describe = "calloc(" + std::to_string(c.args.eax) + ", " + std::to_string(c.args.edx) + ")";
+}
+static void make_msize(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = heap_pick(r, false);
+    if (!c.args.eax) c.args.eax = fuzz_original("malloc", 10);
+    c.describe = "_msize";
+}
+static void make_expand(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = heap_pick(r, false);
+    if (!c.args.eax) c.args.eax = fuzz_original("malloc", heap_size(r) & 0xfff);
+    c.args.edx = heap_size(r);
+    c.describe = "_expand(" + std::to_string(c.args.edx) + "), " + std::to_string(g_live.size()) + " blocks";
+}
+static void make_heapshrink(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.describe = "_heapshrink, " + std::to_string(g_live.size()) + " blocks";
+}
+static void make_heapenable(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args.eax = r.chance(80) ? (uint32_t)r.range(0, 1) : r.next();
+    c.describe = "_heapenable";
+}
+
+// ---- memory.c: blocks with a size header, a running total, procs and an error callback ---------------
+// On top of a random heap: up to 40 mem_malloc'd blocks (originals), the total sometimes knocked off so
+// the "went negative" check fires (it prints and exits: the original reaches an import, skipped).
+static std::vector<uint32_t> g_mlive;
+static uint32_t g_file;
+
+static void mem_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    char* file = (char*)c.buffer(16, "the file name", false);
+    strcpy(file, "bm.c");
+    g_file = (uint32_t)file;
+    G(uint32_t, 0x45bd5c) = r.chance(80) ? 0x418225 : 0;    // the print callback (default, or none)
+    G(uint32_t, 0x45bd60) = 0;
+    G(uint32_t, 0x45bd64) = 0x41831f;
+    G(uint32_t, 0x45bd68) = 0x418347;
+    G(uint32_t, 0x45bd6c) = 0x418373;
+    g_mlive.clear();
+    g_mlive.push_back(fuzz_original("mem_malloc", (uint32_t)r.range(1, 100), g_file, 1));   // always one
+    for (int ops = r.range(0, 40); ops > 0; ops--) {
+        if (!g_mlive.empty() && r.chance(30)) {
+            size_t i = r.next() % g_mlive.size();
+            fuzz_original("mem_free", g_mlive[i], g_file, 7);
+            g_mlive[i] = g_mlive.back();
+            g_mlive.pop_back();
+        } else g_mlive.push_back(fuzz_original("mem_malloc", heap_size(r) & 0x3fff, g_file, (uint32_t)r.range(1, 900)));
+    }
+    if (r.chance(10)) G(uint32_t, 0x45bd60) = r.next() % 2 ? r.next() : 0;
+}
+static uint32_t mem_pick(Rng& r) { return g_mlive.empty() ? 0 : g_mlive[r.next() % g_mlive.size()]; }
+static uint32_t mem_size(Rng& r) { return r.chance(3) ? r.next() : heap_size(r) & 0x7fff; }
+
+static void make_mem_malloc(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {mem_size(r), g_file, (uint32_t)r.range(0, 999), 0, c.stack};
+    c.describe = "mem_malloc(" + std::to_string(c.args.eax) + ")";
+}
+static void make_mem_internal_malloc(Rng& r, FuzzCase& c) {
+    make_mem_malloc(r, c);
+    c.describe = "mem_internal_malloc(" + std::to_string(c.args.eax) + ")";
+}
+static void make_mem_calloc(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {r.chance(5) ? r.next() : (uint32_t)r.range(0, 30), r.chance(5) ? r.next() : (uint32_t)r.range(0, 300),
+              g_file, (uint32_t)r.range(0, 999), c.stack};
+    c.describe = "mem_calloc(" + std::to_string(c.args.eax) + ", " + std::to_string(c.args.edx) + ")";
+}
+static void make_mem_realloc(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {mem_pick(r), mem_size(r), g_file, (uint32_t)r.range(0, 999), c.stack};
+    c.describe = "mem_realloc(" + std::to_string(c.args.edx) + ")";
+}
+static void make_mem_free(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {r.chance(5) ? 0 : mem_pick(r), g_file, (uint32_t)r.range(0, 999), 0, c.stack};
+    c.describe = "mem_free";
+}
+static void make_mem_strdup(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    char* s = (char*)c.buffer(300, "the string", false);
+    rand_string(r, s, r.range(0, 250));
+    c.args = {(uint32_t)s, g_file, (uint32_t)r.range(0, 999), 0, c.stack};
+    c.describe = "mem_strdup";
+}
+static void make_mem_check_total(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {r.chance(30) ? (uint32_t)r.range(-3, 3) : r.chance(50) ? r.next() : (uint32_t)r.range(-5, 100000), 0, 0, 0, c.stack};
+    c.describe = "mem_check_total";
+}
+static void make_mem_any(Rng& r, FuzzCase& c) {      // the setters, the getter, the stubs, the default procs
+    mem_setup(r, c);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "registers";
+}
+static void make_mem_default_malloc(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    c.args = {mem_size(r), 0, 0, 0, c.stack};
+    c.describe = "mem_default_malloc(" + std::to_string(c.args.eax) + ")";
+}
+static void make_mem_default_realloc(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    uint32_t p = mem_pick(r);
+    c.args = {p ? p - 4 : 0, mem_size(r), 0, 0, c.stack};
+    c.describe = "mem_default_realloc(" + std::to_string(c.args.edx) + ")";
+}
+static void make_mem_default_free(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    uint32_t p = mem_pick(r);
+    c.args = {p ? p - 4 : 0, 0, 0, 0, c.stack};
+    c.describe = "mem_default_free";
+}
+static void make_mem_print_error(Rng& r, FuzzCase& c) {
+    mem_setup(r, c);
+    G(uint32_t, 0x45bd5c) = 0;                       // (with the callback it prints: an import)
+    char* f = (char*)c.buffer(64, "the format", false);
+    strcpy(f, r.chance(50) ? "%s: %d\n" : "plain");
+    c.stack[0] = (uint32_t)f;
+    c.stack[1] = g_file;
+    c.stack[2] = r.next();
+    c.args.stack = c.stack;
+    c.describe = "mem_print_error";
+}
+
 static const FuzzTarget k_targets[] = {
+    {"mem_malloc", 0, make_mem_malloc}, {"mem_internal_malloc", 0, make_mem_internal_malloc},
+    {"mem_calloc", 0, make_mem_calloc}, {"mem_realloc", 0, make_mem_realloc}, {"mem_free", 0, make_mem_free},
+    {"mem_strdup", 0, make_mem_strdup}, {"mem_check_total", 0, make_mem_check_total},
+    {"mem_get_total", 0, make_mem_any}, {"mem_set_procs", 0, make_mem_any},
+    {"mem_set_print_error_func", 0, make_mem_any}, {"mem_stub_41848b", 0, make_mem_any},
+    {"mem_stub_4184a6", 0, make_mem_any}, {"mem_stub_4184bb", 0, make_mem_any},
+    {"mem_stub_418735", 0, make_mem_any}, {"mem_stub_418756", 0, make_mem_any},
+    {"mem_default_malloc", 0, make_mem_default_malloc}, {"mem_default_realloc", 0, make_mem_default_realloc},
+    {"mem_default_free", 0, make_mem_default_free}, {"mem_print_error", 0, make_mem_print_error},
+    {"malloc", 0, make_malloc}, {"free", 0, make_free}, {"realloc", 0, make_realloc},
+    {"calloc", 0, make_calloc}, {"_msize", 0, make_msize}, {"_expand", 0, make_expand},
+    {"_heapshrink", 0, make_heapshrink}, {"_heapenable", 0, make_heapenable},
     {"sscanf", 0, make_sscanf}, {"vsscanf", 0, make_vsscanf},
     {"sprintf", 0, make_sprintf}, {"vsprintf", 0, make_vsprintf},
     {"abs", 0, make_int}, {"atoi", 0, make_atoi}, {"itoa", 0, make_itoa},

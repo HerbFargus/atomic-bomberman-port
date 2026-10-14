@@ -3,7 +3,7 @@
 Goal: every function of `BM95.EXE` rewritten in C++, checked against the original, until none of the
 original code runs. The result is a standalone engine that loads the user's own game files and builds
 natively for Windows and Linux. This is the same route viper-racing-port took (its M3).
-Status: **2.0 done** (2026-10-14); 2.1 next. Decisions below.
+Status: **2.0 done** (2026-10-14); **2.1 runtime + memory in progress** (2.1a-c done). Decisions below.
 
 ## What there is to rewrite
 
@@ -87,3 +87,31 @@ done, a Linux build only waits on the game code itself.
 How a rewrite goes in: write it in `hook/rw_<module>.cpp` with an adapter and `PORT_FN(...)`; add an input
 generator to `test/fuzz_targets.cpp` if it's pure; then fuzz it, shadow it in a replay, and replay every
 recorded session in `new` mode.
+
+## Stage 2.1, the runtime and memory (in progress)
+
+| Step | Rewrites | Checked |
+|---|---|---|
+| 2.1a strings, memory, conversion | `hook/rw_crt.cpp`: 24 clib functions incl. Watcom's own qsort | fuzz IDENTICAL; both sessions; ~730k shadow checks, 0 differences |
+| 2.1b printf, scanf | `hook/rw_printf.cpp` (sprintf, vsprintf), `hook/rw_scanf.cpp` (sscanf, vsscanf) | 1M / 300k fuzz cases each; `fuzz.exe -probe` / `-sprobe` show both sides; 113k sprintf shadow checks |
+| 2.1c heap, memory.c | `hook/rw_heap.cpp`: Watcom's mini-heap allocator (malloc free realloc calloc _msize _expand _heapshrink _heapenable); `hook/rw_memory.cpp`: the 21 `mem_*` functions | 100k fuzz cases per heap function on randomly built heaps; both sessions with every allocation through the rewrite; the whole heap shadowed |
+
+What the runtime turned out to be:
+
+- **No floating point in printf or scanf.** BM95 was linked without it: `%e %f %g` end the program with
+  "Floating point support not loaded" (the rewrites call the same stub). `%hf` is Watcom's 16.16 fixed
+  point and is handled in the formatter itself.
+- **The heap is Watcom's mini heaps** (VirtualAlloc'd regions in address order, address-ordered free
+  lists, a rover, coalescing on free). The rewrite keeps every header and link in the game's memory, so
+  the same calls leave the same heap, block for block. One original bug kept: `_heapshrink` releasing the
+  only heap while it is malloc's rover leaves the rover on the freed region (the game always holds
+  blocks, so it can't happen there).
+
+Tooling added on the way:
+
+- The fuzz harness hands both sides the same made-up `VirtualAlloc`/`VirtualFree` (a 1 MB arena), and
+  traps the game's own `exit` and `printf` like imports (exit's teardown unhooks the harness's SEH chain).
+- The shadow check replays the OS to the rewrite: the original's `VirtualAlloc` calls are recorded and
+  handed to the rewrite (new regions zeroed again, then compared), its `VirtualFree`s deferred until the
+  check is over. Footprints are saved whole (up to 96 MB: the heap reaches ~11 MB in a match).
+- GNW's own allocators (`gnw_my_malloc`, memchk) and the modules' allocator thunks move to 2.2.
