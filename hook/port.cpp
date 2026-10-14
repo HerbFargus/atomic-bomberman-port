@@ -1,0 +1,156 @@
+// bmport -- the per-function switch (port.h): installing each rewrite in its mode, and the shadow check.
+#define _CRT_SECURE_NO_WARNINGS
+#include "bmport.h"
+#include "game_api.h"
+#include "port.h"
+#include <stdio.h>
+#include <string.h>
+
+static PortFn* g_fns;
+void port_register(PortFn* f) { f->next = g_fns; g_fns = f; }
+
+// ---- naming addresses for reports ------------------------------------------------------------------
+struct NamedGlobal { uint32_t addr; const char* name; };
+static const NamedGlobal k_globals[] = {
+#include "game_globals.inc"
+};
+static void name_of(uint32_t a, char* out, size_t n) {
+    const NamedGlobal* best = 0;
+    for (const NamedGlobal& g : k_globals) if (g.addr <= a) best = &g; else break;
+    if (best && a - best->addr < 0x10000) _snprintf(out, n, "%s+0x%x (0x%x)", best->name, a - best->addr, a);
+    else _snprintf(out, n, "0x%x", a);
+    out[n - 1] = 0;
+}
+
+// ---- the shadow check -------------------------------------------------------------------------------
+static const uint32_t k_static_lo = 0x458000, k_static_hi = 0x4a6200;   // DGROUP's data and .bss
+static const uint32_t k_static_n = k_static_hi - k_static_lo;
+static uint8_t* g_before;              // the static data before the call
+static uint8_t* g_after;               // after the original
+static int g_depth;
+static const int k_max_regions = 16;
+
+static uint32_t call_original(PortFn* f, const WatcomArgs& a) {
+    if (f->pops)
+        return watcall_stack((uint32_t)f->trampoline, f->pops / 4, a.stack, a.eax, a.edx, a.ebx, a.ecx);
+    return watcall((uint32_t)f->trampoline, a.eax, a.edx, a.ebx, a.ecx);
+}
+
+static void report(PortFn* f, const char* what) {
+    f->mismatches++;
+    if (f->mismatches <= 5)
+        logf("port: %s DIFFERS from the original (call %llu): %s", f->name, f->calls, what);
+    else if (f->mismatches == 6)
+        logf("port: %s: more differences; the count is in the summary at exit", f->name);
+}
+
+extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
+    f->calls++;
+    if (g_depth || (f->every > 1 && f->calls % f->every)) return call_original(f, a);
+    g_depth++;
+    f->checked++;
+
+    // the footprint: the function's own, and the random generator's state (the runtime keeps it in
+    // thread data, outside the static data)
+    PortRegion regions[k_max_regions + 1];
+    int nr = f->footprint ? f->footprint(a, regions, k_max_regions) : 0;
+    regions[nr].p = (void*)game::__get_rand_state(0);
+    regions[nr].n = regions[nr].p ? 4 : 0;
+    nr++;
+    uint8_t region_before[k_max_regions + 1][64], region_after[k_max_regions + 1][64];
+    for (int i = 0; i < nr; i++) {
+        if (regions[i].n > 64) regions[i].n = 64;
+        if (regions[i].p) memcpy(region_before[i], regions[i].p, regions[i].n);
+    }
+    memcpy(g_before, (void*)k_static_lo, k_static_n);
+
+    uint32_t r_orig = call_original(f, a);
+    memcpy(g_after, (void*)k_static_lo, k_static_n);
+    for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(region_after[i], regions[i].p, regions[i].n);
+
+    memcpy((void*)k_static_lo, g_before, k_static_n);
+    for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(regions[i].p, region_before[i], regions[i].n);
+
+    uint32_t r_new = f->impl(a);
+
+    char msg[256], where[96];
+    if (!(f->flags & PORT_VOID) && r_new != r_orig) {
+        _snprintf(msg, sizeof msg, "returned 0x%x, the original 0x%x", r_new, r_orig);
+        report(f, msg);
+    }
+    const uint8_t* now = (const uint8_t*)k_static_lo;
+    if (memcmp(now, g_after, k_static_n)) {
+        uint32_t first = 0, count = 0;
+        for (uint32_t i = 0; i < k_static_n; i++)
+            if (now[i] != g_after[i]) { if (!count) first = i; count++; }
+        name_of(k_static_lo + first, where, sizeof where);
+        _snprintf(msg, sizeof msg, "%u static byte(s) differ, the first at %s: 0x%02x, the original 0x%02x",
+                  count, where, now[first], g_after[first]);
+        report(f, msg);
+    }
+    for (int i = 0; i < nr; i++) {
+        if (!regions[i].p || !memcmp(regions[i].p, region_after[i], regions[i].n)) continue;
+        uint32_t k = 0;
+        while (((uint8_t*)regions[i].p)[k] == region_after[i][k]) k++;
+        _snprintf(msg, sizeof msg, "%s %d (%p) differs at +%u: 0x%02x, the original 0x%02x",
+                  i == nr - 1 ? "the random state" : "footprint region", i, regions[i].p, k,
+                  ((uint8_t*)regions[i].p)[k], region_after[i][k]);
+        report(f, msg);
+    }
+    // the game carries on as the original left it
+    memcpy((void*)k_static_lo, g_after, k_static_n);
+    for (int i = 0; i < nr; i++) if (regions[i].p) memcpy(regions[i].p, region_after[i], regions[i].n);
+    g_depth--;
+    return r_orig;
+}
+
+// ---- installing ------------------------------------------------------------------------------------
+static void* make_trampoline(PortFn* f) {
+    uint8_t* t = (uint8_t*)VirtualAlloc(0, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) return 0;
+    memcpy(t, f->prologue, f->prologue_len);
+    uint8_t* j = t + f->prologue_len;
+    j[0] = 0xE9;
+    *(int32_t*)(j + 1) = (int32_t)((f->addr + f->prologue_len) - (uint32_t)(j + 5));
+    FlushInstructionCache(GetCurrentProcess(), t, 64);
+    return t;
+}
+
+void port_install_all() {
+    char def[32];
+    ini_str("port", "default", "new", def, sizeof def);
+    int every_default = ini_int("port", "shadow_every", 1);
+    int counts[3] = {0, 0, 0};
+    for (PortFn* f = g_fns; f; f = f->next) {
+        char mode[32], key[96];
+        ini_str("port", f->name, def, mode, sizeof mode);
+        f->mode = !_stricmp(mode, "original") ? 0 : !_stricmp(mode, "shadow") ? 2 : 1;
+        if (f->mode == 2 && (f->flags & PORT_NO_SHADOW)) {
+            logf("port: %s can't be shadowed (outside effects): new instead", f->name);
+            f->mode = 1;
+        }
+        _snprintf(key, sizeof key, "%s_every", f->name);
+        f->every = (uint32_t)ini_int("port", key, every_default);
+        if (f->prologue_len < 5) { logf("port: %s: fewer than 5 prologue bytes, not installed", f->name); continue; }
+        if (f->mode == 2) {
+            if (!g_before) {
+                g_before = (uint8_t*)VirtualAlloc(0, k_static_n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                g_after = (uint8_t*)VirtualAlloc(0, k_static_n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            }
+            f->trampoline = make_trampoline(f);
+            if (!f->trampoline || !g_before || !g_after) { logf("port: %s: no memory for the shadow check", f->name); continue; }
+            if (!jmp_hook(f->addr, f->prologue, f->prologue_len, f->thunk_shadow, f->name)) continue;
+        } else if (f->mode == 1) {
+            if (!jmp_hook(f->addr, f->prologue, f->prologue_len, f->thunk_new, f->name)) continue;
+        }
+        counts[f->mode]++;
+    }
+    logf("port: %d rewrite(s) new, %d shadowed, %d original", counts[1], counts[2], counts[0]);
+}
+
+void port_report() {
+    for (PortFn* f = g_fns; f; f = f->next)
+        if (f->mode == 2)
+            logf("port: %s (shadow): %llu calls, %llu checked, %llu %s", f->name, f->calls, f->checked,
+                 f->mismatches, f->mismatches ? "DIFFERENT" : "different");
+}

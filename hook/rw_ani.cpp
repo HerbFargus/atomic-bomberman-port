@@ -1,10 +1,11 @@
 // bmport -- rewrites from ani.c (the .ANI sprite frames and sequences).
 //
-// The first rewrite through the generated machinery (watcom.h, game_api.h): it takes four register
-// arguments and one on the stack, and its error path calls back into original code.
+// ani_frame_info was the first rewrite through the generated machinery (watcom.h, game_api.h): four
+// register arguments and one on the stack, and an error path that calls back into original code.
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
 #include "game_api.h"
+#include "port.h"
 
 // The loaded frames: 12-byte records, 0x461b6c -> AniFrame[ani_frame_count (0x461b68)].
 #pragma pack(push, 1)
@@ -48,10 +49,12 @@ static uint32_t ani_frame_info(int frameno, int* edx_out, int* ebx_out, int* ecx
 static uint32_t __cdecl ani_frame_info_in(const WatcomArgs& a) {
     return ani_frame_info((int)a.eax, (int*)a.edx, (int*)a.ebx, (int*)a.ecx, (int*)a.stack[0]);
 }
-WATCOM_ENTRY(ani_frame_info_thunk, ani_frame_info_in, 4)
-
-void rw_ani_install() {
-    // push esi; push edi; push ebp; mov ebp,esp; sub esp,0xdc
-    static const uint8_t prologue[] = {0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0xdc, 0, 0, 0};
-    jmp_hook(game::ani_frame_info_addr, prologue, sizeof prologue, (void*)ani_frame_info_thunk, "ani_frame_info");
+// what it writes outside the static data: its four out-pointers
+static int ani_frame_info_fp(const WatcomArgs& a, PortRegion* r, int max) {
+    void* p[4] = {(void*)a.edx, (void*)a.ebx, (void*)a.ecx, (void*)a.stack[0]};
+    int n = 0;
+    for (void* q : p) if (q && n < max) r[n++] = {q, 4};
+    return n;
 }
+PORT_FN(ani_frame_info, ani_frame_info_in, 4, ani_frame_info_fp, 0,
+        0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0xdc, 0, 0, 0)   // push esi; push edi; push ebp; mov ebp,esp; sub esp,0xdc

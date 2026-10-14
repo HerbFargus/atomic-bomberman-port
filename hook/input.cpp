@@ -24,6 +24,7 @@
 #include <string.h>
 #include "SDL.h"
 #include "game_api.h"
+#include "port.h"
 
 // ---- the mouse -----------------------------------------------------------------------------------
 #define mouse_x       G(int, 0x49d7cc)
@@ -313,7 +314,7 @@ static const BYTE k_dik[K_COUNT] = {DIK_UP, DIK_DOWN, DIK_LEFT, DIK_RIGHT, DIK_R
 
 // The menu-key routine, rewritten: the next queued key if any (a 10-entry queue at 0x460174, count at
 // 0x46019c), else a joystick poll (kept: it updates the pads' previous states) and GNW's get_input.
-static int __cdecl menu_key() {
+static int menu_key() {
     int* queue = (int*)0x460174;
     int& queued = G(int, 0x46019c);
     if (queued > 0) {
@@ -322,21 +323,14 @@ static int __cdecl menu_key() {
         queued--;
         return k;
     }
-    game::joy_poll();                                           // kept: updates the pads' previous states
+    game::joy_poll();
     return (int)game::gnw_get_input(0);
 }
+static uint32_t __cdecl menu_key_in(const WatcomArgs&) { return (uint32_t)menu_key(); }
+// no arguments; it pumps messages and runs the tickers (the arena frame), so it can't run twice to shadow
+PORT_FN(menu_get_key, menu_key_in, 0, 0, PORT_NO_SHADOW,
+        0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x24, 0, 0, 0)   // push ebx..ebp; mov ebp,esp; sub esp,0x24
 
-// Watcom: no arguments, the key in EAX, every other register kept.
-static __declspec(naked) void menu_key_thunk() {
-    __asm {
-        push ecx
-        push edx
-        call menu_key
-        pop edx
-        pop ecx
-        ret
-    }
-}
 static bool g_held[K_COUNT];                                    // what we have reported pressed
 static DWORD g_inject_seq = 0x40000000;
 
@@ -391,7 +385,4 @@ void input_init() {
                iat_patch("user32.dll", "SetCursor", (void*)my_SetCursor);
     logf("input: joysticks %s, cursor calls %s", ok ? "redirected to SDL2 gamepads" : "NOT redirected",
          cur ? "redirected" : "NOT redirected");
-    // push ebx; push ecx; push edx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0x24
-    static const uint8_t menu_key_prologue[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x24, 0, 0, 0};
-    jmp_hook(game::menu_get_key_addr, menu_key_prologue, sizeof menu_key_prologue, (void*)menu_key_thunk, "the menu-key routine");
 }

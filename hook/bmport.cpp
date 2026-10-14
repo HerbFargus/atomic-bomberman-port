@@ -23,6 +23,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
 #include "game_api.h"
+#include "port.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -83,28 +84,6 @@ void* iat_patch_ordinal(const char* dll, int ordinal, void* replacement) {
 
 // ---- the game ------------------------------------------------------------------------------------
 static const uint32_t k_timestamp = 0x33c6e80c;           // BM95.EXE, Atomic Bomberman (USA) 1.0
-
-#define arena_w     G(int, 0x4648ac)                       // grid columns (also the row stride)
-#define arena_h     G(int, 0x4648b4)                       // grid rows
-#define arena_cells G(int*, 0x46222c)                      // arena_w * arena_h cells, row-major
-
-static volatile LONG g_calls, g_off_grid;
-
-// The arena cell lookup, rewritten.
-static int __cdecl map_cell(int x, int y) {
-    LONG n = InterlockedIncrement(&g_calls);
-    if (n == 1) logf("first call to the new cell lookup: (%d,%d) on a %dx%d grid", x, y, arena_w, arena_h);
-    if ((n & 0xfffff) == 0) logf("%ld cell lookups so far (%ld off the grid)", n, g_off_grid);
-    if (x < 0 || x >= arena_w || y < 0 || y >= arena_h) {
-        InterlockedIncrement(&g_off_grid);
-        return 1;
-    }
-    return arena_cells[y * arena_w + x];
-}
-
-// Entered from the game through a generated-style thunk (watcom.h): x in EAX, y in EDX.
-static uint32_t __cdecl map_cell_in(const WatcomArgs& a) { return (uint32_t)map_cell((int)a.eax, (int)a.edx); }
-WATCOM_ENTRY(map_cell_thunk, map_cell_in, 0)
 
 // ---- frame pacing --------------------------------------------------------------------------------
 // The game never limits its frame rate: on a modern PC it runs at ~800 fps and spins a core. It is a
@@ -263,9 +242,6 @@ static void install() {
         return;
     }
     logf("host is BM95.EXE 1.0 (timestamp %08x)", k_timestamp);
-    // push ebx; push ecx; push esi; push edi; push ebp; mov ebp,esp; sub esp,0xc
-    static const uint8_t cell_prologue[] = {0x53, 0x51, 0x56, 0x57, 0x55, 0x89, 0xe5, 0x81, 0xec, 0x0c, 0, 0, 0};
-    jmp_hook(game::map_cell_addr, cell_prologue, sizeof cell_prologue, (void*)map_cell_thunk, "the arena cell lookup");
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
     char dir[MAX_PATH];
@@ -276,7 +252,7 @@ static void install() {
     display_init();
     input_init();
     audio_init();
-    rw_ani_install();
+    port_install_all();
     net_init();
     jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
 }
@@ -296,8 +272,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
         session_exit();
+        port_report();
         logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
-             g_calls, g_off_grid, g_frames);
+             rw_map_cell_calls(), rw_map_cell_off_grid(), g_frames);
         if (g_log) fclose(g_log);
     }
     return TRUE;
