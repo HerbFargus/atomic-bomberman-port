@@ -7,5 +7,6 @@ if not exist "%~dp0build" mkdir "%~dp0build"
 set NASM=%LOCALAPPDATA%\bin\NASM\nasm.exe
 if not exist "%NASM%" set NASM=nasm
 "%NASM%" -f win32 -o "%~dp0build\x87_math.obj" "%~dp0..\hook\x87_math.asm" || exit /b 1
+"%NASM%" -f win32 -o "%~dp0build\gnw_asm.obj" "%~dp0..\hook\gnw_asm.asm" || exit /b 1
 "%NASM%" -f win32 -o "%~dp0build\x87shim.obj" "%~dp0x87shim.asm" || exit /b 1
-cl /nologo /O2 /arch:IA32 /MT /W3 /EHa /std:c++17 /DBMPORT_FUZZ "%~dp0fuzz.cpp" "%~dp0fuzz_targets.cpp" "%~dp0fuzz_stubs.cpp" "%~dp0..\hook\rw_*.cpp" "%~dp0build\x87_math.obj" "%~dp0build\x87shim.obj" /Fo"%~dp0build\\" /link /OUT:"%~dp0build\fuzz.exe" /MACHINE:X86 /BASE:0x30000000 /FIXED /DYNAMICBASE:NO kernel32.lib user32.lib || exit /b 1
+cl /nologo /O2 /arch:IA32 /MT /W3 /EHa /std:c++17 /DBMPORT_FUZZ "%~dp0fuzz.cpp" "%~dp0fuzz_targets.cpp" "%~dp0fuzz_stubs.cpp" "%~dp0..\hook\rw_*.cpp" "%~dp0build\x87_math.obj" "%~dp0build\gnw_asm.obj" "%~dp0build\x87shim.obj" /Fo"%~dp0build\\" /link /OUT:"%~dp0build\fuzz.exe" /MACHINE:X86 /BASE:0x30000000 /FIXED /DYNAMICBASE:NO kernel32.lib user32.lib || exit /b 1

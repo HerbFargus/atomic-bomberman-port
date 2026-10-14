@@ -80,5 +80,7 @@ uint32_t fuzz_fs_std_handle(int n);
 const FuzzFs& fuzz_fs();
 uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0);
 uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
+// a setup call to an original by address (one with no rewrite yet)
+uint32_t fuzz_original_at(uint32_t addr, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0, const char* name = "(by address)");
 
 #define G(type, addr) (*(type*)(addr))

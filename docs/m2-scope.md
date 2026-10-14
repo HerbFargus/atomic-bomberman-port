@@ -89,6 +89,18 @@ recorder, assoc saving, the other video modes, many `db_*` variants). Decisions:
 | 2.2c text, input, time | fonts (`text_*`), mouse and keyboard logic (the five layouts' maps), the input queue, tickers, pause, screen dump, `get_time`, the VCR's reachable half, timed messages |
 | 2.2d windows | the window manager (`win_init`, `window_*`, `win_refresh`, clipping, dragging), buttons, the reachable dialogs and menus, debug output |
 
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.2a pixels, colour (2026-10-14) | `hook/rw_gnw_draw.cpp` (lines, boxes, fills, texture tiling, lighten/swap, the blit wrappers, the rect lists, MMX on/off), `hook/rw_gnw_color.cpp` (palette load, system palette, intensity and blend tables, the inverse-table search); `hook/gnw_asm.asm` from `tools/gnw_asm.spec` (the MMX blits, the CPUID probe, the two x87 colour functions) | 20k fuzz cases per function (the table builds capped), planted bugs caught; both sessions, every 2.2a C++ rewrite shadowed (0 differences) |
+
+Found on the way (kept, as the original does them): the transparent blit's non-MMX path doesn't check for a
+height of 0 and runs off the buffers; the MMX probe's CPUID changes EBX unsaved, and `mmx_set_enabled` keeps
+its argument in EBX, so its first call stores CPUID's EBX (never 0) as the MMX flag. Tooling: `x87asm.py`
+refuses a range that doesn't end on a `ret`/`jmp` (functions.csv's ends can be one short), the fuzz pins
+itself to one core (CPUID's APIC ID), and `fuzz_original_at` calls an original that has no rewrite yet.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

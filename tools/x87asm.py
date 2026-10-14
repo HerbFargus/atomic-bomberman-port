@@ -87,6 +87,12 @@ for s, e in ranges:
         insns.append((i.address, bytes(i.bytes), kind, nasm_text(i), target, i.mnemonic))
         a += i.size
 
+# a range must end on a way out (ret, jmp) or run into the next range: else the end was cut short
+for s_, e_ in ranges:
+    last = [ins for ins in insns if s_ <= ins[0] < e_]
+    if last and not (last[-1][5] in ('ret', 'jmp', 'int3') or any(rs == e_ for rs, re_ in ranges)):
+        raise SystemExit('range %x-%x ends on %x %s: not a ret or jmp (cut short?)' % (s_, e_, last[-1][0], last[-1][3]))
+
 # jump tables: their entries are targets too, and the code reading them is pointed at the copy
 table_targets = {}
 for ta, n in tables:

@@ -1789,7 +1789,373 @@ static void make_fmt_inf_nan(Rng& r, FuzzCase& c) {     // (v on the stack, out)
     c.describe = t;
 }
 
+// ---- GNW 2.2a: drawing, the blits, colour -------------------------------------------------------------
+// The platform layer (2.8) stays out of the fuzz: its entries return at once (both sides call them)
+static void gnw_stub_platform() {
+    static const uint32_t k_platform[] = {0x443608 /* gnw_dd_set_palette */, 0x44372c /* gnw_dd_get_palette */};
+    for (uint32_t a : k_platform) *(uint8_t*)a = 0xc3;    // (the image is mapped writable)
+}
+struct Canvas { uint8_t* p; int32_t w, h, pitch; };
+static Canvas gnw_canvas(Rng& r, FuzzCase& c) {
+    Canvas k;
+    k.w = r.range(1, 64);
+    k.h = r.range(1, 48);
+    k.pitch = k.w + (r.chance(50) ? 0 : r.range(1, 16));
+    k.p = c.buffer((uint32_t)(k.pitch * k.h + 8), "the pixels");
+    for (int i = 0; i < k.pitch * k.h + 8; i++) k.p[i] = (uint8_t)(r.chance(70) ? r.range(0, 3) : r.next());
+    return k;
+}
+static uint32_t gnw_color(Rng& r) { return r.chance(85) ? (uint32_t)r.range(0, 255) : r.next(); }
+static void make_draw_line(Rng& r, FuzzCase& c) {      // (buf, pitch, x0, y0; x1, y1, colour[, colour 2])
+    Canvas k = gnw_canvas(r, c);
+    int32_t x0 = r.range(0, k.w - 1), y0 = r.range(0, k.h - 1), x1 = r.range(0, k.w - 1), y1 = r.range(0, k.h - 1);
+    if (r.chance(15)) x1 = x0;
+    if (r.chance(15)) y1 = y0;
+    c.stack[0] = (uint32_t)x1;
+    c.stack[1] = (uint32_t)y1;
+    c.stack[2] = gnw_color(r);
+    c.stack[3] = gnw_color(r);
+    c.args = {(uint32_t)k.p, (uint32_t)k.pitch, (uint32_t)x0, (uint32_t)y0, c.stack};
+    c.describe = "(" + std::to_string(x0) + "," + std::to_string(y0) + ")-(" + std::to_string(x1) + "," +
+                 std::to_string(y1) + ") pitch " + std::to_string(k.pitch);
+}
+static void make_buf_rows(Rng& r, FuzzCase& c) {       // (buf, w, h, pitch[, colour a, colour b])
+    Canvas k = gnw_canvas(r, c);
+    int32_t w = r.range(0, k.w), h = r.range(0, k.h);
+    for (int i = 0; i < 256; i++) G(uint8_t, 0x475423 + i * 256) = (uint8_t)r.next();   // lighten_buf's level
+    uint8_t a = (uint8_t)r.range(0, 3), b = (uint8_t)r.range(0, 3);
+    c.stack[0] = r.chance(90) ? (r.chance(85) ? a : gnw_color(r)) : r.next();
+    c.stack[1] = r.chance(90) ? (r.chance(85) ? b : gnw_color(r)) : r.next();
+    c.args = {(uint32_t)k.p, (uint32_t)w, (uint32_t)h, (uint32_t)k.pitch, c.stack};
+    c.describe = std::to_string(w) + "x" + std::to_string(h) + " pitch " + std::to_string(k.pitch);
+}
+static void make_buf_texture(Rng& r, FuzzCase& c) {    // (buf, w, h, pitch; texture, x, y)
+    Canvas k = gnw_canvas(r, c);
+    int16_t tw = (int16_t)r.range(1, 20), th = (int16_t)r.range(1, 20);
+    int16_t* tex = (int16_t*)c.buffer(4 + tw * th, "the texture", false);
+    tex[0] = tw;
+    tex[1] = th;
+    for (int i = 0; i < tw * th; i++) ((uint8_t*)(tex + 2))[i] = (uint8_t)r.next();
+    c.stack[0] = (uint32_t)tex;
+    c.stack[1] = (uint32_t)(r.chance(70) ? r.range(0, 40) : r.range(0, 100000));
+    c.stack[2] = (uint32_t)(r.chance(70) ? r.range(0, 40) : r.range(0, 100000));
+    c.args = {(uint32_t)k.p, (uint32_t)r.range(0, k.w), (uint32_t)r.range(0, k.h), (uint32_t)k.pitch, c.stack};
+    c.describe = std::to_string(tw) + "x" + std::to_string(th) + " texture";
+}
+// (src, w, h, src pitch, dst, dst pitch), cdecl; MMX on or off
+static void blit_args(Rng& r, FuzzCase& c, uint32_t* st) {
+    G(uint32_t, 0x45c4c8) = r.chance(50) ? 1 : 0;
+    Canvas s = gnw_canvas(r, c), d = gnw_canvas(r, c);
+    // (h at least 1: the transparent blit's non-MMX loop doesn't check for none, and runs off the buffers)
+    int32_t w = r.range(0, s.w < d.w ? s.w : d.w), h = r.range(1, s.h < d.h ? s.h : d.h);
+    st[0] = (uint32_t)(s.p + (r.chance(70) ? 0 : r.range(0, 7))); st[1] = (uint32_t)w; st[2] = (uint32_t)h;
+    st[3] = (uint32_t)s.pitch;
+    st[4] = (uint32_t)d.p; st[5] = (uint32_t)d.pitch;
+    if (w && st[0] + (h - 1) * s.pitch + w > (uint32_t)s.p + s.pitch * s.h) st[0] = (uint32_t)s.p;
+    c.describe = std::to_string(w) + "x" + std::to_string(h) + (G(uint32_t, 0x45c4c8) ? " MMX" : "");
+}
+static void make_buf_to_buf(Rng& r, FuzzCase& c) {
+    blit_args(r, c, c.stack);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_mmx_blit(Rng& r, FuzzCase& c) {       // the blits themselves: (dst, dst pitch, src, src pitch, w, h)
+    x87_setup(r, c, r.range(0, 2));
+    uint32_t s[6];
+    blit_args(r, c, s);
+    const uint32_t st[6] = {s[4], s[5], s[0], s[3], s[1], s[2]};
+    memcpy(c.x87.stack, st, sizeof st);
+    c.x87.nstack = 6;
+}
+static void make_mmx_probe(Rng& r, FuzzCase& c) { x87_setup(r, c, r.range(0, 3)); }
+// the colour state: palette (6-bit), which colours are valid, the 15-bit inverse table, the intensity tables
+// (after the case's io_setup or x87_setup)
+static void gnw_colour_setup(Rng& r) {
+    gnw_stub_platform();
+    for (int i = 0; i < 768; i++) G(uint8_t, 0x45c000 + i) = (uint8_t)(r.chance(95) ? r.range(0, 63) : r.next());
+    for (int i = 0; i < 256; i++) G(uint8_t, 0x465290 + i) = (uint8_t)(r.chance(85) ? 1 : 0);
+    uint32_t* inv = (uint32_t*)0x495390;
+    for (int i = 0; i < 0x8000 / 4; i++) inv[i] = r.next();
+    uint32_t* inten = (uint32_t*)0x475390;
+    for (int i = 0; i < 0x10000 / 4; i++) inten[i] = r.next();
+}
+static void make_set_mix_table_color(Rng& r, FuzzCase& c) {    // EAX the colour
+    x87_setup(r, c, r.range(0, 2));
+    gnw_colour_setup(r);
+    c.x87.eax = (uint32_t)r.range(0, 255);
+}
+static void make_color_set_brightness(Rng& r, FuzzCase& c) {   // a double on the stack (the gamma)
+    x87_setup(r, c, r.range(0, 2));
+    gnw_colour_setup(r);
+    double g = r.chance(70) ? r.range(5, 20) / 10.0 : x87_double(r);
+    x87_stack_double(r, c, g);
+}
+
+// rectangles: {x0, y0, x1, y1, next}, from GNW's allocator; the free list at 0x45c560
+static uint32_t gnw_alloc(uint32_t n) { return fuzz_original_at(0x4444b0, n, 0, 0, 0, "gnw_mem_malloc"); }
+static int32_t rect_coord(Rng& r) { return r.chance(85) ? r.range(-5, 40) : (int32_t)r.next(); }
+static void random_rect(Rng& r, int32_t* p) {
+    p[0] = rect_coord(r); p[1] = rect_coord(r);
+    p[2] = r.chance(80) ? p[0] + r.range(0, 30) : rect_coord(r);
+    p[3] = r.chance(80) ? p[1] + r.range(0, 30) : rect_coord(r);
+}
+static void rect_setup(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    G(uint32_t, 0x45c560) = 0;
+    for (int n = r.chance(40) ? 0 : r.range(1, 12); n > 0; n--) {
+        uint32_t p = gnw_alloc(0x14);
+        if (!p) break;
+        G(uint32_t, p + 0x10) = G(uint32_t, 0x45c560);
+        G(uint32_t, 0x45c560) = p;
+    }
+}
+static int32_t* rect_buffer(Rng& r, FuzzCase& c, const char* name, bool watch = false) {
+    int32_t* p = (int32_t*)c.buffer(20, name, watch);
+    random_rect(r, p);
+    p[4] = (int32_t)r.next();
+    return p;
+}
+static void make_rect_pair(Rng& r, FuzzCase& c) {      // intersection(a, b, out), clip(a, b)
+    rect_setup(r, c);
+    int32_t* a = rect_buffer(r, c, "rect a");
+    int32_t* b = rect_buffer(r, c, "rect b");
+    if (r.chance(20)) memcpy(b, a, 16);
+    c.args = {(uint32_t)a, (uint32_t)b, (uint32_t)c.buffer(16, "the overlap"), r.next(), c.stack};
+    c.describe = "(" + std::to_string(a[0]) + "," + std::to_string(a[1]) + "," + std::to_string(a[2]) + "," +
+                 std::to_string(a[3]) + ") and (" + std::to_string(b[0]) + "," + std::to_string(b[1]) + "," +
+                 std::to_string(b[2]) + "," + std::to_string(b[3]) + ")";
+}
+static void make_rect_clip_list(Rng& r, FuzzCase& c) { // (&list, cut)
+    rect_setup(r, c);
+    uint32_t* head = (uint32_t*)c.buffer(4, "the list head");
+    *head = 0;
+    uint32_t* link = head;
+    int n = r.range(0, 8);
+    for (int i = 0; i < n; i++) {
+        uint32_t p = gnw_alloc(0x14);
+        if (!p) break;
+        random_rect(r, (int32_t*)p);
+        G(uint32_t, p + 0x10) = 0;
+        *link = p;
+        link = (uint32_t*)(p + 0x10);
+    }
+    int32_t* cut = rect_buffer(r, c, "the cut");
+    if (r.chance(15)) { cut[0] = -5; cut[1] = -5; cut[2] = 639; cut[3] = 479; }   // the screen: covers them all
+    c.args = {(uint32_t)head, (uint32_t)cut, r.next(), r.next(), c.stack};
+    c.describe = std::to_string(n) + " rects, cut (" + std::to_string(cut[0]) + "," + std::to_string(cut[1]) + "," +
+                 std::to_string(cut[2]) + "," + std::to_string(cut[3]) + ")";
+}
+static void make_rect_regs(Rng& r, FuzzCase& c) {      // malloc, exit; free(a node)
+    rect_setup(r, c);
+    uint32_t node = gnw_alloc(0x14);
+    c.args = {node, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "registers";
+}
+static void make_mmx_set_enabled(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, 0);                     // (the probe is asm: run through the shim's state anyway)
+    G(uint32_t, 0x45c4cc) = r.chance(50) ? 1 : 0;
+    G(uint32_t, 0x4a3c0c) = r.chance(50) ? 1 : 0;
+    G(uint32_t, 0x45c4c8) = r.next() & 1;
+    c.args = {(uint32_t)r.range(0, 1), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "on " + std::to_string(c.args.eax);
+}
+
+// the colour module's I/O callbacks: open (EAX name, EDX mode) -> 7 or -1, read (EAX fd, EDX to, EBX n)
+// from a stream kept in a compared buffer (so both sides read the same), close
+struct PalStream { uint32_t pos, len, opens, closes, fail; uint8_t data[0x8000 + 0x300 + 4 + 0x30000]; };
+static PalStream* g_pal;
+static uint32_t __cdecl pal_open_in(const WatcomArgs& a) { (void)a; g_pal->opens++; return g_pal->fail ? 0xffffffff : 7; }
+static uint32_t __cdecl pal_read_in(const WatcomArgs& a) {
+    uint32_t n = a.ebx;
+    if (g_pal->pos + n > g_pal->len) n = g_pal->len - g_pal->pos;
+    memcpy((void*)a.edx, g_pal->data + g_pal->pos, n);
+    g_pal->pos += n;
+    return n;
+}
+static uint32_t __cdecl pal_close_in(const WatcomArgs& a) { (void)a; g_pal->closes++; return 0; }
+WATCOM_ENTRY(pal_open_thunk, pal_open_in, 0)
+WATCOM_ENTRY(pal_read_thunk, pal_read_in, 0)
+WATCOM_ENTRY(pal_close_thunk, pal_close_in, 0)
+static const uint32_t k_free = 0x452b35, k_malloc = 0x4529cc;
+// colour state plus blend tables (some colours have one: heap blocks with a reference count before them)
+static void gnw_colour_full_setup(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    gnw_colour_setup(r);
+    for (int i = 0; i < 256; i++) G(uint8_t, 0x464e50 + i) = (uint8_t)r.next();
+    for (int i = 0; i < 256; i++) G(uint32_t, 0x464e90 + i * 4) = 0;
+    for (int n = r.range(0, 3); n > 0; n--) {
+        uint32_t p = fuzz_original("malloc", 0x1004);
+        if (!p) break;
+        G(uint32_t, p) = (uint32_t)r.range(1, 3);
+        G(uint32_t, 0x464e90 + r.range(0, 255) * 4) = p + 4;
+    }
+    G(uint32_t, 0x45bff0) = k_malloc;
+    G(uint32_t, 0x45bff8) = k_free;
+    G(uint32_t, 0x49d390) = 0;
+    for (int n = r.range(0, 3); n > 0; n--) {
+        uint32_t p = fuzz_original("malloc", 16);
+        if (!p) break;
+        G(uint32_t, 0x464b10 + G(uint32_t, 0x49d390) * 4) = p;
+        G(uint32_t, 0x49d390)++;
+    }
+}
+static void pal_setup(Rng& r, FuzzCase& c) {
+    g_pal = (PalStream*)c.buffer(sizeof(PalStream), "the palette file");
+    g_pal->pos = g_pal->opens = g_pal->closes = 0;
+    g_pal->fail = r.chance(5);
+    uint8_t* d = g_pal->data;
+    for (int i = 0; i < 0x300; i++) d[i] = (uint8_t)(r.chance(97) ? r.range(0, 63) : r.next());
+    for (int i = 0; i < 0x8000; i++) d[0x300 + i] = (uint8_t)r.next();
+    bool newc = r.chance(30);
+    uint32_t tag = newc ? 0x4e455743 : r.next();
+    memcpy(d + 0x8300, &tag, 4);
+    uint32_t len = 0x8304;
+    if (newc) for (int i = 0; i < 0x30000; i++) d[len++] = (uint8_t)r.next();
+    g_pal->len = r.chance(5) ? r.range(0, (int)len) : len;          // (a short file: reads run dry)
+    G(uint32_t, 0x49d3f0) = r.chance(5) ? 0 : (uint32_t)pal_open_thunk;
+    G(uint32_t, 0x49d3e8) = (uint32_t)pal_read_thunk;
+    G(uint32_t, 0x49d3ec) = r.chance(10) ? 0 : (uint32_t)pal_close_thunk;
+    G(uint32_t, 0x45bffc) = r.chance(50) ? 0 : 0x44c63d;      // the "before" hook: __NullRtn
+    G(uint32_t, 0x45bfe0) = 0;
+}
+static void make_palette_load(Rng& r, FuzzCase& c) {   // EAX the name
+    gnw_colour_full_setup(r, c);
+    pal_setup(r, c);
+    c.args = {0x45aaa0, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "palette";
+}
+static void make_init_colors(Rng& r, FuzzCase& c) {
+    x87_setup(r, c, 0);                     // (brightness is x87: the FPU set up the same for both)
+    gnw_colour_setup(r);
+    for (int i = 0; i < 256; i++) G(uint32_t, 0x464e90 + i * 4) = 0;
+    pal_setup(r, c);
+    G(uint32_t, 0x45bfe4) = r.chance(10) ? 1 : 0;
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "init";
+}
+static void make_colour_regs(Rng& r, FuzzCase& c) {    // EAX a colour (or a level), EDX a colour
+    gnw_colour_full_setup(r, c);
+    uint32_t a = r.chance(80) ? (uint32_t)r.range(0, 255) : r.next();
+    if (r.chance(30)) a = (uint32_t)r.range(0, 0x1ffff);               // calculate_color's level
+    c.args = {a, r.chance(80) ? (uint32_t)r.range(0, 255) : r.next(), r.next(), r.next(), c.stack};
+    c.describe = "eax " + std::to_string(a);
+}
+static void make_calculate_color(Rng& r, FuzzCase& c) {
+    gnw_colour_full_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 0x1ffff), r.chance(80) ? (uint32_t)r.range(0, 255) : r.next(), r.next(), r.next(), c.stack};
+    c.describe = "level " + std::to_string(c.args.eax);
+}
+static void make_set_system_palette(Rng& r, FuzzCase& c) {
+    gnw_colour_full_setup(r, c);
+    uint8_t* p = c.buffer(0x300, "the palette", false);
+    for (int i = 0; i < 0x300; i++) p[i] = (uint8_t)r.next();
+    c.args = {(uint32_t)p, r.next(), r.next(), r.next(), c.stack};
+    c.describe = "palette";
+}
+static void make_build_blend_table(Rng& r, FuzzCase& c) {
+    gnw_colour_full_setup(r, c);
+    uint8_t* t = c.buffer(0x1000, "the blend table");
+    c.args = {(uint32_t)t, r.chance(80) ? (uint32_t)r.range(0, 255) : r.next(), r.next(), r.next(), c.stack};
+    c.describe = "colour " + std::to_string(c.args.edx & 0xff);
+}
+static void make_free_default(Rng& r, FuzzCase& c) {
+    heap_setup(r, c);
+    c.args = {r.chance(10) ? 0 : fuzz_original("malloc", (uint32_t)r.range(1, 100)), r.next(), r.next(), r.next(), c.stack};
+    c.describe = "block";
+}
+// the inverse table's build: a palette of 8-bit RGB, which entries to skip
+static void make_build_inverse_table(Rng& r, FuzzCase& c) {
+    gnw_colour_full_setup(r, c);
+    uint8_t* pal = c.buffer(0x300, "the palette", false);
+    for (int i = 0; i < 0x300; i++) pal[i] = (uint8_t)r.next();
+    uint8_t* skip = 0;
+    if (r.chance(50)) {
+        skip = c.buffer(0x100, "skip", false);
+        for (int i = 0; i < 0x100; i++) skip[i] = (uint8_t)(r.chance(20) ? 1 : 0);
+    }
+    c.args = {(uint32_t)pal, (uint32_t)skip, r.next(), r.next(), c.stack};
+    c.describe = skip ? "with skips" : "all";
+}
+// The search's state as build_inverse_table leaves it before a colour's red loop: one colour's cell
+// and distances, the distance cube part-filled (as after some colours)
+static uint32_t* inv_setup(Rng& r, FuzzCase& c) {
+    gnw_colour_full_setup(r, c);
+    uint32_t* dist = (uint32_t*)c.buffer(0x20000, "the distances");
+    for (int i = 0; i < 0x8000; i++) dist[i] = r.chance(60) ? 0xffffffff : r.next() % 3000;
+    G(uint32_t, 0x49d39c) = 0x20; G(uint32_t, 0x49d3a0) = 0x40; G(uint32_t, 0x49d3e0) = 0x20;
+    G(uint32_t, 0x49d3e4) = 0x400; G(uint32_t, 0x49d398) = 8;
+    uint32_t i = (uint32_t)r.range(0, 255);
+    G(uint32_t, 0x49d394) = i;
+    int32_t rr = r.range(0, 255), gg = r.range(0, 255), bb = r.range(0, 255);
+    int32_t cr = rr >> 3, cg = gg >> 3, cb = bb >> 3;
+    G(uint32_t, 0x49d3cc) = cr; G(uint32_t, 0x49d3bc) = cg; G(uint32_t, 0x49d3c0) = cb;
+    int32_t dr = rr - (cr * 8 + 4), dg = gg - (cg * 8 + 4), db = bb - (cb * 8 + 4);
+    G(uint32_t, 0x49d3c8) = (uint32_t)(dr * dr) / 9 + (uint32_t)(dg * dg) / 0x24 + (uint32_t)(db * db);
+    G(uint32_t, 0x49d3a4) = (uint32_t)((0x40 * (cr + 1) - rr * 8) * 2);
+    G(uint32_t, 0x49d3ac) = (uint32_t)((0x40 * (cg + 1) - gg * 8) * 2);
+    G(uint32_t, 0x49d3a8) = (uint32_t)((0x40 * (cb + 1) - bb * 8) * 2);
+    uint32_t at = (uint32_t)(cr * 0x400 + cg * 0x20 + cb);
+    G(uint32_t, 0x49d3b4) = (uint32_t)(dist + at);
+    G(uint32_t, 0x49d3b8) = 0x495390 + at;
+    c.describe = "colour " + std::to_string(i) + " rgb " + std::to_string(rr) + "," + std::to_string(gg) + "," + std::to_string(bb);
+    return dist;
+}
+static void make_inv_red(Rng& r, FuzzCase& c) { inv_setup(r, c); c.args = {r.next(), r.next(), r.next(), r.next(), c.stack}; }
+// the green loop as the red one starts it (or, EAX 0, carrying on from where the last row left it)
+static void make_inv_green(Rng& r, FuzzCase& c) {
+    inv_setup(r, c);
+    G(uint32_t, 0x49d3d0) = G(uint32_t, 0x49d3c8);
+    G(uint32_t, 0x49d3b0) = G(uint32_t, 0x49d3b4);
+    G(uint32_t, 0x49d3d4) = G(uint32_t, 0x49d3b8);
+    uint32_t first = r.chance(70) ? 1 : 0;
+    G(uint32_t, 0x49d714) = G(uint32_t, 0x49d3bc);
+    G(uint32_t, 0x49d70c) = 0x1f;
+    G(uint32_t, 0x49d710) = 0;
+    G(uint32_t, 0x49d708) = G(uint32_t, 0x49d3ac);
+    c.args = {first, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_inv_blue(Rng& r, FuzzCase& c) {
+    inv_setup(r, c);
+    G(uint32_t, 0x49d3dc) = G(uint32_t, 0x49d3c8);
+    G(uint32_t, 0x49d3c4) = G(uint32_t, 0x49d3b4);
+    G(uint32_t, 0x49d3d8) = G(uint32_t, 0x49d3b8);
+    uint32_t first = r.chance(70) ? 1 : 0;
+    G(uint32_t, 0x49d724) = G(uint32_t, 0x49d3c0);
+    G(uint32_t, 0x49d71c) = 0x1f;
+    G(uint32_t, 0x49d720) = 0;
+    G(uint32_t, 0x49d718) = G(uint32_t, 0x49d3a8);
+    c.args = {first, r.next(), r.next(), r.next(), c.stack};
+}
+
+// free_color_blend_table: mostly a colour that has a table (its count 1, 2 or 3)
+static void make_free_blend(Rng& r, FuzzCase& c) {
+    make_colour_regs(r, c);
+    std::vector<uint32_t> have;
+    for (uint32_t i = 0; i < 256; i++) if (G(uint32_t, 0x464e90 + i * 4)) have.push_back(i);
+    if (!have.empty() && r.chance(75)) c.args.eax = have[r.next() % have.size()] | (r.chance(20) ? r.next() & ~0xffu : 0);
+    c.describe = "colour " + std::to_string(c.args.eax & 0xff);
+}
+
 static const FuzzTarget k_targets[] = {
+    {"gnw_rect_intersection", 0, make_rect_pair}, {"gnw_rect_clip", 0, make_rect_pair},
+    {"gnw_rect_clip_list", 0, make_rect_clip_list}, {"gnw_rect_malloc", 0, make_rect_regs},
+    {"gnw_rect_free", 0, make_rect_regs}, {"gnw_rect_exit", 0, make_rect_regs},
+    {"gnw_mmx_set_enabled", 0, make_mmx_set_enabled},
+    {"gnw_color_init_io", 0, make_colour_regs}, {"gnw_color_set_memory_procs", 0, make_colour_regs},
+    {"gnw_color_free_default", 0, make_free_default}, {"gnw_calculate_color", 0, make_calculate_color},
+    {"gnw_color_to_rgb", 0, make_colour_regs}, {"gnw_set_system_palette", 0, make_set_system_palette},
+    {"gnw_get_system_palette", 0, make_colour_regs}, {"gnw_set_intensity_table_color", 0, make_colour_regs},
+    {"gnw_set_intensity_tables", 300, make_colour_regs}, {"gnw_color_palette_load", 300, make_palette_load},
+    {"gnw_build_blend_table", 500, make_build_blend_table}, {"gnw_rebuild_color_blend_tables", 300, make_colour_regs},
+    {"gnw_free_color_blend_table", 0, make_free_blend}, {"gnw_colors_close", 0, make_colour_regs},
+    {"gnw_color_build_inverse_table", 60, make_build_inverse_table}, {"gnw_init_colors", 200, make_init_colors},
+    {"gnw_color_inv_red_loop", 2000, make_inv_red}, {"gnw_color_inv_green_loop", 0, make_inv_green},
+    {"gnw_color_inv_blue_loop", 0, make_inv_blue},
+    {"gnw_draw_line", 0, make_draw_line}, {"gnw_draw_box", 0, make_draw_line}, {"gnw_draw_shaded_box", 0, make_draw_line},
+    {"gnw_buf_fill", 0, make_buf_rows}, {"gnw_lighten_buf", 0, make_buf_rows}, {"gnw_swap_color_buf", 0, make_buf_rows},
+    {"gnw_buf_texture", 0, make_buf_texture}, {"gnw_buf_to_buf", 0, make_buf_to_buf},
+    {"gnw_trans_buf_to_buf", 0, make_buf_to_buf}, {"gnw_mmx_blit", 0, make_mmx_blit},
+    {"gnw_mmx_blit_trans", 0, make_mmx_blit}, {"gnw_mmx_is_supported", 0, make_mmx_probe},
+    {"gnw_set_mix_table_color", 0, make_set_mix_table_color}, {"gnw_color_set_brightness", 0, make_color_set_brightness},
     {"_FtoS", 0, make_ftos}, {"__cnvs2d", 0, make_cnvs2d}, {"strtod", 0, make_strtod},
     {"__fp_floor_log10", 0, make_fp_double_arg}, {"__fp_scale_round", 0, make_fp_scale_round},
     {"__fp_scale10", 0, make_fp_scale10}, {"__CvtDbl", 0, make_cvtdbl}, {"modf", 0, make_modf},

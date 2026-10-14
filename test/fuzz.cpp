@@ -358,10 +358,15 @@ static bool setup_call(uint32_t fn, uint32_t a, uint32_t d, uint32_t b, uint32_t
 // an original, called directly (a generator's setup)
 static PortFn* find(const char* name);
 uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) {
+    PortFn* f = find(name);
+    if (!f) { fprintf(stderr, "a generator's setup call names %s, which has no rewrite (use fuzz_original_at)\n", name); ExitProcess(3); }
+    return fuzz_original_at(f->addr, eax, edx, ebx, ecx, name);
+}
+uint32_t fuzz_original_at(uint32_t addr, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, const char* name) {
     static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
     if (trace) fprintf(stderr, "  setup: %s(0x%x, 0x%x, 0x%x, 0x%x)", name, eax, edx, ebx, ecx);
     uint32_t r = 0;
-    if (!setup_call(find(name)->addr, eax, edx, ebx, ecx, &r)) {
+    if (!setup_call(addr, eax, edx, ebx, ecx, &r)) {
         fprintf(stderr, "a generator's setup call %s(0x%x, 0x%x, 0x%x, 0x%x) reached %s\n", name, eax, edx, ebx, ecx, g_trap_name);
         ExitProcess(3);
     }
@@ -642,6 +647,7 @@ static int relaunch() {
 int main(int argc, char** argv) {
     if (!GetEnvironmentVariableA("BMPORT_FUZZ_CHILD", 0, 0)) return relaunch();
     setvbuf(stdout, 0, _IONBF, 0);                     // a crash mustn't swallow the report
+    SetThreadAffinityMask(GetCurrentThread(), 1);      // one core: CPUID's EBX holds the APIC ID of the one it ran on
     const char* exe = "out\\bm95.exe";
     uint64_t n = 1000000, seed = 1;
     std::vector<std::string> only;
