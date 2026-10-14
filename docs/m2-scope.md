@@ -1,0 +1,75 @@
+# M2 scope: rewriting the game, toward a native Linux build
+
+Goal: every function of `BM95.EXE` rewritten in C++, checked against the original, until none of the
+original code runs. The result is a standalone engine that loads the user's own game files and builds
+natively for Windows and Linux. This is the same route viper-racing-port took (its M3).
+Status: **scoped and agreed, not started** (2026-10-13). Decisions below.
+
+## What there is to rewrite
+
+| Region | Functions | Code | Notes |
+|---|---|---|---|
+| The game, 0x401000-0x42dae0 | 791 | 181 KB | 22 `.c` files identified so far; plain C, unoptimised |
+| GNW95, 0x42dae0-0x444550 | 360 | 90 KB | Interplay's window/input/font/debug library (Fallout's) |
+| Libraries, 0x444550-0x458000 | 573 | 68 KB | memory checker, serial/modem comms, the Watcom C runtime |
+| **Total** | **1,724** | **339 KB** | about a fifth of Viper's ~8,300 |
+
+Much of the last row isn't rewritten line by line. Watcom runtime functions (`memcpy`, `sprintf`,
+`strtok`, file I/O, …) are identified and replaced by the host C library's equivalents. The checks
+still have to confirm they behave the same for the game's inputs.
+
+## How a rewrite is checked
+
+Viper's bar was bit for bit, and it applies here too: same state, same output. Bomberman does no
+floating point in its game logic and has a deterministic integer simulation, so that is achievable.
+
+1. **Session record/replay (the main check).** Record everything the game reads that can differ
+   between runs, in order: input (DirectInput keyboard events, joysticks, mouse), every clock reading
+   (`timeGetTime` drives `frame_ms`, so a replay must hand back the same milliseconds), the random
+   numbers, and network packets. Replaying runs the game with nobody playing and compares a hash of
+   every frame (the 8-bit screen plus palette) with the recording. A rewrite passes if recorded
+   sessions (menus, matches, campaign, network) still replay identically.
+2. **Shadow mode per function**, as in Viper: run the original, restore, run the rewrite on the same
+   inputs, compare everything either touched, then continue on the original's result. Switched per
+   function: `new`, `original` or `shadow`.
+3. **Offline fuzzing** for pure functions (maths, string and runtime helpers): load `BM95.EXE`'s code in
+   a test program and compare the original and the rewrite on millions of random inputs.
+
+## What is different from Viper
+
+- **No symbols.** Viper had a linker map; here naming is part of the work. Sources:
+  - debug strings;
+  - the `__FILE__` tags;
+  - fallout1-ce/fallout2-ce for GNW (as a reference to identify functions, not code to copy);
+  - Watcom runtime signatures.
+- **Watcom's register calling convention.** Every rewrite needs a thunk (arguments in EAX/EDX/EBX/ECX,
+  argument registers may be clobbered, everything else kept). The thunks are generated from the
+  Ghidra signatures, not written by hand.
+- **The bulk is small.** The game logic is about 800 functions in plain C, with no classes or vtables.
+
+## Stages (proposed)
+
+| Stage | What | Checked by |
+|---|---|---|
+| **2.0 Foundations** | naming pass; Watcom thunk generator; the per-function switch (`new`/`original`/`shadow`); session recorder/replayer with per-frame hashes; offline fuzz harness | a recorded session replays identically on the unmodified game |
+| **2.1 Runtime + memory** | Watcom CRT → host CRT, the debug allocator, the memory checker | fuzz, sessions |
+| **2.2 GNW95** | windows, buttons, text/fonts, mouse/keyboard queues, timers, colour, debug, file I/O | sessions (all menus), shadow |
+| **2.3 Data** | datafile, `.ANI`, PCX, schemes, extras, campaigns, options, value/sound lists | shadow, sessions |
+| **2.4 Graphics + sound** | `graf.c`, `color.c`, `sound.c`, `tunes.c` | per-frame hashes, sessions |
+| **2.5 Gameplay** | map, bombs, flames, powerups, players (`you.c`), aliens, AI (`ai.c`, `search.c`), the arena frame | sessions of matches (incl. AI-only matches) |
+| **2.6 Menus + flow** | menus, player setup, results/victory, campaign, help, options screens | sessions |
+| **2.7 Network** | `net1.c` and the IPX driver on top of the UDP layer | network sessions (two copies over loopback) |
+| **2.8 Standalone** | `WinMain`, the last Win32 calls behind SDL, a standalone executable; **native Linux build** and packages | everything above, on both OSes |
+
+GNW and the runtime come early (2.1–2.2) because they are what ties the game to Windows. Once they're
+done, a Linux build only waits on the game code itself.
+
+## Decisions (the user, 2026-10-13)
+
+1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
+   shadow checks.
+2. **The standalone: 32-bit, as Viper.** The engine maps the user's `BM95.EXE` at its own address for
+   its data tables and starting globals. Native Linux is an i386 build. A 64-bit rework can come later
+   (an M3).
+3. **Serial and modem: dropped from the native engine.** IPX over UDP covers LAN and internet play. The
+   menus keep the options, and they report themselves unavailable.
