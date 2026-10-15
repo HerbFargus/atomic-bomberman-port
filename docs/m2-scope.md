@@ -226,6 +226,28 @@ default flags already hold both), the 0x20 error-string boundary, the play-count
 
 2.4c kept: blits, fills and the background-rect restore don't clip; a frame draw with an empty trimmed size still blits; the queue counts first and tests `> 400` after (a 401st request writes past it, then is fatal); a player request costs two queue slots; `graf_print_centered_v` centres horizontally; `graf_print_boxed` fills on the draw target, not the window; blue-down wraps 1..4 to 252..255; `graf_exit` works once (freeing nothing is fatal); `joy_poll` divides by the signed range, faulting where the original does. Fuzz tooling: `test/fuzz_joy.cpp`; `game_globals` (the start-up globals alone, after another setup); the heap arena now has an uncommitted guard after it (and 64 KB before): until then an original's runaway fill on a fault path could run into the fuzz program's own memory and kill it (rc 127) a case later; fatal exits skip the debug window's mouse and message (its flag cleared). graf_init isn't fuzzed (it brings GNW up from nothing): the sessions check it.
 
+### 2.5 Gameplay: the plan (the user, 2026-10-15)
+
+About 200 functions, ~63 KB, nearly all integer C (x87 only in `bomb_update` and two roulette helpers). Menus and
+option screens stay in 2.6, network sync in 2.7.
+
+- **Five sub-stages**, each building on the one before (below).
+- **Two new sessions first**, recorded on the original code before 2.5a: an AI-only match (every player an AI, a few
+  rounds) and a long match on a busy scheme using every power-up (kick, punch, grab, triggers, jellies, diseases,
+  conveyors, trampolines, warps). They check every sub-stage as it lands.
+- **Fuzz worlds from session snapshots.** New tooling: a replay dumps the game's state (static data and heap) every N
+  frames; the fuzz loads a snapshot, mutates it a little and calls the function -- real mid-game worlds for every
+  module. Snapshots stay outside the repo (game-derived).
+- **x87 as before**: `bomb_update` and the roulette helpers whole, through `tools/gnw_asm.spec`.
+
+| Sub-stage | What |
+|---|---|
+| 2.5a world | `map_*`, `flame_*`, `power_*`, `extra_update_draw`, `effect_anim_update`, `clock_*`, the ANI sequence helpers |
+| 2.5b bombs | `bomb_*`, `bombs_*` (placing, ticking, kicking, punching, triggers, jellies, the influence map) |
+| 2.5c players | `you_*`, `player_*`, `players_*` (input, movement, power-ups and diseases, dying, the per-round reset) |
+| 2.5d AI | `ai_*`, `search_*`, `aliens_*` (the behaviours, pathfinding, campaign aliens) |
+| 2.5e the frame and flow | `arena_*` (the frame, the enclosure, regrowth), `match_start`, the campaign stage flow, `roulette_*`, `stats_*`, `debug_*` |
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
