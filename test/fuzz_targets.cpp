@@ -3,6 +3,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 #include <unordered_map>
 #include <unordered_set>
 #include "fuzz.h"
@@ -4265,6 +4266,33 @@ static void make_img_misc(Rng& r, FuzzCase& c) {          // the setters, the de
     c.args = {r.chance(50) ? (uint32_t)fake_loader : r.next(), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- the game's own world, for its data loaders (2.3) ----------------------------------------------------------
+// The C library's files free (the loaders open their own), no database, and what the game sets at start-up
+// that the fuzz image holds garbage in: misc_data_path's rotating buffer, memory.c's procs, the message table
+// (none: each message a "missing" text), the progress bar (its window not made, no window system so it never
+// is), GNW's text height
+static void game_setup(Rng& r, FuzzCase& c, uint32_t slots = 64) {
+    g_vm_slots_next = slots;
+    g_io_plain = true;
+    db_setup(r, c, false, 0);
+    G(uint32_t, 0x464824) = r.chance(80) ? 0 : 1;           // small-memory mode
+    G(int32_t, 0x4604e8) = r.range(0, 4);
+    G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback, its procs, no total
+    G(uint32_t, 0x45bd60) = 0;
+    G(uint32_t, 0x45bd64) = 0x41831f;
+    G(uint32_t, 0x45bd68) = 0x418347;
+    G(uint32_t, 0x45bd6c) = 0x418373;
+    G(int32_t, 0x46024c) = 0;
+    G(uint32_t, 0x460250) = 0;
+    G(int32_t, 0x460555) = r.range(0, 4);
+    G(int32_t, 0x45bcc0) = -1;
+    G(uint32_t, 0x45c468) = 0;
+    G(uint32_t, 0x45c37c) = 0x432114;
+    G(uint32_t, 0x49da90) = 0x49d810;
+    G(int32_t, 0x49d814) = r.range(6, 16);
+    for (uint32_t a = 0x46024c; a <= 0x460258; a += 4) G(uint32_t, a) = 0;   // no messages, no values loaded
+}
+
 // ---- 2.3a: .ANI sprite files (ani.c) ----------------------------------------------------------------------------
 // The game's own .ANI files from the user's install (never in the repo), served read-only under the path the
 // game asks for (misc_data_path's, asked of the original). Damage never touches "CHFILE" or a chunk header (a
@@ -4375,9 +4403,7 @@ static std::string ani_path(FuzzCase& c, const std::string& name) {    // misc_d
     return p ? std::string((const char*)p) : name;
 }
 static void ani_setup(Rng& r, FuzzCase& c, int preload = 70) {
-    g_vm_slots_next = 1024;                                 // (decoded frames)
-    g_io_plain = true;                                      // (the C library's files free: ani opens its own)
-    db_setup(r, c, false, 0);
+    game_setup(r, c, 1024);                                 // (decoded frames: a 16 MB arena)
     g_ani_slot = 3;
     g_ani_keys.clear();
     g_ani_any.clear();
@@ -4387,23 +4413,6 @@ static void ani_setup(Rng& r, FuzzCase& c, int preload = 70) {
     c.normalize = ani_chunks_normalize;
     for (uint32_t a = 0x461b54; a <= 0x461b70; a += 4) G(uint32_t, a) = 0;
     memset((void*)0x461ac4, 0, 0x90);
-    G(uint32_t, 0x464824) = r.chance(80) ? 0 : 1;           // small-memory mode
-    G(int32_t, 0x4604e8) = r.range(0, 4);                   // misc_data_path's rotating buffer (garbage here else)
-    G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback, its procs, no total
-    G(uint32_t, 0x45bd60) = 0;
-    G(uint32_t, 0x45bd64) = 0x41831f;
-    G(uint32_t, 0x45bd68) = 0x418347;
-    G(uint32_t, 0x45bd6c) = 0x418373;
-    // master.ali's loader: no messages (each a "missing" text), the progress bar's window not made yet and
-    // no window system (so it never is), GNW's text height
-    G(int32_t, 0x46024c) = 0;
-    G(uint32_t, 0x460250) = 0;
-    G(int32_t, 0x460555) = r.range(0, 4);
-    G(int32_t, 0x45bcc0) = -1;
-    G(uint32_t, 0x45c468) = 0;
-    G(uint32_t, 0x45c37c) = 0x432114;
-    G(uint32_t, 0x49da90) = 0x49d810;
-    G(int32_t, 0x49d814) = r.range(6, 16);
     if (r.chance(preload)) {                          // files loaded already: frames and sequences there
         for (int k = r.range(1, 2); k > 0; k--) {
             const std::string f = ani_pick(r);
@@ -4536,6 +4545,338 @@ static void make_ani_compare(Rng& r, FuzzCase& c) {       // seq_compare (a, b)
     c.args = {(uint32_t)a, (uint32_t)b, r.next(), r.next(), c.stack};
 }
 
+// ---- 2.3b: text data (misc.c, options.c, tunes.c) -------------------------------------------------------------
+// Text files: the install's own (VALUELST.RES, MESSAGES.TXT, options.ini, SOUNDLST.RES) or made up, changed as
+// a person editing them might: lines dropped, doubled or swapped, numbers changed, signs and spaces, a line
+// longer than the readers' buffers, CRs dropped or added, the case changed, the end cut off or the last newline
+// gone
+static void text_mutate(Rng& r, std::string& s, int edits) {
+    for (int e = 0; e < edits && !s.empty(); e++) {
+        const size_t at = (size_t)r.range(0, (int)s.size() - 1);
+        size_t bol = s.rfind('\n', at);
+        bol = bol == std::string::npos ? 0 : bol + 1;
+        size_t eol = s.find('\n', at);
+        eol = eol == std::string::npos ? s.size() : eol + 1;
+        switch (r.range(0, 11)) {
+        case 0: s.erase(bol, eol - bol); break;                                           // a line dropped
+        case 1: s.insert(eol, s.substr(bol, eol - bol)); break;                           // doubled
+        case 2: if (isdigit((uint8_t)s[at])) s[at] = (char)('0' + r.range(0, 9)); break;  // a digit
+        case 3: s.insert(at, r.chance(50) ? "-" : r.chance(50) ? " " : "\t"); break;
+        case 4: s.insert(at, std::string((size_t)r.range(250, 600), (char)r.range('a', 'z'))); break;   // too long
+        case 5: { size_t cr = s.find('\r', at); if (cr != std::string::npos) s.erase(cr, 1); else s.insert(at, "\r"); } break;
+        case 6: s[at] = (char)(isupper((uint8_t)s[at]) ? tolower((uint8_t)s[at]) : toupper((uint8_t)s[at])); break;
+        case 7: s.resize((size_t)r.range(0, (int)s.size())); break;                       // cut off
+        case 8: s.insert(at, std::to_string(r.chance(50) ? r.range(-5, 400) : (int)r.next())); break;
+        case 9: s.insert(at, std::string(1, "=,;:\"%#\\"[r.range(0, 7)])); break;
+        case 10: s[at] = (char)r.range(1, 255); break;
+        case 11: if (!s.empty() && s.back() == '\n') s.pop_back(); if (!s.empty() && s.back() == '\r') s.pop_back(); break;
+        }
+    }
+}
+// a text file in `slot` named `path`: the install's `rel` (maybe changed), or `made` when there's no install
+static std::string text_serve(Rng& r, FuzzCase& c, int slot, const std::string& path, const char* rel, int change_pct = 60) {
+    const std::vector<uint8_t>* real = rel ? fuzz_real_file(rel) : nullptr;
+    std::string s = real ? std::string(real->begin(), real->end()) : std::string();
+    if (r.chance(change_pct)) text_mutate(r, s, r.range(1, 6));
+    static const char* dump = getenv("FUZZ_TEXT_DUMP");     // (the last file served, to look at a case that hangs)
+    if (dump) if (FILE* f = fopen(dump, "wb")) { fwrite(s.data(), 1, s.size(), f); fclose(f); }
+    uint8_t* d = c.buffer(s.size() + 1, "a text file's bytes", false);
+    memcpy(d, s.data(), s.size());
+    fuzz_fs_put_ro(slot, path.c_str(), d, (uint32_t)s.size());
+    c.describe += std::string(" ") + (rel ? rel : "made") + " (" + std::to_string(s.size()) + " bytes)";
+    return s;
+}
+
+// VALUELST.RES loaded by the original, as the game has it before options or schemes are read (value_get of a
+// number not there is fatal); slot 5
+static void values_load(Rng& r, FuzzCase& c) {
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "valuelst.res"), 0, 0, 0, "misc_data_path");
+    text_serve(r, c, 5, (const char*)p, "DATA\\RES\\VALUELST.RES", 0);
+    fuzz_original_at(0x4121ff, 0, 0, 0, 0, "misc_load_valuelst");
+}
+// options.c's globals: the 21 option values (two strings) and the two key sets
+static const uint32_t k_opt_ints[] = {0x464998, 0x464a7c, 0x464974, 0x464930, 0x464964, 0x464940, 0x464ae8, 0x46497c,
+    0x4648bc, 0x464948, 0x464968, 0x464990, 0x464928, 0x4648c0, 0x464970, 0x46482c, 0x4648b8, 0x464828, 0x464824};
+static void options_random(Rng& r) {
+    for (uint32_t a : k_opt_ints) G(int32_t, a) = r.chance(60) ? r.range(-2, 3) : r.chance(50) ? r.range(-100, 2000) : (int32_t)r.next();
+    static const char* const s[] = {"BASIC.SCH", "x", "", "555-1212", "A LONGER NAME.SCH"};
+    strcpy((char*)0x4648c4, s[r.range(0, 4)]);
+    strcpy((char*)0x464830, s[r.range(0, 4)]);
+    for (int k = 0; k < 20; k++) G(int32_t, 0x4645bc + 4 * k) = r.chance(70) ? r.range(0, 255) : (int32_t)r.next();
+    G(uint32_t, 0x45b910) = 0x458654;                       // the ini's name: "options.ini"
+    G(int32_t, 0x4a2ca4) = r.range(0, 5);                   // the keyboard layout
+}
+static std::string options_made(Rng& r) {                 // an options.ini of the keywords, in any order
+    static const char* const kw[] = {"levelno", "num_to_win_match", "enclosement_depth", "conveyor_speed", "team_play",
+        "random_start", "stomped_bombs_detonate", "win_by_kills", "goldman", "schemefilename", "playtime",
+        "assign_keyboards", "diseases_destroyable", "lost_net_revert_ai", "disable_game_music", "modemport", "modembaud",
+        "modemirq", "modemdial", "netprotocol", "smallmemory", "keydef", "unknown_thing", "LevelNo"};
+    std::string s = ";Bomberman Options file.\n";
+    for (int k = r.range(0, 40); k > 0; k--) {
+        s += kw[r.range(0, 23)];
+        s += "=";
+        if (r.chance(30)) s += std::to_string(r.range(-1, 2)) + "," + std::to_string(r.range(-1, 10)) + (r.chance(80) ? "," : "") + std::to_string(r.range(0, 255));
+        else if (r.chance(10)) s += std::string((size_t)r.range(60, 140), 'Q');
+        else s += std::to_string(r.chance(70) ? r.range(-3, 700) : r.range(-100000, 100000));
+        s += r.chance(30) ? "\r\n" : "\n";
+        if (r.chance(5)) s += "x\n";                         // (a one-character line)
+        if (r.chance(5)) s += std::string("playtime=") + (r.chance(50) ? "1001" : "1000") + "\n";
+    }
+    return s;
+}
+static void options_setup(Rng& r, FuzzCase& c, bool ini = true) {
+    game_setup(r, c);
+    values_load(r, c);
+    options_random(r);
+    if (!ini || r.chance(10)) return;                       // (no options.ini)
+    if (r.chance(50)) { text_serve(r, c, 3, "options.ini", "options.ini"); return; }
+    std::string s = options_made(r);
+    if (r.chance(40)) text_mutate(r, s, r.range(1, 3));
+    uint8_t* d = c.buffer(s.size() + 1, "options.ini", false);
+    memcpy(d, s.data(), s.size());
+    fuzz_fs_put_ro(3, "options.ini", d, (uint32_t)s.size());
+    c.describe += " made options.ini (" + std::to_string(s.size()) + " bytes)";
+}
+static void make_options(Rng& r, FuzzCase& c) { options_setup(r, c); c.args = {r.next(), r.next(), r.next(), r.next(), c.stack}; }
+static void make_options_save(Rng& r, FuzzCase& c) {      // (options.ini written: no file there, or one read-only)
+    options_setup(r, c, r.chance(10));
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_options_first_run(Rng& r, FuzzCase& c) { // (the path with options.ini: without it, a list box)
+    options_setup(r, c);
+    text_serve(r, c, 3, "options.ini", "options.ini");
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// tunes.c's sound list from SOUNDLST.RES (slot 4; whole for a setup's load: no file is fatal), sound.ini through
+// the db layer
+static uint32_t tunes_list_serve(Rng& r, FuzzCase& c, int change_pct) {
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "soundlst.res"), 0, 0, 0, "misc_data_path");
+    // (a changed list keeps a number at the end that covers the culls, which go up to 3449: a shorter table has
+    // them swap the heap past it about, in the original as in the rewrite, and a later case hangs)
+    const std::vector<uint8_t>* real = fuzz_real_file("DATA\\RES\\SOUNDLST.RES");
+    std::string s = real ? std::string(real->begin(), real->end()) : std::string();
+    if (r.chance(change_pct)) {
+        text_mutate(r, s, r.range(1, 6));
+        s += "\r\n3550,LAST\r\n";
+    }
+    uint8_t* d = c.buffer(s.size() + 1, "SOUNDLST.RES", false);
+    memcpy(d, s.data(), s.size());
+    fuzz_fs_put_ro(4, (const char*)p, d, (uint32_t)s.size());
+    c.describe += " SOUNDLST.RES (" + std::to_string(s.size()) + " bytes)";
+    return p;
+}
+static void tunes_setup(Rng& r, FuzzCase& c, bool loaded) {
+    game_setup(r, c, 256);
+    values_load(r, c);
+    for (uint32_t a = 0x463080; a <= 0x463094; a += 4) G(uint32_t, a) = 0;
+    G(uint32_t, 0x460260) = 0;                              // KWD: off (on, the list writes unrefsnd.lst)
+    if (loaded) {
+        tunes_list_serve(r, c, 0);
+        fuzz_original_at(0x42814b, 0, 0, 0, 0, "tunes_load_list");
+    }
+}
+static void make_tunes_mem(Rng& r, FuzzCase& c) {         // alloc (n); realloc/free (p, n): p a mem_malloc block
+    tunes_setup(r, c, false);
+    const uint32_t p = fuzz_original_at(0x4184d0, (uint32_t)r.range(1, 3000), (uint32_t)db_text(c, "fuzz"), 1, 0, "mem_malloc");
+    const uint32_t n = r.chance(90) ? (uint32_t)r.range(0, 5000) : r.next() % 0x100000;
+    c.args = {p, n, r.next(), r.next(), c.stack};
+}
+static void make_tunes_alloc(Rng& r, FuzzCase& c) { make_tunes_mem(r, c); c.args.eax = c.args.edx; }
+static void make_tunes_read_ini(Rng& r, FuzzCase& c) {    // sound.ini (made: the install has none) through the db layer
+    tunes_setup(r, c, false);
+    if (r.chance(70)) {
+        std::string s;
+        for (int k = r.range(0, 12); k > 0; k--) s += std::string(r.chance(50) ? "key" : "a_long_key_name_" + std::string((size_t)r.range(0, 90), 'k')) + (r.chance(80) ? "=" : "") + std::to_string(r.range(0, 99)) + (r.chance(50) ? "\r\n" : "\n");
+        uint8_t* d = c.buffer(s.size() + 1, "sound.ini", false);
+        memcpy(d, s.data(), s.size());
+        fuzz_fs_put_ro(3, "sound.ini", d, (uint32_t)s.size());
+    }
+    img_db(c);
+    c.args = {(uint32_t)db_text(c, r.chance(90) ? "sound.ini" : "none.ini"), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_tunes_loaded(Rng& r, FuzzCase& c) {      // free_list; reload_list(_2, _3) (not due, or values off)
+    tunes_setup(r, c, r.chance(85));
+    G(uint32_t, 0x463084) = r.chance(50) ? 0x7fffffff : 0;  // the last reload
+    // the sound cache: a few 0x70-byte entries (a name, the data at +0x64 and its size at +0x68), their bytes
+    const int32_t nc = r.range(0, 4);
+    uint8_t* cache = c.buffer(0x70 * (size_t)(nc + 1), "the sound cache");
+    uint32_t bytes = 0;
+    for (int k = 0; k < nc; k++) {
+        uint8_t* e = cache + 0x70 * k;
+        memset(e, 0, 0x70);
+        if (r.chance(30)) continue;
+        strcpy((char*)e, "SOUND.RSS");
+        const uint32_t n = (uint32_t)r.range(1, 2000);
+        *(uint32_t*)(e + 0x64) = r.chance(90) ? fuzz_original_at(0x4184d0, n, (uint32_t)db_text(c, "fuzz"), 1, 0, "mem_malloc") : 0;
+        *(uint32_t*)(e + 0x68) = n;
+        bytes += n;
+    }
+    G(uint32_t, 0x46306c) = (uint32_t)cache;
+    G(int32_t, 0x463070) = nc;
+    G(uint32_t, 0x463078) = bytes;
+    uint32_t* v = (uint32_t*)G(uint32_t, 0x460254);
+    if (v && r.chance(70)) v[r.chance(50) ? 3 : 7] = 0;
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_tunes_cull(Rng& r, FuzzCase& c) {        // cull_series (first, last, keep)
+    tunes_setup(r, c, true);
+    static const int ranges[][3] = {{200, 299, 3}, {400, 499, 7}, {700, 999, 7}, {1200, 1299, 2}, {1400, 1699, 7}, {2300, 2599, 8}, {2700, 2799, 5}, {3000, 3049, 4}, {3050, 3099, 4}, {3400, 3449, 4}};
+    const int* g = ranges[r.range(0, 9)];
+    const int32_t n = G(int32_t, 0x463080);
+    int first = g[0], last = g[1];
+    if (r.chance(20)) { first = r.range(0, n > 1 ? n - 1 : 0); last = first + r.range(0, 50); }
+    const uint32_t* files = (const uint32_t*)G(uint32_t, 0x463094);
+    if (r.chance(30) && files) {                            // (a range ending on an entry)
+        last = first;
+        for (int k = first; k < n && k < first + 120; k++) if (files[k] && r.chance(30)) { last = k; break; }
+    }
+    c.args = {(uint32_t)first, (uint32_t)last, (uint32_t)(r.chance(10) ? r.range(0, 1) : r.range(1, 8)), r.next(), c.stack};
+}
+static void make_tunes_load(Rng& r, FuzzCase& c) {        // load_list: the real list (changed), KWD sometimes on
+    tunes_setup(r, c, false);
+    if (r.chance(97)) tunes_list_serve(r, c, 70);
+    if (r.chance(20)) G(uint32_t, 0x460260) = 1;
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// misc.c: MESSAGES.TXT from the current directory (slot 3), loaded by the original
+static void messages_load(Rng& r, FuzzCase& c, int change_pct = 0) {
+    const std::vector<uint8_t>* real = fuzz_real_file("MESSAGES.TXT");
+    std::string s = real ? std::string(real->begin(), real->end()) : std::string();
+    if (r.chance(40)) s = "0,\"message zero\"\r\n" + s;                 // (the file has none)
+    if (r.chance(change_pct)) text_mutate(r, s, r.range(1, 6));
+    uint8_t* d = c.buffer(s.size() + 1, "messages.txt", false);
+    memcpy(d, s.data(), s.size());
+    fuzz_fs_put_ro(3, "messages.txt", d, (uint32_t)s.size());
+    fuzz_original_at(0x412547, 0, 0, 0, 0, "misc_load_messages");
+}
+static void misc_setup(Rng& r, FuzzCase& c, bool values = true, bool messages = false) {
+    game_setup(r, c, 128);
+    for (uint32_t a = 0x46024c; a <= 0x460264; a += 4) if (a != 0x460260) G(uint32_t, a) = 0;
+    G(uint32_t, 0x460264) = 0;                              // (no debug window set up on the first clue)
+    G(uint32_t, 0x45bcd4) = 0;                              // misc_debug_init's one-shot: done
+    G(uint32_t, 0x46025c) = 0;
+    G(int32_t, 0x460260) = r.chance(80) ? 0 : r.range(-3, 3);   // KWD
+    G(int32_t, 0x460248) = r.chance(50) ? 0 : 1;            // the path case
+    G(int32_t, 0x460240) = r.chance(70) ? r.range(0, 6) : r.range(28, 32);    // the deinits registered
+    for (int k = 0; k < 32; k++)                            // misc_get_kwd (no trace), misc_set_kwd (KWD = its EAX), none
+        G(uint32_t, 0x4601c0 + 4 * k) = r.chance(50) ? 0x413d01 : r.chance(80) ? 0x413d23 : 0;
+    if (values) values_load(r, c);
+    if (messages) messages_load(r, c);
+}
+static char* misc_text(Rng& r, FuzzCase& c, size_t extra = 0) {   // a writable string: paths, words, cases
+    static const char* const s[] = {"Hello World", "  two  words\tand a tab ", "DATA@B@RES@B@@B@X.PCX", "a/b//c@B@@B@@B@d",
+        "", " ", "\t\tx", "MiXeD cAsE 123 !@#", "one", "a b c d e f g h i j k l m n o p", "@B@@B@", "c:/Games/Bomb/../X.Y"};
+    std::string t = s[r.range(0, 11)];
+    for (size_t k; (k = t.find("@B@")) != std::string::npos;) t.replace(k, 3, std::string(1, (char)92));
+    if (r.chance(20)) for (int k = r.range(1, 20); k > 0; k--) t += (char)r.range(1, 255);
+    char* p = (char*)c.buffer(t.size() + 1 + extra, "the string");
+    memcpy(p, t.c_str(), t.size() + 1);
+    return p;
+}
+static void make_value_get(Rng& r, FuzzCase& c) {         // value_get / value_set (n, v)
+    misc_setup(r, c);
+    const int32_t n = G(int32_t, 0x460258);
+    const int32_t* v = (const int32_t*)G(uint32_t, 0x460254);
+    static const int32_t edge[] = {0, -1, 1, 2, -2};
+    int32_t k = r.range(-3, n + 3);                         // (mostly a value that's there: one not is fatal)
+    if (r.chance(25)) {                                     // (the edges: 0, n - 1, n, n + 1, -1)
+        const int32_t e = edge[r.range(0, 4)];
+        c.args = {(uint32_t)(e == 0 ? 0 : e == -1 ? n - 1 : e == 1 ? n : e == 2 ? n + 1 : -1), r.next(), r.next(), r.next(), c.stack};
+        return;
+    }
+    for (int tries = 0; tries < 50 && r.chance(95) && v && n > 0; tries++)
+        if (v[k = r.range(0, n - 1)] != -12345) break;
+    c.args = {(uint32_t)k, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_load_valuelst(Rng& r, FuzzCase& c) {     // VALUELST.RES changed; an earlier array or not
+    misc_setup(r, c, r.chance(50));
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "valuelst.res"), 0, 0, 0, "misc_data_path");
+    text_serve(r, c, 5, (const char*)p, "DATA\\RES\\VALUELST.RES", 70);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_load_messages(Rng& r, FuzzCase& c) {     // MESSAGES.TXT changed (or none)
+    misc_setup(r, c, true, r.chance(30));
+    if (r.chance(95)) text_serve(r, c, 4, "messages.txt", "MESSAGES.TXT", 70);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_get_message(Rng& r, FuzzCase& c) {       // get_message (n)
+    misc_setup(r, c, false, r.chance(85));
+    const int32_t n = G(int32_t, 0x46024c);
+    c.args = {(uint32_t)(r.chance(80) ? r.range(0, n + 2) : (int32_t)r.next()), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_misc_loaded(Rng& r, FuzzCase& c) {       // free_values_messages; init; call_deinits
+    misc_setup(r, c, r.chance(80), r.chance(80));
+    text_serve(r, c, 4, "messages.txt", "MESSAGES.TXT", 10);
+    if (G(uint32_t, 0x460254) == 0) {                       // (misc_init's own load: no VALUELST.RES is fatal)
+        const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "valuelst.res"), 0, 0, 0, "misc_data_path");
+        text_serve(r, c, 5, (const char*)p, "DATA\\RES\\VALUELST.RES", 0);
+    }
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_clue(Rng& r, FuzzCase& c) {              // clue (string); iclue (n)
+    misc_setup(r, c, false);
+    c.args = {r.chance(50) ? (uint32_t)misc_text(r, c) : r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_misc_string(Rng& r, FuzzCase& c) {       // strlwr / strupr / normalize_path (s)
+    misc_setup(r, c, false);
+    c.args = {(uint32_t)misc_text(r, c), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_split_words(Rng& r, FuzzCase& c) {       // (s, out[], max)
+    misc_setup(r, c, false);
+    char* s = misc_text(r, c);
+    const int32_t max = r.chance(10) ? r.range(-2, 0) : r.range(1, 20);
+    c.args = {(uint32_t)s, (uint32_t)c.buffer(4 * 40, "the words"), (uint32_t)max, r.next(), c.stack};
+}
+static void make_strlist(Rng& r, FuzzCase& c) {           // strlist_grow / strlist_free ({count, items})
+    misc_setup(r, c, false);
+    uint32_t* l = (uint32_t*)c.buffer(8, "the list");
+    l[0] = l[1] = 0;
+    for (int k = r.range(0, 6); k > 0; k--) {
+        fuzz_original_at(0x412b89, (uint32_t)l, 0, 0, 0, "misc_strlist_grow");
+        ((uint32_t*)l[1])[l[0] - 1] = r.chance(80) ? fuzz_original_at(0x4184d0, (uint32_t)r.range(1, 40), (uint32_t)db_text(c, "fuzz"), 1, 0, "mem_malloc") : 0;
+    }
+    c.args = {(uint32_t)l, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_strptr_cmp(Rng& r, FuzzCase& c) {        // (&a, &b)
+    misc_setup(r, c, false);
+    uint32_t* a = (uint32_t*)c.buffer(4, "a");
+    uint32_t* b = (uint32_t*)c.buffer(4, "b");
+    a[0] = (uint32_t)misc_text(r, c);
+    b[0] = r.chance(20) ? a[0] : (uint32_t)misc_text(r, c);
+    c.args = {(uint32_t)a, (uint32_t)b, r.next(), r.next(), c.stack};
+}
+static void make_misc_small(Rng& r, FuzzCase& c) {        // set_path_case, dir_name, get/set_kwd (n); point_in_rect (rect, x, y)
+    misc_setup(r, c, false);
+    int32_t* rc = (int32_t*)c.buffer(16, "the rect");
+    for (int k = 0; k < 4; k++) rc[k] = r.range(-5, 20);
+    c.args = {r.chance(50) ? (uint32_t)rc : (uint32_t)r.range(-2, 6), (uint32_t)r.range(-6, 25), (uint32_t)r.range(-6, 25), r.next(), c.stack};
+}
+static void make_point_in_rect(Rng& r, FuzzCase& c) {    // (rect, x, y): often on an edge
+    make_misc_small(r, c);
+    int32_t* rc = (int32_t*)c.buffer(16, "the rect");
+    for (int k = 0; k < 4; k++) rc[k] = r.range(-5, 20);
+    c.args.eax = (uint32_t)rc;
+    if (r.chance(60)) c.args.edx = (uint32_t)(rc[r.chance(50) ? 0 : 2] + r.range(-1, 1));
+    if (r.chance(60)) c.args.ebx = (uint32_t)(rc[r.chance(50) ? 1 : 3] + r.range(-1, 1));
+}
+static void make_list_files(Rng& r, FuzzCase& c) {        // list_files (pattern, &count)
+    misc_setup(r, c, false);
+    static const char* const pats[] = {"*.*", "*.txt", "*.TXT", "*.snd", "a*", "*.dat", "nothing*", "*"};
+    c.args = {(uint32_t)db_text(c, pats[r.range(0, 7)]), (uint32_t)c.buffer(4, "the count"), r.next(), r.next(), c.stack};
+}
+static void make_free_list(Rng& r, FuzzCase& c) {         // free_list (list, n): a list_files list
+    misc_setup(r, c, false);
+    uint32_t* n = (uint32_t*)c.buffer(4, "the count");
+    const uint32_t l = r.chance(90) ? fuzz_original_at(0x41404b, (uint32_t)db_text(c, "*.*"), (uint32_t)n, 0, 0, "misc_list_files") : 0;
+    c.args = {l, l ? *n : (uint32_t)r.range(0, 3), r.next(), r.next(), c.stack};
+}
+static void make_register_deinit(Rng& r, FuzzCase& c) {   // (fn)
+    misc_setup(r, c, false);
+    c.args = {r.chance(70) ? 0x413d01u : r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -4624,6 +4965,22 @@ static const FuzzTarget k_targets[] = {
     {"ani_load_file", 0, make_ani_load_file}, {"ani_load_all", 0, make_ani_load_all},
     {"ani_list_sequences", 0, make_ani_list}, {"ani_find_sequence", 0, make_ani_find},
     {"ani_sequence_state_count_by_name", 0, make_ani_find}, {"ani_seq_compare", 0, make_ani_compare},
+    {"options_save_ini", 0, make_options_save}, {"options_first_run", 0, make_options_first_run},
+    {"options_default_keys", 0, make_options}, {"options_load_ini", 0, make_options}, {"options_init", 0, make_options},
+    {"tunes_mem_alloc", 0, make_tunes_alloc}, {"tunes_mem_realloc", 0, make_tunes_mem}, {"tunes_mem_free", 0, make_tunes_mem},
+    {"tunes_read_sound_ini", 0, make_tunes_read_ini}, {"tunes_free_list", 0, make_tunes_loaded},
+    {"tunes_cull_series", 0, make_tunes_cull}, {"tunes_load_list", 0, make_tunes_load},
+    {"tunes_reload_list", 0, make_tunes_loaded}, {"tunes_reload_list_2", 0, make_tunes_loaded}, {"tunes_reload_list_3", 0, make_tunes_loaded},
+    {"value_get", 0, make_value_get}, {"value_set", 0, make_value_get}, {"misc_load_valuelst", 0, make_load_valuelst},
+    {"misc_get_message", 0, make_get_message}, {"misc_load_messages", 0, make_load_messages},
+    {"misc_free_values_messages", 0, make_misc_loaded}, {"misc_init", 0, make_misc_loaded}, {"misc_call_deinits", 0, make_misc_loaded},
+    {"clue", 0, make_clue}, {"iclue", 0, make_clue},
+    {"misc_strlwr", 0, make_misc_string}, {"misc_strupr", 0, make_misc_string}, {"misc_normalize_path", 0, make_misc_string},
+    {"misc_split_words", 0, make_split_words}, {"misc_strlist_grow", 0, make_strlist}, {"misc_strlist_free", 0, make_strlist},
+    {"misc_strptr_cmp", 0, make_strptr_cmp}, {"misc_strptr_cmp2", 0, make_strptr_cmp},
+    {"misc_set_path_case", 0, make_misc_small}, {"misc_point_in_rect", 0, make_point_in_rect}, {"misc_dir_name", 0, make_misc_small},
+    {"misc_get_kwd", 0, make_misc_small}, {"misc_set_kwd", 0, make_misc_small},
+    {"misc_list_files", 0, make_list_files}, {"misc_free_list", 0, make_free_list}, {"misc_register_deinit", 0, make_register_deinit},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
