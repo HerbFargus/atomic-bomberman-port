@@ -138,6 +138,22 @@ screens (0xb0000) are reserved in the fuzz process, windows are built straight i
 `window_create`), the dialogs' get_input runs with the message pump stubbed and keys scripted in the input queue,
 `tools/syncheck.bat` checks one file's syntax.
 
+### 2.3 Data: the plan (the user, 2026-10-14)
+
+- **Data parts only.** The loaders, parsers and savers; in the mixed modules the per-frame code goes to 2.5
+  (`extra_update_draw`, the campaign stage checks), the network sync to 2.7 (`scheme_net_sync`, the extras'
+  send/receive), the option screens and file pickers to 2.6. About 85 functions, ~33 KB.
+- **Fuzz on the real files.** The fuzz program reads the game's own ANI/PCX/RES/SCH/CAM/INI files from the
+  user's install at run time (never copied into the repo), plus damaged copies and generated ones.
+- **A third session** at the end of 2.3: options changed, another scheme, a campaign stage, the scheme editor --
+  the data paths the two sessions don't reach (and a regression test 2.6 will want).
+
+| Sub-stage | What |
+|---|---|
+| 2.3a images | `datafile_*` (loading, palette conversion, trimming), `pcx_*`, `ani_*` (RLE, frames, sequences, master.ali) |
+| 2.3b text data | VALUELST.RES and MESSAGES.TXT (`misc_load_*`, `value_get`/`value_set`, `misc_init`), options.ini (load, save, defaults, first run), SOUNDLST.RES and sound.ini (`tunes_load_list`, `tunes_cull_series`), the string and file-list helpers |
+| 2.3c level data | `scheme_*` (load, save, defaults, cells, titles), `extra_*` setup and EXTRA<n>.RES parsing, `campaign_load` and its table |
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
