@@ -110,6 +110,11 @@ void fuzz_ds_set_fail_rate(uint32_t rate);
 uint32_t __stdcall fake_DirectSoundCreate(uint32_t guid, uint32_t* out, uint32_t outer);
 uint32_t __stdcall fake_timeSetEvent(uint32_t delay, uint32_t res, uint32_t cb, uint32_t user, uint32_t flags);
 uint32_t __stdcall fake_timeKillEvent(uint32_t id);
+// made-up joysticks (fuzz_joy.cpp): reset for a case (then a compared region), and the winmm imports
+void fuzz_joy_reset(Rng& r, FuzzCase& c);
+uint32_t __stdcall fake_joyGetNumDevs();
+uint32_t __stdcall fake_joyGetDevCapsA(uint32_t id, uint8_t* caps, uint32_t size);
+uint32_t __stdcall fake_joyGetPosEx(uint32_t id, uint32_t* info);
 // for this case only, calls to an original go to its rewrite, on both sides (a callee whose stack leftovers
 // would differ by the caller's frame: the caller is compared with the callee's checked rewrite under it)
 void fuzz_use_rewrite(const char* name);

@@ -75,7 +75,12 @@ static int __stdcall fake_VirtualFree(void* addr, uint32_t size, uint32_t type) 
     return 1;
 }
 void fuzz_vm_reset() {
-    if (!g_vm_arena) g_vm_arena = (uint8_t*)VirtualAlloc(0, k_vm_slot * k_vm_max, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    // (64 MB reserved past the arena and never committed, and 64 KB before it: an original's runaway fill or copy
+    // faults there -- a skipped case -- instead of running on into this program's own memory)
+    if (!g_vm_arena) {
+        uint8_t* base = (uint8_t*)VirtualAlloc(0, 0x10000 + k_vm_slot * k_vm_max + 0x4000000, MEM_RESERVE, PAGE_NOACCESS);
+        g_vm_arena = base ? (uint8_t*)VirtualAlloc(base + 0x10000, k_vm_slot * k_vm_max, MEM_COMMIT, PAGE_READWRITE) : nullptr;
+    }
     memset(&g_vm, 0, sizeof g_vm);
     memset(g_vm_arena, 0xdd, k_vm_slot * k_vm_slots);
 }
@@ -430,6 +435,8 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!GetTimeZoneInformation", (void*)fake_GetTimeZoneInformation},
     {"!DirectSoundCreate", (void*)fake_DirectSoundCreate}, {"!timeSetEvent", (void*)fake_timeSetEvent},
     {"!timeKillEvent", (void*)fake_timeKillEvent},
+    {"!joyGetNumDevs", (void*)fake_joyGetNumDevs}, {"!joyGetDevCapsA", (void*)fake_joyGetDevCapsA},
+    {"!joyGetPosEx", (void*)fake_joyGetPosEx},
     // pure conversions: the real ones (the same answers for both sides)
     {"!FileTimeToLocalFileTime", (void*)FileTimeToLocalFileTime}, {"!LocalFileTimeToFileTime", (void*)LocalFileTimeToFileTime},
     {"!FileTimeToDosDateTime", (void*)FileTimeToDosDateTime}, {"!DosDateTimeToFileTime", (void*)DosDateTimeToFileTime},
@@ -577,8 +584,8 @@ static uint8_t* ref_page(uint32_t page) { return g_ref.data() + (page - k_watch_
 // Both sides run under one handler: a trapped import or a fault ends the run, named in g_trap_name.
 static int caught(EXCEPTION_POINTERS* e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
-    if (code != k_trap_code) {
-        sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
+    if (code != k_trap_code) sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
+    {
         static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
         if (trace) {                                         // (the code addresses on the stack: who got there)
             const uint32_t* sp = (const uint32_t*)e->ContextRecord->Esp;

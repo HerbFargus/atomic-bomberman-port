@@ -4271,10 +4271,15 @@ static void make_img_misc(Rng& r, FuzzCase& c) {          // the setters, the de
 // that the fuzz image holds garbage in: misc_data_path's rotating buffer, memory.c's procs, the message table
 // (none: each message a "missing" text), the progress bar (its window not made, no window system so it never
 // is), GNW's text height
+static void game_globals(Rng& r);
 static void game_setup(Rng& r, FuzzCase& c, uint32_t slots = 64) {
     g_vm_slots_next = slots;
     g_io_plain = true;
     db_setup(r, c, false, 0);
+    game_globals(r);
+}
+// (the globals alone: after another setup that made its own world, e.g. GNW's windows)
+static void game_globals(Rng& r) {
     G(uint32_t, 0x464824) = r.chance(80) ? 0 : 1;           // small-memory mode
     G(int32_t, 0x4604e8) = r.range(0, 4);
     G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback, its procs, no total
@@ -4298,6 +4303,8 @@ static void game_setup(Rng& r, FuzzCase& c, uint32_t slots = 64) {
     G(char, 0x464a80) = 0;
     G(uint32_t, 0x460c04) = 0;                              // cfg.ini not read yet (cfg_get_info reads it once)
     G(uint32_t, 0x4a37a8) = 0;                              // GNW's tickers: none
+    G(uint32_t, 0x46025c) = 0;                              // no debug window: a fatal exit goes straight out (not via the mouse)
+    G(uint32_t, 0x460264) = 0;
     G(uint32_t, 0x460c08) = 0;
     G(uint32_t, 0x45bcd4) = 0;                              // misc_debug_init's one-shot: done
 }
@@ -4598,9 +4605,9 @@ static std::string text_serve(Rng& r, FuzzCase& c, int slot, const std::string& 
 
 // VALUELST.RES loaded by the original, as the game has it before options or schemes are read (value_get of a
 // number not there is fatal); slot 5
-static void values_load(Rng& r, FuzzCase& c) {
+static void values_load(Rng& r, FuzzCase& c, int slot = 5) {
     const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "valuelst.res"), 0, 0, 0, "misc_data_path");
-    text_serve(r, c, 5, (const char*)p, "DATA\\RES\\VALUELST.RES", 0);
+    text_serve(r, c, slot, (const char*)p, "DATA\\RES\\VALUELST.RES", 0);
     fuzz_original_at(0x4121ff, 0, 0, 0, 0, "misc_load_valuelst");
 }
 // options.c's globals: the 21 option values (two strings) and the two key sets
@@ -5484,6 +5491,295 @@ static void make_tunes2_big(Rng& r, FuzzCase& c) {        // preload_all, preloa
     c.args = {(uint32_t)r.range(0, 1), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.4c: the joysticks (winmm, made up: fuzz_joy.cpp) --------------------------------------------------------
+// The state the game keeps (JoyState[10] at 0x46309c, 0x38 each; JOYCAPSA[10] at 0x4632cc, 0x194 each; the count
+// 0x464294, the raw device count 0x464298) set as polling would leave it, or oddly: ranges empty or upside down,
+// positions outside them, joysticks unplugged since
+static void joy_setup(Rng& r, FuzzCase& c) {
+    game_setup(r, c);
+    fuzz_joy_reset(r, c);
+    G(int32_t, 0x464294) = r.chance(80) ? r.range(0, 2) : r.range(0, 10);
+    G(int32_t, 0x464298) = r.chance(90) ? G(int32_t, 0x464294) : r.range(0, 20);
+    for (int i = 0; i < 10; i++) {
+        int32_t* s = (int32_t*)(0x46309c + 0x38 * i);
+        uint8_t* caps = (uint8_t*)(0x4632cc + 0x194 * i);
+        memset(caps, 0, 0x194);
+        const int32_t lo = r.chance(80) ? 0 : r.range(-100, 1000), hi = r.chance(80) ? 0xffff : r.range(-100, 70000);
+        *(int32_t*)(caps + 0x24) = lo; *(int32_t*)(caps + 0x28) = hi;
+        *(int32_t*)(caps + 0x2c) = r.chance(80) ? 0 : r.range(-100, 1000); *(int32_t*)(caps + 0x30) = r.chance(80) ? 0xffff : r.range(-100, 70000);
+        strcpy((char*)caps + 4, r.chance(50) ? "Pad" : "");
+        s[0] = r.chance(70) ? 1 : 0;                       // enabled, connected
+        s[1] = r.chance(70) ? 1 : 0;
+        s[2] = *(int32_t*)(caps + 0x24); s[3] = *(int32_t*)(caps + 0x28);
+        s[4] = *(int32_t*)(caps + 0x2c); s[5] = *(int32_t*)(caps + 0x30);
+        if (r.chance(15)) std::swap(s[2], s[3]);           // (an empty or upside-down range: not scaled)
+        if (r.chance(10)) s[3] = s[2];
+        for (int k = 6; k < 14; k++) s[k] = r.chance(70) ? r.range(0, 100) : r.range(-70000, 70000);
+    }
+}
+static void make_joy(Rng& r, FuzzCase& c) {               // get / get_prev / get_raw (n, &x, &y, &b); is_connected, caps, get_name (n)
+    joy_setup(r, c);
+    auto out = [&](const char* n) { return r.chance(80) ? (uint32_t)c.buffer(4, n) : 0; };
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : r.range(10, 12)), out("x"), out("y"), out("buttons"), c.stack};
+    if (c.args.eax > 9) c.args.eax = (uint32_t)r.range(0, 9);   // (no range checks: an index past 9 reads other globals)
+}
+// menu_get_key for the test screen: no key twice, then Escape
+static uint32_t g_joy_keys;
+static uint32_t __cdecl joy_key_next() { return ++g_joy_keys >= 3 ? 0x1b : 0; }
+static __declspec(naked) void joy_key_stub() {
+    __asm push ecx
+    __asm push edx
+    __asm call joy_key_next
+    __asm pop edx
+    __asm pop ecx
+    __asm ret
+}
+static void make_joy_test(Rng& r, FuzzCase& c) {           // test_screen: polls until Escape
+    joy_setup(r, c);
+    g_joy_keys = (uint32_t)r.range(0, 2);
+    c.regions.push_back({&g_joy_keys, 4});
+    c.region_names.push_back("the keys read");
+    fuzz_patch_jmp(0x4102b7, (const void*)joy_key_stub);    // menu_get_key
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// ---- 2.4c: graf.c (the game's drawing) -------------------------------------------------------------------------
+// GNW's windows (win_setup's), one of them graf's main window (its size the screen's), the game's globals, an
+// .ANI file loaded by the original (its frames), then what graf_init makes: the draw target (the window's
+// buffer or a buffer of its own), the background and the field bitmap (or none), the queue (some requests in
+// it), the ten remap tables, the palettes, a clip rectangle inside the screen
+static int32_t g_graf_w, g_graf_h;
+static uint32_t graf_mem(uint32_t n) { return fuzz_original_at(0x4184d0, n, 0x459178, 1, 0, "mem_malloc"); }
+static void graf_setup(Rng& r, FuzzCase& c, bool frames = true) {
+    g_vm_slots_next = 512;
+    g_io_plain = true;                                      // (the C library's files free: the .ANI load opens its own)
+    win_setup(r, c);
+    uint32_t font[10];                                      // (win_setup's fonts: game_globals' defaults would replace them)
+    for (int k = 0; k < 8; k++) font[k] = G(uint32_t, 0x45c378 + 4 * k);
+    font[8] = G(uint32_t, 0x49da90);
+    font[9] = G(uint32_t, 0x49d814);
+    const uint32_t gnw_up = G(uint32_t, 0x45c468);           // (game_globals says no window system: here there is one)
+    game_globals(r);
+    G(uint32_t, 0x45c468) = gnw_up;
+    for (int k = 0; k < 8; k++) G(uint32_t, 0x45c378 + 4 * k) = font[k];
+    G(uint32_t, 0x49da90) = font[8];
+    G(uint32_t, 0x49d814) = font[9];
+    // the main window: one with pixels, or (none) a made-up size
+    const int n = G(int32_t, 0x4a3994);
+    const uint32_t* w = n > 1 ? (const uint32_t*)G(uint32_t, 0x4a38c8 + 4 * r.range(1, n - 1)) : 0;
+    if (!w && G(int32_t, 0x45c468)) {                       // (none: one made by the original, as graf_init does)
+        const uint32_t st[2] = {0, 0};
+        const int32_t id = (int32_t)fuzz_original_stack(0x43c734, 2, st, 0, 0, (uint32_t)r.range(40, 160), (uint32_t)r.range(30, 120), "gnw_window_create");
+        if (id != -1) w = (const uint32_t*)fuzz_original_at(0x43dd7c, (uint32_t)id, 0, 0, 0, "gnw_window_get_window");
+    }
+    G(int32_t, 0x464ae4) = w ? (int32_t)w[0] : -1;
+    g_graf_w = w ? (int32_t)w[6] : r.range(16, 120);
+    g_graf_h = w ? (int32_t)w[7] : r.range(16, 90);
+    G(int32_t, 0x464a70) = g_graf_w;
+    G(int32_t, 0x464a6c) = g_graf_h;
+    G(int32_t, 0x460bc8) = g_graf_w;                       // pitch, height
+    G(int32_t, 0x460ba8) = g_graf_h;
+    const uint32_t wh = (uint32_t)(g_graf_w * g_graf_h);
+    auto image = [&]() { uint8_t* p = (uint8_t*)graf_mem(wh); for (uint32_t k = 0; p && k < wh; k++) p[k] = (uint8_t)(r.chance(30) ? 0 : r.next()); return (uint32_t)p; };
+    G(uint32_t, 0x460bcc) = r.chance(80) ? image() : 0;    // background, field bitmap
+    G(uint32_t, 0x460bc0) = r.chance(60) ? image() : 0;
+    G(uint32_t, 0x460bc4) = w && r.chance(50) ? G(uint32_t, (uint32_t)w + 0x2c) : r.chance(50) && G(uint32_t, 0x460bcc) ? G(uint32_t, 0x460bcc) : image();
+    if (!G(uint32_t, 0x460bc4)) G(uint32_t, 0x460bc4) = image();
+    int32_t* clip = (int32_t*)0x46058c;                    // a clip inside the screen (mostly all of it)
+    if (r.chance(60)) { clip[0] = 0; clip[1] = 0; clip[2] = g_graf_w; clip[3] = g_graf_h; }
+    else { clip[0] = r.range(0, g_graf_w - 1); clip[1] = r.range(0, g_graf_h - 1); clip[2] = r.range(clip[0] + 1, g_graf_w); clip[3] = r.range(clip[1] + 1, g_graf_h); }
+    for (int k = 0; k < 10; k++) {                          // the remap tables
+        uint8_t* t = (uint8_t*)graf_mem(0x100);
+        for (int i = 0; t && i < 256; i++) t[i] = (uint8_t)(r.chance(50) ? i : r.next());
+        G(uint32_t, 0x460564 + 4 * k) = (uint32_t)t;
+        G(uint8_t, 0x460bd0 + k) = (uint8_t)r.range(0, 100);
+        G(uint8_t, 0x460bda + k) = (uint8_t)r.range(0, 100);
+        G(uint8_t, 0x460be4 + k) = (uint8_t)r.range(0, 100);
+    }
+    for (int k = 0; k < 0x300; k++) { G(uint8_t, 0x46059c + k) = (uint8_t)r.next(); G(uint8_t, 0x46089c + k) = (uint8_t)r.next(); }
+    values_load(r, c, 2);                                   // (slot 2: win_setup's fonts are in 3-5)
+    G(uint32_t, 0x460bac) = 0;                              // the dialog picture: none
+    G(uint32_t, 0x460b9c) = 0xffffffff;                     // the remap window: closed
+    G(uint32_t, 0x460ba4) = 0;
+    G(int32_t, 0x460ba0) = r.range(0, 9);
+    // the frames: an .ANI file loaded by the original (ani.c's tables reset first)
+    g_ani_slot = 3;
+    g_ani_keys.clear();
+    g_ani_any.clear();
+    for (uint32_t a = 0x461b54; a <= 0x461b70; a += 4) G(uint32_t, a) = 0;
+    memset((void*)0x461ac4, 0, 0x90);
+    if (frames) {
+        const std::string f = ani_pick(r);
+        if (ani_serve(r, c, f, ani_path(c, ani_base(f) + ".ani"), false))
+            fuzz_original_at(0x41d3b5, (uint32_t)db_text(c, ani_base(f)), 0, 0, 0, "ani_load_file");
+        if (G(int32_t, 0x461b58) > 1)
+            fuzz_original_at(0x452231, G(uint32_t, 0x461b5c), G(uint32_t, 0x461b58), 0x3c, 0x41d669, "qsort");
+    }
+    // the queue: some requests already in it
+    G(uint32_t, 0x460bb0) = graf_mem(0x2580);
+    G(int32_t, 0x460bbc) = 0;
+    const int32_t nf = G(int32_t, 0x461b68);
+    for (int k = r.chance(50) && nf ? r.range(1, 12) : 0; k > 0; k--) {
+        uint32_t* q = (uint32_t*)(G(uint32_t, 0x460bb0) + 0x18 * G(int32_t, 0x460bbc)++);
+        q[0] = (uint32_t)r.range(0, 3);
+        q[1] = (uint32_t)r.range(-20, g_graf_w + 5);
+        q[2] = (uint32_t)r.range(-20, g_graf_h + 5);
+        q[3] = (uint32_t)r.range(0, nf - 1);
+        q[4] = (uint32_t)r.range(0, 12);
+        q[5] = G(uint32_t, 0x460564 + 4 * r.range(0, 9));
+    }
+}
+static int32_t graf_frame(Rng& r) { const int32_t nf = G(int32_t, 0x461b68); return nf > 0 ? r.range(0, nf - 1) : 0; }
+static void make_graf(Rng& r, FuzzCase& c) {              // (x, y, frame, colour/table/player): draw_frame*, queue_frame*, draw_frame_player
+    graf_setup(r, c);
+    c.args = {(uint32_t)r.range(-40, g_graf_w + 20), (uint32_t)r.range(-40, g_graf_h + 20), (uint32_t)graf_frame(r),
+              r.chance(40) ? G(uint32_t, 0x460564 + 4 * r.range(0, 9)) : (uint32_t)r.range(-2, 12), c.stack};
+    if (r.chance(10)) G(int32_t, 0x460bbc) = r.range(395, 400);   // (the queue nearly full)
+    if (r.chance(40) && G(int32_t, 0x461b68)) {             // (on a clip edge exactly: the frame's size from the original)
+        uint32_t* wh = (uint32_t*)c.buffer(16, "the frame's size");
+        const uint32_t st[1] = {(uint32_t)(wh + 3)};
+        fuzz_original_stack(0x41c5e0, 1, st, c.args.ebx, (uint32_t)wh, (uint32_t)(wh + 1), (uint32_t)(wh + 2), "ani_frame_info");
+        const int32_t* clip = (const int32_t*)0x46058c;
+        const int32_t fw = (int32_t)wh[0], fh = (int32_t)wh[1], hx = (int32_t)wh[2], hy = (int32_t)wh[3];
+        if (r.chance(50)) c.args.eax = (uint32_t)(r.chance(50) ? clip[0] - fw + hx : clip[2] + hx);
+        else c.args.edx = (uint32_t)(r.chance(50) ? clip[1] - fh + hy : clip[3] + hy);
+    }
+}
+static void make_graf_plain(Rng& r, FuzzCase& c) {        // no arguments, or one: targets, clears, restores, present, flush, palettes, reset_clip...
+    graf_setup(r, c);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_graf_rect(Rng& r, FuzzCase& c) {         // restore_background_rect (x, y, w, h); fill_rect (x, y, w, h; colour); blit(_trans) (src, x, y, w; h, src pitch)
+    graf_setup(r, c, false);
+    const int32_t x = r.range(0, g_graf_w - 1), y = r.range(0, g_graf_h - 1);
+    const int32_t w = r.range(0, g_graf_w - x), h = r.range(0, g_graf_h - y);
+    c.stack[0] = (uint32_t)r.range(0, 255);
+    c.args = {(uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, c.stack};
+}
+static void make_graf_blit(Rng& r, FuzzCase& c) {         // blit / blit_trans (src, x, y, w; h, src pitch)
+    graf_setup(r, c, false);
+    const int32_t x = r.range(0, g_graf_w - 1), y = r.range(0, g_graf_h - 1);
+    const int32_t w = r.range(0, g_graf_w - x), h = r.range(0, g_graf_h - y);
+    const int32_t sp = w + r.range(0, 8);
+    uint8_t* src = c.buffer((size_t)(sp * (h + 1) + 1), "the source", false);
+    for (int k = 0; k < sp * (h + 1); k++) src[k] = (uint8_t)(r.chance(30) ? 0 : r.next());
+    c.stack[0] = (uint32_t)h;
+    c.stack[1] = (uint32_t)sp;
+    c.args = {(uint32_t)src, (uint32_t)x, (uint32_t)y, (uint32_t)w, c.stack};
+}
+static void make_graf_clip(Rng& r, FuzzCase& c) {         // set_clip (rect)
+    graf_setup(r, c, false);
+    int32_t* rc = (int32_t*)c.buffer(16, "the rect");
+    for (int k = 0; k < 4; k++) rc[k] = r.range(-20, (k & 1 ? g_graf_h : g_graf_w) + 20);
+    c.args = {(uint32_t)rc, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_graf_pic(Rng& r, FuzzCase& c) {          // load_picture(_raw) (name, &w, &h); load_to_target, load_background, load_field_bitmap, show_picture (name)
+    graf_setup(r, c, false);
+    if (r.chance(70)) {                                     // (a 640x480 screen, as the game's: its pictures fit)
+        G(int32_t, 0x464a70) = 640; G(int32_t, 0x464a6c) = r.chance(80) ? 480 : 479; G(int32_t, 0x460bc8) = 640; G(int32_t, 0x460ba8) = 480;
+        G(uint32_t, 0x460bc4) = graf_mem(640 * 480);
+        G(uint32_t, 0x460bcc) = r.chance(80) ? graf_mem(640 * 480) : 0;
+    }
+    img_file(r, c, "pic.pcx");
+    img_db(c);
+    G(uint32_t, 0x45be38) = 0x41bb56;                       // datafile's name mangler and loader: the defaults
+    G(uint32_t, 0x45be34) = 0;
+    c.args = {(uint32_t)db_text(c, r.chance(90) ? "pic.pcx" : "none.pcx"), (uint32_t)c.buffer(4, "w"), (uint32_t)c.buffer(4, "h"), r.next(), c.stack};
+}
+static void make_graf_seq(Rng& r, FuzzCase& c) {          // draw_sequence_by_name (x, y, name): a loaded sequence
+    graf_setup(r, c);
+    const int32_t n = G(int32_t, 0x461b58);
+    const std::string name = n >= 1 ? (const char*)(G(uint32_t, 0x461b5c) + 0x3c * (uint32_t)r.range(0, n - 1)) : "";   // (one only: fatal; none: a fault)
+    c.args = {(uint32_t)r.range(-20, g_graf_w), (uint32_t)r.range(-20, g_graf_h), (uint32_t)db_text(c, name), r.next(), c.stack};
+}
+
+static void make_graf_remap(Rng& r, FuzzCase& c) {        // make_remap (n, r%, g%, b%; no cache): "<n>.rmp" there or not
+    graf_setup(r, c, false);
+    fuzz_fs_drop(5);                                        // (a slot for the .rmp)
+    const int32_t n = r.chance(95) ? r.range(0, 9) : r.range(10, 11);
+    if (r.chance(50)) {
+        char name[16];
+        sprintf(name, "%d.rmp", n);
+        const uint32_t sz = r.chance(80) ? 0x103 : (uint32_t)r.range(0, 0x110);
+        uint8_t* d = c.buffer(sz + 1, "an .rmp", false);
+        for (uint32_t k = 0; k < sz; k++) d[k] = (uint8_t)(r.chance(20) ? 0 : r.next());
+        fuzz_fs_put_ro(5, name, d, sz);
+    }
+    if (r.chance(60)) {                                     // (a system palette with channels that tie)
+        uint8_t* pal = c.buffer(0x300, "a palette", false);
+        for (int k = 0; k < 0x300; k += 3) {
+            pal[k] = (uint8_t)r.range(0, 63);
+            pal[k + 1] = r.chance(40) ? pal[k] : (uint8_t)r.range(0, 63);
+            pal[k + 2] = r.chance(30) ? pal[k + 1] : (uint8_t)r.range(0, 63);
+        }
+        fuzz_original_at(0x42c534, (uint32_t)pal, 0, 0, 0, "gnw_set_system_palette");
+    }
+    c.stack[0] = (uint32_t)(r.chance(60) ? 0 : 1);
+    auto pct = [&]() { return (uint32_t)(r.chance(80) ? r.range(0, 100) : r.range(-10, 300)); };
+    c.args = {(uint32_t)n, pct(), pct(), pct(), c.stack};
+}
+static void make_graf_player(Rng& r, FuzzCase& c) {       // player_color / player_text_color (p)
+    graf_setup(r, c, false);
+    G(int32_t, 0x464964) = 0;                               // (team play off: the teams are another module's)
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : r.range(-3, 40)), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_graf_rwin(Rng& r, FuzzCase& c) {         // the remap window: open/close/toggle, debug_draw, the arrows, players, reset, rebuild; print_value (v, x, y, colour)
+    graf_setup(r, c, false);
+    fuzz_fs_drop(5);
+    if (r.chance(50)) fuzz_original_at(0x4162f0, 0, 0, 0, 0, "graf_remap_window_open");
+    for (int k = 0; k < 10; k++) {                          // (the percentages: around the arrows' edges)
+        static const uint8_t v[] = {0, 1, 4, 5, 6, 95, 96, 99, 100, 101, 104, 250};
+        if (r.chance(50)) { G(uint8_t, 0x460bd0 + k) = v[r.range(0, 11)]; G(uint8_t, 0x460bda + k) = v[r.range(0, 11)]; G(uint8_t, 0x460be4 + k) = v[r.range(0, 11)]; }
+    }
+    c.args = {(uint32_t)r.range(0, 300), (uint32_t)r.range(0, 60), (uint32_t)r.range(0, 60), (uint32_t)r.range(0, 255), c.stack};
+}
+// (a box that fits the window, as the game's always does: past it, print's fatal exit tears GNW down -- in this
+// made-up world through wild writes that a skipped case doesn't undo)
+static void make_graf_text(Rng& r, FuzzCase& c) {         // print (win, str, max w, x; y, colour, outline); print_boxed (win, str, w, x; y, colour, bg); print_centered_v (win, str, cx, y; colour, outline)
+    graf_setup(r, c, false);
+    static const char* const s[] = {"Hi", "Player 1 wins!", "", "A longer line of text", "9"};
+    const char* str = s[r.range(0, 4)];
+    const uint32_t text = (uint32_t)db_text(c, str);
+    const int32_t tw = (int32_t)fuzz_original_at(G(uint32_t, 0x45c380), text, 0, 0, 0, "text width");
+    const int32_t th = (int32_t)fuzz_original_at(G(uint32_t, 0x45c37c), 0, 0, 0, 0, "text height");
+    const int32_t bw = tw + 2, bh = th + 2;
+    if (G(int32_t, 0x464ae4) == -1 || bw + 2 > g_graf_w || bh + 2 > g_graf_h) {   // (doesn't fit: an empty string)
+        c.args = {(uint32_t)G(int32_t, 0x464ae4), (uint32_t)db_text(c, ""), 2, 0, c.stack};
+        c.stack[0] = 0; c.stack[1] = 1; c.stack[2] = 2;
+        return;
+    }
+    const int32_t x = r.range(0, g_graf_w - bw - 1), y = r.range(0, g_graf_h - bh - 1);
+    c.stack[0] = (uint32_t)y;
+    c.stack[1] = (uint32_t)r.range(0, 255);
+    c.stack[2] = (uint32_t)r.range(0, 255);
+    c.args = {(uint32_t)G(int32_t, 0x464ae4), text, (uint32_t)(r.chance(70) ? bw + r.range(0, g_graf_w - bw - x - 1) : r.range(1, bw)), (uint32_t)x, c.stack};
+}
+static void make_graf_centered(Rng& r, FuzzCase& c) {     // print_centered_v (win, str, cx, y; colour, outline): cx the box's middle
+    make_graf_text(r, c);
+    const int32_t x = (int32_t)c.args.ecx, w = (int32_t)c.args.ebx;
+    c.args.ebx = (uint32_t)(x + (w + 1) / 2);
+    c.args.ecx = c.stack[0];
+    c.stack[0] = c.stack[1];
+    c.stack[1] = c.stack[2];
+}
+static void make_graf_nine(Rng& r, FuzzCase& c) {         // blit_nine_slice (src, sw, sh, dst; dw, dh); window_fill_frame (the dialog picture into the main window)
+    graf_setup(r, c, false);
+    const int32_t sw = r.range(3, 24), sh = r.range(3, 24);
+    uint8_t* src = c.buffer((size_t)(sw * sh), "the picture", false);
+    for (int k = 0; k < sw * sh; k++) src[k] = (uint8_t)r.next();
+    const int32_t dw = r.range(sw, 80), dh = r.range(sh, 60);
+    c.stack[0] = (uint32_t)dw;
+    c.stack[1] = (uint32_t)dh;
+    c.args = {(uint32_t)src, (uint32_t)sw, (uint32_t)sh, (uint32_t)c.buffer((size_t)(dw * dh), "the box"), c.stack};
+    G(uint32_t, 0x460bac) = (uint32_t)src;                  // (window_fill_frame's dialog picture)
+    G(int32_t, 0x460bb4) = sw;
+    G(int32_t, 0x460bb8) = sh;
+}
+static void make_graf_fill(Rng& r, FuzzCase& c) {         // window_fill_frame (window): the dialog picture tiled over it
+    make_graf_nine(r, c);
+    c.args.eax = r.chance(90) ? (uint32_t)G(int32_t, 0x464ae4) : some_win_id(r);
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -5708,6 +6004,75 @@ static const FuzzTarget k_targets[] = {
     {"tunes_preload_all", 0, make_tunes2_big},
     {"tunes_init", 0, make_tunes2_big},
     {"tunes_sound_init", 0, make_tunes2_big},
+    {"joy_get", 0, make_joy},
+    {"joy_get_prev", 0, make_joy},
+    {"joy_get_raw", 0, make_joy},
+    {"joy_is_connected", 0, make_joy},
+    {"joy_caps", 0, make_joy},
+    {"joy_caps_all", 0, make_joy},
+    {"joy_initonce", 0, make_joy},
+    {"joy_poll", 0, make_joy},
+    {"joy_get_name", 0, make_joy},
+    {"joy_test_screen", 0, make_joy_test},
+    {"graf_draw_frame", 0, make_graf},
+    {"graf_draw_frame_solid", 0, make_graf},
+    {"graf_draw_frame_remap", 0, make_graf},
+    {"graf_queue_frame", 0, make_graf},
+    {"graf_queue_frame_solid", 0, make_graf},
+    {"graf_queue_frame_remap", 0, make_graf},
+    {"graf_queue_frame_player", 0, make_graf},
+    {"graf_draw_frame_player", 0, make_graf},
+    {"graf_exit", 0, make_graf_plain},
+    {"graf_target_window", 0, make_graf_plain},
+    {"graf_target_background", 0, make_graf_plain},
+    {"graf_get_field_bitmap", 0, make_graf_plain},
+    {"graf_clear_target", 0, make_graf_plain},
+    {"graf_restore_background", 0, make_graf_plain},
+    {"graf_save_screen", 0, make_graf_plain},
+    {"graf_reset_clip", 0, make_graf_plain},
+    {"graf_stub_4175c6", 0, make_graf_plain},
+    {"graf_flush_queue", 0, make_graf_plain},
+    {"graf_present", 0, make_graf_plain},
+    {"graf_restore_palette", 0, make_graf_plain},
+    {"graf_apply_palette", 0, make_graf_plain},
+    {"graf_black_palette", 0, make_graf_plain},
+    {"graf_get_loaded_palette", 0, make_graf_plain},
+    {"graf_init", 0, make_graf_plain},
+    {"graf_restore_background_rect", 0, make_graf_rect},
+    {"graf_fill_rect", 0, make_graf_rect},
+    {"graf_blit", 0, make_graf_blit},
+    {"graf_blit_trans", 0, make_graf_blit},
+    {"graf_set_clip", 0, make_graf_clip},
+    {"graf_load_picture", 0, make_graf_pic},
+    {"graf_load_picture_raw", 0, make_graf_pic},
+    {"graf_load_to_target", 0, make_graf_pic},
+    {"graf_load_background", 0, make_graf_pic},
+    {"graf_load_field_bitmap", 0, make_graf_pic},
+    {"graf_show_picture", 0, make_graf_pic},
+    {"graf_draw_sequence_by_name", 0, make_graf_seq},
+    {"graf_make_remap", 0, make_graf_remap},
+    {"graf_player_color", 0, make_graf_player},
+    {"graf_player_text_color", 0, make_graf_player},
+    {"graf_remap_print_value", 0, make_graf_rwin},
+    {"graf_remap_debug_draw", 0, make_graf_rwin},
+    {"graf_remap_rebuild", 0, make_graf_rwin},
+    {"graf_remap_red_down", 0, make_graf_rwin},
+    {"graf_remap_red_up", 0, make_graf_rwin},
+    {"graf_remap_green_down", 0, make_graf_rwin},
+    {"graf_remap_green_up", 0, make_graf_rwin},
+    {"graf_remap_blue_down", 0, make_graf_rwin},
+    {"graf_remap_blue_up", 0, make_graf_rwin},
+    {"graf_remap_prev_player", 0, make_graf_rwin},
+    {"graf_remap_next_player", 0, make_graf_rwin},
+    {"graf_remap_reset", 0, make_graf_rwin},
+    {"graf_remap_window_open", 0, make_graf_rwin},
+    {"graf_remap_window_close", 0, make_graf_rwin},
+    {"graf_remap_window_toggle", 0, make_graf_rwin},
+    {"graf_print", 0, make_graf_text},
+    {"graf_print_boxed", 0, make_graf_text},
+    {"graf_print_centered_v", 0, make_graf_centered},
+    {"graf_blit_nine_slice", 0, make_graf_nine},
+    {"graf_window_fill_frame", 0, make_graf_fill},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
