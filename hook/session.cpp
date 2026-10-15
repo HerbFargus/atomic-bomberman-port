@@ -13,8 +13,8 @@
 // come to the front). It happens when Windows says, not when the game does, so a replay wouldn't make
 // the same calls.
 //   sound       DirectSound GetStatus / GetCurrentPosition (the game waits on voices and music)
-//   files       the ones the game writes and reads back (options.ini, nodename.ini, the stats files):
-//               a recording snapshots them; a replay runs on a fresh copy of the snapshot
+//   files       the ones the game writes and reads back (options.ini, nodename.ini, the stats files, and the
+//               schemes, which the editor saves): a recording snapshots them; a replay runs on a fresh copy
 // Network games aren't recorded yet (stage 2.7): the recording notes it if the game opens a socket.
 //
 // [session] in bmport.ini:
@@ -118,12 +118,42 @@ static FrameRec frame_hash() {
     return r;
 }
 
+// [session] shot=<frame>: that frame's screen to shot-<frame>.bmp in the session's folder (8-bit, its palette)
+static uint64_t g_shot = UINT64_MAX;
+static void shot(uint64_t frame) {
+    int w = 0, h = 0;
+    const PALETTEENTRY* pal = 0;
+    const uint8_t* px = display_screen(&w, &h, &pal);
+    if (!px || !pal) return;
+    char name[64];
+    sprintf(name, "shot-%llu.bmp", frame);
+    FILE* f = fopen((g_dir + name).c_str(), "wb");
+    if (!f) return;
+    const uint32_t row = (uint32_t)(w + 3) & ~3u, off = 14 + 40 + 1024, size = off + row * (uint32_t)h;
+    uint8_t hd[54] = {'B', 'M'};
+    *(uint32_t*)(hd + 2) = size; *(uint32_t*)(hd + 10) = off; *(uint32_t*)(hd + 14) = 40;
+    *(int32_t*)(hd + 18) = w; *(int32_t*)(hd + 22) = -h; *(uint16_t*)(hd + 26) = 1; *(uint16_t*)(hd + 28) = 8;
+    *(uint32_t*)(hd + 34) = row * (uint32_t)h; *(uint32_t*)(hd + 46) = 256;
+    fwrite(hd, 1, 54, f);
+    for (int i = 0; i < 256; i++) { const uint8_t q[4] = {pal[i].peBlue, pal[i].peGreen, pal[i].peRed, 0}; fwrite(q, 1, 4, f); }
+    std::vector<uint8_t> line(row, 0);
+    for (int y = 0; y < h; y++) { memcpy(line.data(), px + y * w, (size_t)w); fwrite(line.data(), 1, row, f); }
+    fclose(f);
+    logf("session: frame %llu saved to %s", frame, name);
+}
+
+static bool g_last_bad;
 void session_frame() {
     if (!g_mode || g_diverged) return;
+    if (g_frames == g_shot) shot(g_frames);
     FrameRec now = frame_hash();
     FrameRec rec = now;
     bool replayed = session_io(K_FRAME, &rec, sizeof rec);
-    if (replayed && (rec.all != now.all)) {
+    const bool bad = replayed && rec.all != now.all;
+    if (replayed && bad != g_last_bad && g_first_bad != UINT64_MAX && g_bad_frames < 1000)
+        logf("session: frame %llu %s", g_frames, bad ? "differs again" : "matches again");
+    g_last_bad = bad;
+    if (bad) {
         g_bad_frames++;
         if (g_first_bad == UINT64_MAX) {
             g_first_bad = g_frames;
@@ -237,9 +267,36 @@ static const char* own_file(const char* path) {
     for (const char* f : k_own_files) if (!_stricmp(base, f)) return f;
     return 0;
 }
+// The schemes too (DATA\SCHEMES\*.SCH): the scheme editor saves them. A recording keeps the folder as it was in
+// start\schemes\; a replay runs on a fresh copy of that (an older recording without one: of the install's), and
+// every path whose name ends ".sch" -- the picker's "*.SCH" listing too -- goes there.
+static bool is_scheme(const char* base) {
+    const size_t n = strlen(base);
+    return n >= 4 && !_stricmp(base + n - 4, ".sch");
+}
 static std::string redirect(const char* path) {
-    const char* f = session_replaying() ? own_file(path) : 0;
-    return f ? g_work + f : std::string(path);
+    if (!session_replaying() || !path) return std::string(path ? path : "");
+    if (const char* f = own_file(path)) return g_work + f;
+    const char* base = path;
+    for (const char* c = path; *c; c++) if (*c == '\\' || *c == '/' || *c == ':') base = c + 1;
+    if (is_scheme(base)) return g_work + "schemes\\" + base;
+    return std::string(path);
+}
+// every *.SCH of one folder into another (emptied first)
+static void copy_schemes(const std::string& from, const std::string& to) {
+    CreateDirectoryA(to.c_str(), 0);
+    WIN32_FIND_DATAA d;
+    HANDLE h = FindFirstFileA((to + "*.*").c_str(), &d);
+    if (h != INVALID_HANDLE_VALUE) {
+        do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA((to + d.cFileName).c_str());
+        while (FindNextFileA(h, &d));
+        FindClose(h);
+    }
+    h = FindFirstFileA((from + "*.SCH").c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do CopyFileA((from + d.cFileName).c_str(), (to + d.cFileName).c_str(), FALSE);
+    while (FindNextFileA(h, &d));
+    FindClose(h);
 }
 
 typedef HANDLE(WINAPI* CreateFileA_t)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -275,6 +332,7 @@ void session_init(const char* game_dir) {
     ini_str("session", "play", "", play, sizeof play);
     bool record = ini_int("session", "record", 0) != 0;
     g_exit_at_end = ini_int("session", "exit", 1) != 0;
+    g_shot = (uint64_t)ini_int("session", "shot", -1);
     if (!*play && !record) return;
 
     std::string sessions = g_game_dir + "sessions\\";
@@ -299,6 +357,8 @@ void session_init(const char* game_dir) {
             DeleteFileA((g_work + f).c_str());
             CopyFileA((g_dir + "start\\" + f).c_str(), (g_work + f).c_str(), FALSE);
         }
+        const bool kept = GetFileAttributesA((g_dir + "start\\schemes").c_str()) != INVALID_FILE_ATTRIBUTES;
+        copy_schemes(kept ? g_dir + "start\\schemes\\" : g_game_dir + "DATA\\SCHEMES\\", g_work + "schemes\\");
         g_mode = 2;
         logf("session: REPLAYING %s (%llu frames, %zu bytes); real input is ignored", g_dir.c_str(), g_rec_frames,
              g_play.size());
@@ -310,6 +370,7 @@ void session_init(const char* game_dir) {
         CreateDirectoryA(g_dir.c_str(), 0);
         CreateDirectoryA((g_dir + "start").c_str(), 0);
         for (const char* f : k_own_files) CopyFileA((g_game_dir + f).c_str(), (g_dir + "start\\" + f).c_str(), FALSE);
+        copy_schemes(g_game_dir + "DATA\\SCHEMES\\", g_dir + "start\\schemes\\");
         g_file = fopen((g_dir + "session.bin").c_str(), "wb");
         if (!g_file) { logf("session: can't write to %s", g_dir.c_str()); return; }
         fwrite(k_magic, 1, 8, g_file);
