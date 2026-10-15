@@ -22,6 +22,9 @@
 //   play=<name>   replay sessions\<name>: input is ignored, the recorded values are handed back, every
 //                 frame is compared, and the game quits when the recording ends (exit=0 keeps it running).
 //                 The log ends with "IDENTICAL over N frames" or the first frame where they part.
+//   rebase=1      with play= and [port] default=original: this replay's screens become the recording's (the
+//                 recording is kept as session.recorded.bin), for one whose screens the original can't reproduce
+//   shot=<frame>  with play=: that frame's screen to shot-<frame>.bmp
 //
 // Each frame (one pass through get_input) records a hash of the 8-bit screen and its palette, and of the
 // screen in a 4 x 4 grid of tiles (160 x 120 each) so a difference can be placed.
@@ -46,6 +49,7 @@ static int g_mode;                                  // 0 off, 1 recording, 2 rep
 static DWORD g_main_tid;
 static FILE* g_file;
 static std::vector<uint8_t> g_play;                 // the whole recording, when replaying
+static std::vector<uint8_t> g_rebased;              // [session] rebase=1: the recording with this run's frames
 static size_t g_at;                                 // read position in it
 static std::string g_dir;                           // the session folder (with a trailing backslash)
 static std::string g_work;                          // replay: where the game's own files are redirected
@@ -149,6 +153,7 @@ void session_frame() {
     FrameRec now = frame_hash();
     FrameRec rec = now;
     bool replayed = session_io(K_FRAME, &rec, sizeof rec);
+    if (replayed && !g_rebased.empty()) memcpy(&g_rebased[g_at - sizeof now], &now, sizeof now);
     const bool bad = replayed && rec.all != now.all;
     if (replayed && bad != g_last_bad && g_first_bad != UINT64_MAX && g_bad_frames < 1000)
         logf("session: frame %llu %s", g_frames, bad ? "differs again" : "matches again");
@@ -172,6 +177,18 @@ void session_frame() {
 static void finish_replay(const char* why) {
     if (g_diverged) return;
     g_diverged = true;                                  // from here the game runs live
+    // rebase: this run's frames become the recording's (the recording itself kept as session.recorded.bin) --
+    // for a recording whose screens the replay can't reproduce on the original code (input the recorder misses)
+    if (!g_rebased.empty()) {
+        const std::string bin = g_dir + "session.bin", kept = g_dir + "session.recorded.bin";
+        if (GetFileAttributesA(kept.c_str()) == INVALID_FILE_ATTRIBUTES) CopyFileA(bin.c_str(), kept.c_str(), TRUE);
+        if (FILE* f = fopen(bin.c_str(), "wb")) {
+            fwrite(g_rebased.data(), 1, g_rebased.size(), f);
+            fclose(f);
+            logf("session: REBASED %s on this run's %llu frames (%llu differed from the recording; it is kept as "
+                 "session.recorded.bin)", g_dir.c_str(), g_frames, g_bad_frames);
+        }
+    }
     if (g_bad_frames)
         logf("session: replay of %s finished (%s): %llu frames, %llu DIFFERENT, the first at frame %llu",
              g_dir.c_str(), why, g_frames, g_bad_frames, g_first_bad);
@@ -344,6 +361,7 @@ void session_init(const char* game_dir) {
             return;
         }
         g_at = 8;
+        if (ini_int("session", "rebase", 0) != 0) g_rebased = g_play;
         for (size_t at = 8; at + 5 <= g_play.size();) {   // count the recorded frames
             uint32_t n = g_play[at + 1] | g_play[at + 2] << 8 | g_play[at + 3] << 16 | (uint32_t)g_play[at + 4] << 24;
             if (at + 5 + (size_t)n > g_play.size()) break;
