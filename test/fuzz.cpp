@@ -404,6 +404,8 @@ static const struct { const char* name; void* fn; } k_faked[] = {
     {"!SetConsoleCtrlHandler", (void*)fake_SetConsoleCtrlHandler},
     {"!timeGetTime", (void*)fake_timeGetTime}, {"!GetKeyState", (void*)fake_GetKeyState},
     {"!GetTimeZoneInformation", (void*)fake_GetTimeZoneInformation},
+    {"!DirectSoundCreate", (void*)fake_DirectSoundCreate}, {"!timeSetEvent", (void*)fake_timeSetEvent},
+    {"!timeKillEvent", (void*)fake_timeKillEvent},
     // pure conversions: the real ones (the same answers for both sides)
     {"!FileTimeToLocalFileTime", (void*)FileTimeToLocalFileTime}, {"!LocalFileTimeToFileTime", (void*)LocalFileTimeToFileTime},
     {"!FileTimeToDosDateTime", (void*)FileTimeToDosDateTime}, {"!DosDateTimeToFileTime", (void*)DosDateTimeToFileTime},
@@ -437,6 +439,19 @@ uint32_t fuzz_original_at(uint32_t addr, uint32_t eax, uint32_t edx, uint32_t eb
     return r;
 }
 
+static bool setup_call_stack(uint32_t fn, int n, const uint32_t* st, uint32_t a, uint32_t d, uint32_t b, uint32_t c, uint32_t* r) {
+    __try { *r = watcall_stack(fn, n, st, a, d, b, c); return true; }
+    __except (caught(GetExceptionInformation())) { return false; }
+}
+uint32_t fuzz_original_stack(uint32_t addr, int n, const uint32_t* stack, uint32_t eax, uint32_t edx, uint32_t ebx,
+                             uint32_t ecx, const char* name) {
+    uint32_t r = 0;
+    if (!setup_call_stack(addr, n, stack, eax, edx, ebx, ecx, &r)) {
+        fprintf(stderr, "a generator's setup call %s reached %s\n", name, g_trap_name);
+        ExitProcess(3);
+    }
+    return r;
+}
 uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args) {
     return cdecl_call(find(name)->addr, n, args);
 }

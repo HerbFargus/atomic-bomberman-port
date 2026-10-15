@@ -204,6 +204,22 @@ Everything in these modules is reachable (`tools/reach.py`): about 178 functions
 | 2.4b tunes | the rest of tunes.c (29): music, effects, the cache and its staging, preload, `tunes_init` |
 | 2.4c graf + joy | graf.c (59: pictures, frames and the draw queue, remaps and the debug remap window, player colours, text, nine-slice boxes, clipping) and joy (10) |
 
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.4a sound library (2026-10-15) | `hook/sound_lib.h` (the record, the fade record, the I/O table, the globals, the DirectSound vtable calls), `hook/rw_sound_util.cpp` (hooks, accessors, setters, stubs, `sound_link`), `hook/rw_sound_core.cpp` (`soundInit`/`sound_exit`, allocate, load, set_data, the buffer fill and the streaming refresh, delete), `hook/rw_sound_play.cpp` (play/stop/pause/resume, `soundContinue` and the all-sounds walks, volume/pan/position, the fade timer and fades); the two volume conversions (x87) in `hook/gnw_asm.asm` -- the header and the three files by four subagents | `test/fuzz_dsound.cpp`: a fake DirectSound (and its buffers, and the winmm timer) whose state, call log included, is a compared region; 1k fuzz cases per function on the install's .RSS files with DirectSound failing on a schedule both sides share, planted bugs caught; all four sessions IDENTICAL with the library replaced; the 47 shadowable ones shadowed with 0 differences |
+
+2.4a kept: `sound_play` and `sound_get_position` read the play cursor even when GetCurrentPosition fails (their
+uninitialised stack word; the fake writes 0 then, so both sides read the same); `sound_set_volume` stores the
+volume before its null check; pause/resume set an error for a null sound and carry on; four setters return
+"bad argument" on success; `soundInit` ignores two arguments and exits when the primary buffer can't be made;
+`sound_load` tiles a short read for a looping memory sound (a 0-byte read loops for ever); the refresh's retry
+Lock uses the global block size and a short lock below the minimum returns still locked; `sound_set_looping`
+keeps only 16 bits of the count; a fade-to-0 of an auto-delete sound reads the freed sound. The fade timer runs
+on winmm's thread in the game (`sound_fade_tick`). Plants that couldn't differ: the pan/frequency bits (the
+default flags already hold both), the 0x20 error-string boundary, the play-count drop (only reached playing).
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

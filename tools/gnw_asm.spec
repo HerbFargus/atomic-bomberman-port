@@ -19,3 +19,11 @@ entry 42cf84 gnw_color_set_brightness
 # conditions, then gnw_mouse_simulate_input
 range 4313c8 4314bd
 entry 4313c8 gnw_mouse_info
+
+# the sound library's volume conversions (stage 2.4a): 0..0x7fff to DirectSound's hundredths of a decibel,
+# -1000*ln(32767/v)/ln 2 clamped to -10000..0; and back, 32767/2^(-v/1000) against the master volume, with a
+# debug line when it differs from the stored volume by more than 20
+range 41a454 41a50d
+entry 41a454 sound_volume_to_directsound
+range 41a614 41a729
+entry 41a614 sound_get_volume

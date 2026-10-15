@@ -5138,6 +5138,221 @@ static void make_scheme_save(Rng& r, FuzzCase& c) {       // save (name): after 
     c.args = {(uint32_t)db_text(c, r.chance(90) ? "out.sch" : "OUT"), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.4a: the sound library (sound.c) on a made-up DirectSound ------------------------------------------------
+// The library initialised by the original soundInit against the fake (fuzz_dsound.cpp), some sounds made by the
+// original sound_allocate and loaded by the original sound_load from the install's .RSS files (raw PCM, served
+// read-only), some playing; then DirectSound may fail now and then (a schedule both sides share).
+static uint32_t g_snd[6];                                  // the sounds the setup made
+static int g_snd_n;
+static std::string rss_pick(Rng& r) {                      // a small .RSS (the fake's buffers hold 512 KB in all)
+    const std::vector<std::string>& v = fuzz_real_list("DATA\\SOUND\\*.RSS");
+    if (v.empty()) return "";
+    for (int k = 0; k < 20; k++) {
+        const std::string& n = v[r.range(0, (int)v.size() - 1)];
+        const std::vector<uint8_t>* d = fuzz_real_file(("DATA\\SOUND\\" + n).c_str());
+        if (d && d->size() < 40000) return n;
+    }
+    return v[0];
+}
+// a .RSS (the install's, cut sometimes) in `slot` as `name`
+static void rss_serve(Rng& r, FuzzCase& c, int slot, const char* name) {
+    const std::string f = rss_pick(r);
+    const std::vector<uint8_t>* d = f.empty() ? nullptr : fuzz_real_file(("DATA\\SOUND\\" + f).c_str());
+    uint32_t n = d ? (uint32_t)d->size() : (uint32_t)r.range(0, 3000);
+    if (d && r.chance(15)) n = (uint32_t)r.range(0, (int)n);
+    uint8_t* b = c.buffer(n + 16, "a .RSS's bytes", false);
+    for (uint32_t k = 0; k < n; k++) b[k] = d ? (*d)[k] : (uint8_t)r.next();
+    fuzz_fs_put_ro(slot, name, b, n);
+    c.describe += " " + (d ? f : std::string("noise")) + " (" + std::to_string(n) + " bytes)";
+}
+static void sound_setup(Rng& r, FuzzCase& c, bool init = true, int sounds = -1) {
+    game_setup(r, c, 256);
+    fuzz_ds_reset(c, 0, r.next());
+    for (uint32_t a = 0x461798; a <= 0x4617c0; a += 4) G(uint32_t, a) = 0;   // the library's globals: not set up
+    G(uint32_t, 0x45bd70) = 0;                              // no fades, none free, no fade timer
+    G(uint32_t, 0x45bd74) = 0;
+    G(int32_t, 0x45bd78) = -1;
+    G(uint32_t, 0x45bd80) = 0x418777;                       // the memory procs: the defaults
+    G(uint32_t, 0x45bd84) = 0x41879f;
+    G(uint32_t, 0x45bd88) = 0x4187cb;
+    G(uint32_t, 0x45bdac) = 0x4189a0;                       // the name mangler: the default
+    G(uint32_t, 0x45c4d0) = 0x1234;                         // the game's window
+    g_snd_n = 0;
+    if (!init) return;
+    const uint32_t rate[] = {r.chance(70) ? 22050u : r.chance(50) ? 11025u : 44100u};
+    fuzz_original_stack(0x418ff7, 1, rate, r.next(), (uint32_t)r.range(2, 8), r.next(), r.chance(80) ? 0x1000u : (uint32_t)r.range(1, 8) * 0x400,
+                        "soundInit");
+    for (int k = sounds < 0 ? r.range(0, 3) : sounds; k > 0 && g_snd_n < 3; k--) {   // (slots 3-5)
+        static const uint32_t types[] = {1, 2, 5, 6, 0x11, 0x12, 0x22, 0x32};
+        const uint32_t type = types[r.range(0, 7)], flags = (uint32_t)(r.chance(50) ? 2 : 0) | (r.chance(50) ? 8 : 0) | (r.chance(30) ? 4 : 0);
+        const uint32_t s = fuzz_original_at(0x4195bc, type, flags, 0, 0, "sound_allocate");
+        g_snd[g_snd_n++] = s;
+        if (g_snd_n <= 2 && r.chance(80)) {        // (files in slots 3-4; 5 is a target's)
+            char name[16];
+            sprintf(name, "s%d.rss", g_snd_n);
+            rss_serve(r, c, 2 + g_snd_n, name);
+            fuzz_original_at(0x41986d, s, (uint32_t)db_text(c, name), 0, 0, "sound_load");
+            if (r.chance(50)) fuzz_original_at(0x419d88, s, 0, 0, 0, "sound_play");
+        }
+    }
+    fuzz_ds_set_fail_rate(r.chance(70) ? 0 : (uint32_t)r.range(5, 60));
+}
+static uint32_t snd_pick(Rng& r) { return g_snd_n && r.chance(90) ? g_snd[r.range(0, g_snd_n - 1)] : 0; }
+static uint32_t snd_loaded(Rng& r, FuzzCase& c, bool streamed) {
+    for (int k = 0; k < g_snd_n; k++) {
+        const uint32_t s = g_snd[r.range(0, g_snd_n - 1)];
+        if (G(uint32_t, s + 0x24) && (!streamed || (G(uint32_t, s + 0x44) & 2)) && r.chance(80)) return s;
+    }
+    const uint32_t s = fuzz_original_at(0x4195bc, streamed ? 2u : (uint32_t)(r.chance(50) ? 1 : 2), (uint32_t)(r.chance(50) ? 8 : 0), 0, 0, "sound_allocate");
+    rss_serve(r, c, 5, "own.rss");
+    fuzz_original_at(0x41986d, s, (uint32_t)db_text(c, "own.rss"), 0, 0, "sound_load");
+    if (r.chance(70)) fuzz_original_at(0x419d88, s, 0, 0, 0, "sound_play");
+    return s;
+}
+
+// a sound's callback (watcall: eax = its data, edx = the event): each call logged (the data, the event)
+static uint32_t g_snd_cb[1 + 16 * 2];
+static void __cdecl snd_cb_note(uint32_t data, uint32_t ev) {
+    if (g_snd_cb[0] >= 16) return;
+    uint32_t* e = g_snd_cb + 1 + 2 * g_snd_cb[0]++;
+    e[0] = data; e[1] = ev;
+}
+static __declspec(naked) void snd_cb_stub() {
+    __asm push ecx
+    __asm push edx
+    __asm push ebx
+    __asm push edx
+    __asm push eax
+    __asm call snd_cb_note
+    __asm add esp, 8
+    __asm pop ebx
+    __asm pop edx
+    __asm pop ecx
+    __asm ret
+}
+// the setup, then (on the sounds made) callbacks, loops, some fades and pauses, all by the originals
+static void sound_world(Rng& r, FuzzCase& c, bool init = true) {
+    sound_setup(r, c, init);
+    memset(g_snd_cb, 0, sizeof g_snd_cb);
+    c.regions.push_back({g_snd_cb, sizeof g_snd_cb});
+    c.region_names.push_back("the sound callbacks");
+    const uint32_t rate = G(uint32_t, 0x45c4d0);           // (keep the DirectSound failures for the target)
+    (void)rate;
+    for (int k = 0; k < g_snd_n; k++) {
+        const uint32_t s = g_snd[k];
+        if (r.chance(50)) fuzz_original_at(0x41a84d, s, (uint32_t)snd_cb_stub, 0x100 + k, 0, "sound_set_callback");
+        if (r.chance(20)) fuzz_original_at(0x41a3c9, s, (uint32_t)r.range(0, 3), 0, 0, "sound_set_looping");
+        if (G(uint32_t, s + 0x24) && r.chance(50)) fuzz_original_at(0x41a50d, s, (uint32_t)r.range(0, 0x4000), 0, 0, "sound_set_volume");   // (so a fade can go up)
+        if (G(uint32_t, s + 0x24) && r.chance(30)) fuzz_original_at(0x41b7dd, s, (uint32_t)(r.chance(40) ? (r.chance(50) ? 25 : 50) : r.range(1, 40)), (uint32_t)(r.chance(50) ? 0 : r.range(1, 0x7fff)), 0, "sound_fade");
+        if (G(uint32_t, s + 0x24) && r.chance(15)) fuzz_original_at(0x41a9ce, s, 0, 0, 0, "sound_pause");
+        if (r.chance(10)) fuzz_ds_set_status(G(uint32_t, s + 0x24), 0);    // (the buffer ran out)
+        if (r.chance(8)) G(uint8_t, s + 0x40) = (uint8_t)(r.chance(50) ? 3 : r.chance(50) ? 0xa : 0);  // (odd statuses: done+playing...)
+    }
+}
+static void make_snd(Rng& r, FuzzCase& c) {               // most: (sound, a number, a number, a number)
+    sound_world(r, c, r.chance(90));
+    static const uint32_t nums[] = {0, 1, 2, 3, 4, 8, 0x10, 0x20, 0x7fff, 0x8000, 0xffff, 0xffffffff, 100, 1000};
+    auto num = [&]() { return r.chance(70) ? nums[r.range(0, 13)] : r.next() % 0x20000; };
+    c.args = {r.chance(4) ? 0 : r.chance(3) ? num() : G(int32_t, 0x4617b8) ? snd_loaded(r, c, r.chance(30)) : snd_pick(r), num(), num(), num(), c.stack};
+    for (int k = 0; k < 4; k++) c.stack[k] = r.chance(50) ? 0 : 0x418957;  // (file-I/O procs: none, or close)
+}
+static void make_snd_master(Rng& r, FuzzCase& c) {        // set_master_volume (v)
+    make_snd(r, c);
+    static const int32_t v[] = {0, 1, 0x7ffe, 0x7fff, 0x8000, -1, 0x4000};
+    c.args.eax = (uint32_t)(r.chance(60) ? v[r.range(0, 6)] : r.range(0, 0x7fff));
+}
+static void make_snd_alloc(Rng& r, FuzzCase& c) {         // allocate (type, flags)
+    sound_world(r, c);
+    static const uint32_t types[] = {1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x20, 0x22, 0x32, 0};
+    c.args = {types[r.range(0, 11)], (uint32_t)r.range(0, 0x7f), r.next(), r.next(), c.stack};
+}
+static void make_snd_link(Rng& r, FuzzCase& c) {          // link (a record not on the list)
+    sound_world(r, c);
+    uint8_t* s = (uint8_t*)fuzz_original_at(0x4184d0, 0x94, (uint32_t)db_text(c, "fuzz"), 1, 0, "mem_malloc");
+    if (s) memset(s, 0, 0x94);
+    c.args = {(uint32_t)s, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_snd_init(Rng& r, FuzzCase& c) {          // soundInit (_, num_buffers, _, data_size; rate)
+    sound_world(r, c, false);
+    fuzz_ds_set_fail_rate(r.chance(60) ? 0 : (uint32_t)r.range(5, 80));
+    c.stack[0] = r.chance(70) ? 22050 : r.chance(50) ? 11025 : 44100;
+    c.args = {r.next(), (uint32_t)r.range(0, 8), r.next(), r.chance(80) ? 0x1000u : (uint32_t)r.range(0, 8) * 0x400, c.stack};
+}
+static void make_snd_load(Rng& r, FuzzCase& c) {          // load (a new sound, a file)
+    sound_world(r, c);
+    const uint32_t s = fuzz_original_at(0x4195bc, (uint32_t)(r.chance(50) ? 1 : 2) | (r.chance(30) ? 0x10 : 0) | (r.chance(20) ? 4 : 0),
+                                        (uint32_t)(r.chance(50) ? 8 : 0), 0, 0, "sound_allocate");
+    rss_serve(r, c, 5, "load.rss");                         // (slot 5: the setup's third sound is never loaded then)
+    c.args = {s, (uint32_t)db_text(c, r.chance(95) ? "load.rss" : "none.rss"), r.next(), r.next(), c.stack};
+}
+static void make_snd_data(Rng& r, FuzzCase& c) {          // set_data / buffer_fill (sound, bytes, size)
+    sound_world(r, c);
+    const uint32_t n = (uint32_t)r.range(0, 6000);
+    uint8_t* d = c.buffer(n + 4, "the bytes", false);
+    for (uint32_t k = 0; k < n; k++) d[k] = (uint8_t)r.next();
+    uint32_t s = snd_pick(r);
+    if (!s || r.chance(30)) s = fuzz_original_at(0x4195bc, (uint32_t)(r.chance(50) ? 1 : 2), 8, 0, 0, "sound_allocate");
+    c.args = {s, (uint32_t)d, n, r.next(), c.stack};
+}
+static void make_snd_fill(Rng& r, FuzzCase& c) {         // buffer_fill (sound with a buffer, bytes, size: within it)
+    make_snd_data(r, c);
+    const uint32_t s = snd_loaded(r, c, false);
+    c.args.eax = s;
+    const uint32_t cap = G(uint32_t, s + 0x30);
+    if (cap && c.args.ebx > cap) c.args.ebx = (uint32_t)r.range(0, (int)cap);
+}
+static void make_snd_file(Rng& r, FuzzCase& c) {          // the default file procs: open (name, mode); the rest on an fd
+    sound_world(r, c, false);
+    rss_serve(r, c, 3, "f.rss");
+    const uint32_t fd = fuzz_original_at(0x4188f6, (uint32_t)db_text(c, "f.rss"), 0x200, 0, 0, "sound_default_open");
+    uint8_t* buf = c.buffer(4096, "the read buffer");
+    static const uint32_t modes[] = {0x200, 0x201, 0x202, 0x302, 0};
+    c.args = {r.chance(95) ? fd : (uint32_t)r.range(0, 22), r.chance(50) ? (uint32_t)buf : (uint32_t)r.range(0, 5000),
+              (uint32_t)(r.chance(50) ? r.range(0, 4096) : r.range(0, 2)), r.next(), c.stack};
+    if (r.chance(40)) c.args = {(uint32_t)db_text(c, r.chance(80) ? "f.rss" : "none.rss"), modes[r.range(0, 4)], 0, 0, c.stack};
+}
+static void make_snd_open(Rng& r, FuzzCase& c) {         // open (name, mode)
+    make_snd_file(r, c);
+    static const uint32_t modes[] = {0x200, 0x201, 0x202, 0x302, 0};
+    c.args = {(uint32_t)db_text(c, r.chance(80) ? "f.rss" : "none.rss"), modes[r.range(0, 4)], 0, 0, c.stack};
+}
+static void make_snd_mem(Rng& r, FuzzCase& c) {           // default malloc (n); realloc (p, n); free (p)
+    sound_world(r, c, false);
+    const uint32_t p = fuzz_original("malloc", (uint32_t)r.range(1, 500));
+    const uint32_t n = (uint32_t)(r.chance(90) ? r.range(0, 3000) : r.range(0, 0x100000));
+    c.args = {r.chance(50) ? p : n, n, r.next(), r.next(), c.stack};
+    if (r.chance(50)) c.args.eax = p;
+}
+static void make_snd_timer(Rng& r, FuzzCase& c) {         // timer_callback (id, msg, user, dw1, dw2: stdcall); start (delay, user, &id); stop (&id)
+    sound_world(r, c);
+    uint32_t* id = (uint32_t*)c.buffer(4, "the timer id");
+    *id = r.chance(50) ? 0xffffffff : (uint32_t)r.range(0, 3);
+    c.stack[0] = 1; c.stack[1] = 0; c.stack[2] = r.chance(70) ? 0x41b4ca : 0; c.stack[3] = 0; c.stack[4] = 0;
+    c.args = {r.chance(50) ? (uint32_t)id : (uint32_t)r.range(1, 100), r.chance(70) ? 0x41b4cau : 0, (uint32_t)id, r.next(), c.stack};
+}
+static void make_snd_tstop(Rng& r, FuzzCase& c) { make_snd_timer(r, c); c.args.eax = c.args.ebx; }   // stop (&id)
+static void make_snd_fade(Rng& r, FuzzCase& c) {          // internal_fade (sound, ms, target, pause); fade/_and_pause; remove_fade(_entry)
+    sound_world(r, c);
+    const uint32_t s = snd_pick(r);
+    c.args = {s, (uint32_t)(r.chance(95) ? r.range(1, 3000) : r.range(-3, 0)), (uint32_t)(r.chance(40) ? 0 : r.range(0, 0x7fff)),
+              (uint32_t)r.range(0, 1), c.stack};
+    if (r.chance(30) && G(uint32_t, 0x45bd70)) c.args.eax = G(uint32_t, 0x45bd70);   // (remove_fade_entry: a fade record)
+}
+static void make_snd_x87(Rng& r, FuzzCase& c) {           // volume_to_directsound (v); get_volume (sound): their x87 sums
+    x87_setup(r, c, 0);
+    X87Io x = c.x87;
+    sound_world(r, c);
+    c.x87 = x;
+    c.x87.eax = r.chance(50) ? snd_pick(r) : (uint32_t)(r.chance(70) ? r.range(0, 0x7fff) : r.range(0x7fff, 0x9000));
+}
+static void make_snd_getvol(Rng& r, FuzzCase& c) {        // get_volume (a sound): x87
+    make_snd_x87(r, c);
+    X87Io x = c.x87;
+    c.x87.eax = r.chance(95) ? snd_loaded(r, c, false) : 0;
+    x.eax = c.x87.eax;
+    c.x87 = x;
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -5252,6 +5467,87 @@ static const FuzzTarget k_targets[] = {
     {"scheme_load", 0, make_scheme_load}, {"scheme_load_current", 0, make_scheme}, {"scheme_get_cell", 0, make_scheme_cell},
     {"scheme_set_cell", 0, make_scheme_cell}, {"scheme_fix_filename", 0, make_scheme}, {"scheme_set_default", 0, make_scheme},
     {"scheme_set_all_clear", 0, make_scheme}, {"scheme_read_title", 0, make_scheme_load},
+    {"sound_set_memory_procs", 0, make_snd},
+    {"sound_get_default_file_io", 0, make_snd},
+    {"sound_default_name_mangler", 0, make_snd},
+    {"sound_error_string", 0, make_snd},
+    {"sound_refresh_buffers", 0, make_snd},
+    {"sound_exit", 0, make_snd},
+    {"sound_set_stream_buffers", 0, make_snd},
+    {"sound_rewind", 0, make_snd},
+    {"sound_play", 0, make_snd},
+    {"sound_stop", 0, make_snd},
+    {"sound_delete", 0, make_snd},
+    {"sound_num_playing", 0, make_snd},
+    {"soundContinue", 0, make_snd},
+    {"sound_is_playing", 0, make_snd},
+    {"sound_done", 0, make_snd},
+    {"sound_is_fading", 0, make_snd},
+    {"sound_is_paused", 0, make_snd},
+    {"sound_flags", 0, make_snd},
+    {"sound_type", 0, make_snd},
+    {"sound_set_user_data", 0, make_snd},
+    {"sound_get_user_data", 0, make_snd},
+    {"sound_set_name_mangler", 0, make_snd},
+    {"sound_set_looping", 0, make_snd},
+    {"sound_set_volume", 0, make_snd},
+    {"sound_set_pan", 0, make_snd},
+    {"sound_stub_41a81d", 0, make_snd},
+    {"sound_set_callback", 0, make_snd},
+    {"sound_set_channels", 0, make_snd},
+    {"sound_set_global_45bd7c", 0, make_snd},
+    {"sound_set_read_limit", 0, make_snd},
+    {"sound_pause", 0, make_snd},
+    {"sound_resume", 0, make_snd},
+    {"sound_set_file_io", 0, make_snd},
+    {"sound_delete_internal", 0, make_snd},
+    {"sound_stub_41ad9c", 0, make_snd},
+    {"sound_stub_41adcd", 0, make_snd},
+    {"sound_stub_41adfc", 0, make_snd},
+    {"sound_stub_41ae28", 0, make_snd},
+    {"sound_stub_41ae54", 0, make_snd},
+    {"sound_stub_41ae83", 0, make_snd},
+    {"sound_stub_41aea4", 0, make_snd},
+    {"sound_set_loop_points", 0, make_snd},
+    {"sound_set_master_volume", 0, make_snd_master},
+    {"sound_get_position", 0, make_snd},
+    {"sound_set_position", 0, make_snd},
+    {"sound_set_min_read_buffer", 0, make_snd},
+    {"sound_fade_tick", 0, make_snd},
+    {"sound_delete_all", 0, make_snd},
+    {"sound_delete_all_stop_timer", 0, make_snd},
+    {"sound_continue_all", 0, make_snd},
+    {"sound_update", 0, make_snd},
+    {"sound_set_default_file_io", 0, make_snd},
+    {"soundPauseAll", 0, make_snd},
+    {"soundPauseFadeAll", 0, make_snd},
+    {"sound_resume_all", 0, make_snd},
+    {"sound_allocate", 0, make_snd_alloc},
+    {"sound_link", 0, make_snd_link},
+    {"soundInit", 0, make_snd_init},
+    {"sound_load", 0, make_snd_load},
+    {"sound_set_data", 0, make_snd_data},
+    {"sound_buffer_fill", 0, make_snd_fill},
+    {"sound_default_filesize", 0, make_snd_file},
+    {"sound_default_tell", 0, make_snd_file},
+    {"sound_default_write", 0, make_snd_file},
+    {"sound_default_read", 0, make_snd_file},
+    {"sound_default_open", 0, make_snd_open},
+    {"sound_default_seek", 0, make_snd_file},
+    {"sound_default_close", 0, make_snd_file},
+    {"sound_default_malloc", 0, make_snd_mem},
+    {"sound_default_realloc", 0, make_snd_mem},
+    {"sound_default_free", 0, make_snd_mem},
+    {"sound_timer_callback", 0, make_snd_timer},
+    {"sound_timer_start", 0, make_snd_timer},
+    {"sound_timer_stop", 0, make_snd_tstop},
+    {"sound_internal_fade", 0, make_snd_fade},
+    {"sound_fade", 0, make_snd_fade},
+    {"sound_fade_and_pause", 0, make_snd_fade},
+    {"sound_remove_fade", 0, make_snd_fade},
+    {"sound_remove_fade_entry", 0, make_snd_fade},
+    {"sound_volume_to_directsound", 0, make_snd_x87},
+    {"sound_get_volume", 0, make_snd_getvol},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},

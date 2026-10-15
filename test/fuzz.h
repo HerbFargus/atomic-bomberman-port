@@ -96,11 +96,24 @@ uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uin
 // memory at a fixed address (the game's DOS text screens at 0xb0000): 0 when it can't be had
 void* fuzz_map_fixed(uint32_t addr, uint32_t n);
 uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
+// the made-up DirectSound (fuzz_dsound.cpp): reset for a case (its state then a compared region; each call fails
+// with probability fail_rate/256, from `seed`), the IDirectSound object, a buffer made directly, a buffer's status
+void fuzz_ds_reset(FuzzCase& c, uint32_t fail_rate, uint32_t seed);
+uint32_t fuzz_ds_object();
+uint32_t fuzz_ds_buffer(uint32_t flags, uint32_t bytes, const uint8_t* format18);
+void fuzz_ds_set_status(uint32_t buffer, uint32_t status);
+void fuzz_ds_set_fail_rate(uint32_t rate);
+uint32_t __stdcall fake_DirectSoundCreate(uint32_t guid, uint32_t* out, uint32_t outer);
+uint32_t __stdcall fake_timeSetEvent(uint32_t delay, uint32_t res, uint32_t cb, uint32_t user, uint32_t flags);
+uint32_t __stdcall fake_timeKillEvent(uint32_t id);
 // for this case only, calls to an original go to its rewrite, on both sides (a callee whose stack leftovers
 // would differ by the caller's frame: the caller is compared with the callee's checked rewrite under it)
 void fuzz_use_rewrite(const char* name);
 // for this case only, an original's entry jumps to `to` (a stub of the generator's), on both sides
 void fuzz_patch_jmp(uint32_t addr, const void* to);
+// a setup call to an original by address with `n` stack arguments (stack[0] pushed last)
+uint32_t fuzz_original_stack(uint32_t addr, int n, const uint32_t* stack, uint32_t eax, uint32_t edx, uint32_t ebx,
+                             uint32_t ecx, const char* name);
 // a setup call to an original by address (one with no rewrite yet)
 uint32_t fuzz_original_at(uint32_t addr, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0, const char* name = "(by address)");
 

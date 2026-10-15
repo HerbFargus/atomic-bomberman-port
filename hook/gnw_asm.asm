@@ -6,6 +6,8 @@ bits 32
   %define SYM(x) x
 %endif
 section .text
+global SYM(sound_volume_to_directsound)
+global SYM(sound_get_volume)
 global SYM(gnw_set_mix_table_color)
 global SYM(gnw_color_set_brightness)
 global SYM(gnw_mouse_info)
@@ -713,13 +715,176 @@ L_4314b6:
     pop ebx                                  ; 4314bb
     ret                                      ; 4314bc
 
+SYM(sound_volume_to_directsound):                    ; 41a454 sound_volume_to_directsound
+    push ebx                                 ; 41a454
+    push ecx                                 ; 41a455
+    push edx                                 ; 41a456
+    push esi                                 ; 41a457
+    push edi                                 ; 41a458
+    push ebp                                 ; 41a459
+    mov ebp, esp                             ; 41a45a
+    db 0x81, 0xec, 0x20, 0x00, 0x00, 0x00    ; 41a45c  sub esp, 0x20
+    mov dword [ebp - 8], eax                 ; 41a462
+    cmp dword [ebp - 8], 0x7fff              ; 41a465
+    jbe L_41a475                             ; 41a46c
+    mov dword [ebp - 8], 0x7fff              ; 41a46e
+L_41a475:
+    cmp dword [ebp - 8], 0                   ; 41a475
+    jne L_41a48b                             ; 41a479
+    mov dword [ebp - 0x18], 0                ; 41a47b
+    mov dword [ebp - 0x14], 0xc0c38800       ; 41a482
+    jmp L_41a4f6                             ; 41a489
+L_41a48b:
+    fild dword [ebp - 8]                     ; 41a48b
+    fdivr qword [0x459d62]                   ; 41a48e
+    fstp qword [ebp - 0x10]                  ; 41a494
+    fld qword [ebp - 0x10]                   ; 41a497
+    sub esp, 8                               ; 41a49a
+    fstp qword [esp]                         ; 41a49d
+    call [X_443faf]                          ; 41a4a0 -> log
+    fmul qword [0x459d6a]                    ; 41a4a5
+    fstp qword [ebp - 0x20]                  ; 41a4ab
+    push 0x40000000                          ; 41a4ae
+    push 0                                   ; 41a4b3
+    call [X_443faf]                          ; 41a4b5 -> log
+    fdivr qword [ebp - 0x20]                 ; 41a4ba
+    fstp qword [ebp - 0x18]                  ; 41a4bd
+    fld qword [ebp - 0x18]                   ; 41a4c0
+    fcomp qword [0x459d72]                   ; 41a4c3
+    fnstsw ax                                ; 41a4c9
+    sahf                                     ; 41a4cb
+    jae L_41a4de                             ; 41a4cc
+    mov dword [ebp - 0x18], 0                ; 41a4ce
+    mov dword [ebp - 0x14], 0xc0c38800       ; 41a4d5
+    jmp L_41a4f6                             ; 41a4dc
+L_41a4de:
+    fldz                                     ; 41a4de
+    fcomp qword [ebp - 0x18]                 ; 41a4e0
+    fnstsw ax                                ; 41a4e3
+    sahf                                     ; 41a4e5
+    jae L_41a4f6                             ; 41a4e6
+    mov dword [ebp - 0x18], 0                ; 41a4e8
+    mov dword [ebp - 0x14], 0                ; 41a4ef
+L_41a4f6:
+    fld qword [ebp - 0x18]                   ; 41a4f6
+    call [X_433b38]                          ; 41a4f9 -> x87_round
+    fistp dword [ebp - 4]                    ; 41a4fe
+    mov eax, dword [ebp - 4]                 ; 41a501
+    mov esp, ebp                             ; 41a504
+    pop ebp                                  ; 41a506
+    pop edi                                  ; 41a507
+    pop esi                                  ; 41a508
+    pop edx                                  ; 41a509
+    pop ecx                                  ; 41a50a
+    pop ebx                                  ; 41a50b
+    ret                                      ; 41a50c
+
+SYM(sound_get_volume):                    ; 41a614 sound_get_volume
+    push ebx                                 ; 41a614
+    push ecx                                 ; 41a615
+    push edx                                 ; 41a616
+    push esi                                 ; 41a617
+    push edi                                 ; 41a618
+    push ebp                                 ; 41a619
+    mov ebp, esp                             ; 41a61a
+    db 0x81, 0xec, 0x1c, 0x00, 0x00, 0x00    ; 41a61c  sub esp, 0x1c
+    mov dword [ebp - 0x18], eax              ; 41a622
+    cmp dword [0x4617b8], 0                  ; 41a625
+    jne L_41a645                             ; 41a62c
+    mov dword [0x4617a4], 0x15               ; 41a62e
+    mov eax, dword [0x4617a4]                ; 41a638
+    mov dword [ebp - 4], eax                 ; 41a63d
+    jmp L_41a71d                             ; 41a640
+L_41a645:
+    cmp dword [ebp - 0x18], 0                ; 41a645
+    je L_41a654                              ; 41a649
+    mov eax, dword [ebp - 0x18]              ; 41a64b
+    cmp dword [eax + 0x24], 0                ; 41a64e
+    jne L_41a66b                             ; 41a652
+L_41a654:
+    mov dword [0x4617a4], 0x16               ; 41a654
+    mov eax, dword [0x4617a4]                ; 41a65e
+    mov dword [ebp - 4], eax                 ; 41a663
+    jmp L_41a71d                             ; 41a666
+L_41a66b:
+    mov eax, dword [ebp - 0x18]              ; 41a66b
+    mov eax, dword [eax + 0x24]              ; 41a66e
+    mov edx, dword [eax]                     ; 41a671
+    lea eax, [ebp - 0x14]                    ; 41a673
+    push eax                                 ; 41a676
+    mov eax, dword [ebp - 0x18]              ; 41a677
+    push dword [eax + 0x24]                  ; 41a67a
+    call dword [edx + 0x18]                  ; 41a67d
+    cmp dword [ebp - 0x14], 0xffffd8f0       ; 41a680
+    jne L_41a692                             ; 41a687
+    mov dword [ebp - 0x10], 0                ; 41a689
+    jmp L_41a6c4                             ; 41a690
+L_41a692:
+    mov eax, dword [ebp - 0x14]              ; 41a692
+    mov dword [ebp - 0x1c], eax              ; 41a695
+    neg dword [ebp - 0x1c]                   ; 41a698
+    fild dword [ebp - 0x1c]                  ; 41a69b
+    fdiv qword [0x459d7a]                    ; 41a69e
+    sub esp, 8                               ; 41a6a4
+    fstp qword [esp]                         ; 41a6a7
+    push 0x40000000                          ; 41a6aa
+    push 0                                   ; 41a6af
+    call [X_44412a]                          ; 41a6b1 -> pow
+    fdivr qword [0x459d82]                   ; 41a6b6
+    call [X_433b38]                          ; 41a6bc -> x87_round
+    fistp dword [ebp - 0x10]                 ; 41a6c1
+L_41a6c4:
+    imul edx, dword [ebp - 0x10], 0x7fff     ; 41a6c4
+    mov eax, edx                             ; 41a6cb
+    sar edx, 0x1f                            ; 41a6cd
+    idiv dword [0x461798]                    ; 41a6d0
+    mov dword [ebp - 0xc], eax               ; 41a6d6
+    mov edx, dword [ebp - 0x18]              ; 41a6d9
+    mov eax, dword [ebp - 0xc]               ; 41a6dc
+    sub eax, dword [edx + 0x4c]              ; 41a6df
+    call [X_451e6d]                          ; 41a6e2 -> abs
+    mov dword [ebp - 8], eax                 ; 41a6e7
+    cmp dword [ebp - 8], 0x14                ; 41a6ea
+    jle L_41a714                             ; 41a6ee
+    mov eax, dword [ebp - 8]                 ; 41a6f0
+    push eax                                 ; 41a6f3
+    mov eax, dword [ebp - 0x18]              ; 41a6f4
+    push dword [eax + 0x4c]                  ; 41a6f7
+    mov eax, dword [ebp - 0xc]               ; 41a6fa
+    push eax                                 ; 41a6fd
+    mov eax, 0x459d8a                        ; 41a6fe
+    push eax                                 ; 41a703
+    call [X_42c0c8]                          ; 41a704 -> gnw_debug_print
+    add esp, 0x10                            ; 41a709
+    mov eax, dword [ebp - 0xc]               ; 41a70c
+    mov dword [ebp - 4], eax                 ; 41a70f
+    jmp L_41a71d                             ; 41a712
+L_41a714:
+    mov eax, dword [ebp - 0x18]              ; 41a714
+    mov eax, dword [eax + 0x4c]              ; 41a717
+    mov dword [ebp - 4], eax                 ; 41a71a
+L_41a71d:
+    mov eax, dword [ebp - 4]                 ; 41a71d
+    mov esp, ebp                             ; 41a720
+    pop ebp                                  ; 41a722
+    pop edi                                  ; 41a723
+    pop esi                                  ; 41a724
+    pop edx                                  ; 41a725
+    pop ecx                                  ; 41a726
+    pop ebx                                  ; 41a727
+    ret                                      ; 41a728
+
 section .data
 ; where branches out of the ranges go (the game's own code)
+X_42c0c8: dd 0x42c0c8                        ; gnw_debug_print
 X_42c434: dd 0x42c434                        ; gnw_calculate_color
 X_42c460: dd 0x42c460                        ; gnw_color_to_rgb
 X_42c534: dd 0x42c534                        ; gnw_set_system_palette
 X_4314c0: dd 0x4314c0                        ; gnw_mouse_simulate_input
 X_433b38: dd 0x433b38                        ; x87_round
+X_443faf: dd 0x443faf                        ; log
 X_443fd4: dd 0x443fd4                        ; __pow_x87
+X_44412a: dd 0x44412a                        ; pow
 X_44489c: dd 0x44489c                        ; gnw_mouse_read
 X_444e74: dd 0x444e74                        ; gnw_vcr_stop
+X_451e6d: dd 0x451e6d                        ; abs
