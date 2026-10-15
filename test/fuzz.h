@@ -83,6 +83,10 @@ struct FuzzFs {
 void fuzz_fs_reset(Rng& r);
 // a read-only file in slot 0-5 whose bytes are elsewhere (kept by the caller for the case)
 void fuzz_fs_put_ro(int slot, const char* name, const uint8_t* data, uint32_t size);
+// files opened (read-only) that aren't in the slots: the provider gives their bytes (or null), for this case
+typedef const uint8_t* (*FuzzFsFallback)(const char* name, uint32_t* size);
+void fuzz_fs_fallback(FuzzFsFallback f);
+void fuzz_fs_drop(int slot);
 // one of the game's own files from the user's install (BMPORT_GAME_DIR, else ..\atomic-bomberman\installs\stock),
 // read once and kept; `rel` like "DATA\ANI\BOMBS.ANI". Null when it isn't there.
 const std::vector<uint8_t>* fuzz_real_file(const char* rel);

@@ -109,10 +109,27 @@ static int fs_find(const char* name) {
     for (int i = 0; i < 6; i++) if (g_fs.files[i].used && !_stricmp(g_fs.files[i].name, name)) return i;
     return -1;
 }
+// a generator's provider of files not in the slots (the install's sound files): opened read-only into a free slot,
+// marked used = 2 and let go when its last handle closes
+static FuzzFsFallback g_fs_fallback;
+void fuzz_fs_fallback(FuzzFsFallback f) { g_fs_fallback = f; }
+// a slot emptied (a setup done with a file: room for the provider's)
+void fuzz_fs_drop(int slot) { if (slot >= 0 && slot < 6) memset(&g_fs.files[slot], 0, sizeof g_fs.files[slot]); }
 static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint32_t, void*, uint32_t disp, uint32_t, void*) {
     fs_note(1, access, disp);
     if (getenv("FS_DEBUG")) fprintf(stderr, "  CreateFileA(%s)\n", name);
     int f = fs_find(name);
+    if (f < 0 && g_fs_fallback && disp == OPEN_EXISTING && !(access & GENERIC_WRITE) && strlen(name) < sizeof g_fs.files[0].name) {
+        uint32_t size = 0;
+        if (const uint8_t* d = g_fs_fallback(name, &size)) {
+            int s = 0;
+            while (s < 6 && g_fs.files[s].used) s++;
+            if (s == 6) { g_fs.last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE; }
+            fuzz_fs_put_ro(s, name, d, size);
+            g_fs.files[s].used = 2;
+            f = s;
+        }
+    }
     if (disp < 1 || disp > 5) { g_fs.last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE; }
     if (f < 0 && (disp == OPEN_EXISTING || disp == TRUNCATE_EXISTING)) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE; }
     if (f >= 0 && disp == CREATE_NEW) { g_fs.last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE; }
@@ -200,7 +217,13 @@ static int __stdcall fake_CloseHandle(uint32_t h) {
     fs_note(5, h, 0);
     int k = fs_handle(h);
     if (k == -1) { g_fs.last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (k >= 0) g_fs.handles[k].used = 0;
+    if (k >= 0) {
+        g_fs.handles[k].used = 0;
+        const int f = g_fs.handles[k].file;
+        bool open = false;
+        for (int i = 0; i < 12; i++) if (g_fs.handles[i].used && g_fs.handles[i].file == f) open = true;
+        if (g_fs.files[f].used == 2 && !open) memset(&g_fs.files[f], 0, sizeof g_fs.files[f]);   // (a provided file: let go)
+    }
     return 1;
 }
 static uint32_t __stdcall fake_GetFileType(uint32_t h) {
@@ -322,6 +345,7 @@ static int __stdcall fake_SetStdHandle(int32_t, uint32_t) { return 1; }
 
 void fuzz_fs_reset(Rng& r) {
     memset(&g_fs, 0, sizeof g_fs);
+    g_fs_fallback = nullptr;
     g_fs.ticks = r.next();
     for (int k = 0; k < 4; k++) g_fs.key_toggled[k] = (uint8_t)r.range(0, 1);
     static const char* names[] = {"a.txt", "B.DAT", "scheme.sch", "c"};

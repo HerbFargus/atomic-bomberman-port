@@ -209,6 +209,7 @@ Done:
 | Sub-stage | Files | Checked by |
 |---|---|---|
 | 2.4a sound library (2026-10-15) | `hook/sound_lib.h` (the record, the fade record, the I/O table, the globals, the DirectSound vtable calls), `hook/rw_sound_util.cpp` (hooks, accessors, setters, stubs, `sound_link`), `hook/rw_sound_core.cpp` (`soundInit`/`sound_exit`, allocate, load, set_data, the buffer fill and the streaming refresh, delete), `hook/rw_sound_play.cpp` (play/stop/pause/resume, `soundContinue` and the all-sounds walks, volume/pan/position, the fade timer and fades); the two volume conversions (x87) in `hook/gnw_asm.asm` -- the header and the three files by four subagents | `test/fuzz_dsound.cpp`: a fake DirectSound (and its buffers, and the winmm timer) whose state, call log included, is a compared region; 1k fuzz cases per function on the install's .RSS files with DirectSound failing on a schedule both sides share, planted bugs caught; all four sessions IDENTICAL with the library replaced; the 47 shadowable ones shadowed with 0 differences |
+| 2.4b tunes (2026-10-15) | `hook/tunes_lib.h` (the cache entry, the staging records, the globals), `hook/rw_tunes_play.cpp` (music -- start, stop, random, the .hds staging copy of CD music -- effects through the cache with its eviction and history, streams, the least-played pick, throttling, preload, `tunes_init`, shutdown) -- by a subagent | 1k fuzz cases per function (300 for the preload/init ones, on a 16 MB heap) on the fake DirectSound, SOUNDLST.RES loaded by the original and every sound file served from the install on demand (`fuzz_fs_fallback`), with the state a long game leaves (hit history, play counts, tied stamps, a full budget, staged music); planted bugs all caught; all four sessions IDENTICAL; the 8 shadowable ones shadowed with 0 differences |
 
 2.4a kept: `sound_play` and `sound_get_position` read the play cursor even when GetCurrentPosition fails (their
 uninitialised stack word; the fake writes 0 then, so both sides read the same); `sound_set_volume` stores the
@@ -219,6 +220,8 @@ Lock uses the global block size and a short lock below the minimum returns still
 keeps only 16 bits of the count; a fade-to-0 of an auto-delete sound reads the freed sound. The fade timer runs
 on winmm's thread in the game (`sound_fade_tick`). Plants that couldn't differ: the pan/frequency bits (the
 default flags already hold both), the 0x20 error-string boundary, the play-count drop (only reached playing).
+
+2.4b kept: the cache evicts for ever when it is over budget and nothing is older than the clock, and a negative eviction count runs ~4 billion rounds; `tunes_play_exact`/`tunes_play_stream` set the play count to the frame number (not a count); preload, the wave tune and the staging loop index the sound list unbounded; `sound_stageup` copies the CD music (.cds) to the hard disk (.hds) and deletes the oldest staged copies; the stock install has no .cds/.hds, so music loads fail quietly. Fuzz tooling: `fuzz_fs_fallback` (files served on demand into a slot freed on the last close), `fuzz_fs_drop`; `game_setup` now also empties the data directories (the install's and the CD's), cfg.ini's read-once flag and GNW's ticker list.
 
 ## Decisions (the user, 2026-10-13)
 

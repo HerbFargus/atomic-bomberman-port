@@ -4294,6 +4294,11 @@ static void game_setup(Rng& r, FuzzCase& c, uint32_t slots = 64) {
     G(int32_t, 0x49d814) = r.range(6, 16);
     for (uint32_t a = 0x46024c; a <= 0x460258; a += 4) G(uint32_t, a) = 0;   // no messages, no values loaded
     G(int32_t, 0x460240) = 0;                               // no deinits registered yet
+    G(char, 0x4649a0) = 0;                                  // the data directories (the install's, the CD's): empty
+    G(char, 0x464a80) = 0;
+    G(uint32_t, 0x460c04) = 0;                              // cfg.ini not read yet (cfg_get_info reads it once)
+    G(uint32_t, 0x4a37a8) = 0;                              // GNW's tickers: none
+    G(uint32_t, 0x460c08) = 0;
     G(uint32_t, 0x45bcd4) = 0;                              // misc_debug_init's one-shot: done
 }
 
@@ -5165,8 +5170,8 @@ static void rss_serve(Rng& r, FuzzCase& c, int slot, const char* name) {
     fuzz_fs_put_ro(slot, name, b, n);
     c.describe += " " + (d ? f : std::string("noise")) + " (" + std::to_string(n) + " bytes)";
 }
-static void sound_setup(Rng& r, FuzzCase& c, bool init = true, int sounds = -1) {
-    game_setup(r, c, 256);
+static void sound_setup(Rng& r, FuzzCase& c, bool init = true, int sounds = -1, uint32_t slots = 256) {
+    game_setup(r, c, slots);
     fuzz_ds_reset(c, 0, r.next());
     for (uint32_t a = 0x461798; a <= 0x4617c0; a += 4) G(uint32_t, a) = 0;   // the library's globals: not set up
     G(uint32_t, 0x45bd70) = 0;                              // no fades, none free, no fade timer
@@ -5351,6 +5356,132 @@ static void make_snd_getvol(Rng& r, FuzzCase& c) {        // get_volume (a sound
     c.x87.eax = r.chance(95) ? snd_loaded(r, c, false) : 0;
     x.eax = c.x87.eax;
     c.x87 = x;
+}
+
+// ---- 2.4b: tunes.c on the sound library (music, effects, the cache, preload) -----------------------------------
+// The sound library initialised on the fake DirectSound, SOUNDLST.RES loaded by the original, every sound file
+// the game asks for served from the install's DATA\SOUND (any name: its base name as an .RSS), the cache made
+// as tunes_init makes it (its size and budget from VALUELST) with a few sounds already in it
+static const uint8_t* tunes_file(const char* name, uint32_t* size) {
+    const char* base = name;
+    for (const char* p = name; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') base = p + 1;
+    std::string b(base);
+    const size_t dot = b.find('.');
+    if (dot != std::string::npos) b.resize(dot);
+    const std::vector<uint8_t>* d = fuzz_real_file((std::string("DATA") + (char)92 + "SOUND" + (char)92 + b + ".RSS").c_str());
+    if (!d) return nullptr;
+    *size = (uint32_t)d->size();
+    return d->data();
+}
+static int32_t tunes_some_id(Rng& r) {                    // a sound number in the list (with a name, mostly)
+    const int32_t n = G(int32_t, 0x463080);
+    const uint32_t* files = (const uint32_t*)G(uint32_t, 0x463094);
+    if (n <= 0 || !files) return r.range(-2, 10);
+    for (int k = 0; k < 40; k++) {
+        static const int series[] = {200, 400, 700, 1200, 1400, 2300, 2700, 3000, 1100, 1120};
+        const int32_t i = r.chance(60) ? series[r.range(0, 9)] + r.range(0, 30) : r.range(0, n - 1);
+        if (i < n && files[i] && r.chance(90)) return i;
+    }
+    return r.chance(50) ? r.range(-2, n + 2) : 0;
+}
+static uint32_t tunes_path(Rng& r, FuzzCase& c, uint32_t max_size = 0) {   // a sound file's path as the game makes it, or a missing one
+    int32_t i = tunes_some_id(r);
+    for (int k = 0; max_size && k < 30; k++) {              // (small enough: a setup's load must not run out of memory)
+        const uint32_t* fl = (const uint32_t*)G(uint32_t, 0x463094);
+        uint32_t size = 0;
+        if (fl && i >= 0 && i < G(int32_t, 0x463080) && fl[i] && tunes_file((const char*)fl[i], &size) && size < max_size) break;
+        i = tunes_some_id(r);
+    }
+    const uint32_t* files = (const uint32_t*)G(uint32_t, 0x463094);
+    const int32_t n = G(int32_t, 0x463080);
+    const char* name = files && i >= 0 && i < n && files[i] && r.chance(95) ? (const char*)files[i] : "nosound.snd";
+    return fuzz_original_at(0x411d17, (uint32_t)db_text(c, name), 0, 0, 0, "misc_data_path");
+}
+static void tunes2_setup(Rng& r, FuzzCase& c, uint32_t slots = 512) {
+    sound_setup(r, c, r.chance(90), 0, slots);
+    values_load(r, c);
+    for (uint32_t a = 0x463060; a <= 0x463098; a += 4) G(uint32_t, a) = 0;
+    memset((void*)0x462250, 0, 100 * 0x20);               // the staging records and the cache's history
+    memset((void*)0x462ed0, 0, 100 * 4);
+    G(uint32_t, 0x460260) = 0;
+    tunes_list_serve(r, c, 0);
+    fuzz_original_at(0x42814b, 0, 0, 0, 0, "tunes_load_list");
+    fuzz_fs_fallback(tunes_file);
+    text_serve(r, c, 3, "cfg.ini", "CFG.INI", 20);          // (cfg_get_info: "soundonoff"; none is fatal)
+    for (int s : {0, 1, 2, 4, 5}) fuzz_fs_drop(s);           // (the list and the values are read: five slots for sounds)
+    int32_t n = (int32_t)fuzz_original_at(0x412135, 5, 0, 0, 0, "value_get");
+    n = n < 10 ? 10 : n > 200 ? 200 : n;
+    if (r.chance(20)) n = r.range(1, 4);                    // (a small cache: evictions)
+    G(int32_t, 0x463070) = n;
+    int32_t budget = (int32_t)fuzz_original_at(0x412135, 6, 0, 0, 0, "value_get");
+    budget = budget < 500000 ? 500000 : budget > 20000000 ? 20000000 : budget;
+    if (r.chance(20)) budget = r.range(1000, 60000);
+    G(int32_t, 0x463068) = budget;
+    G(uint32_t, 0x46306c) = fuzz_original_at(0x418511, 0x70, (uint32_t)n, 0x45a43c, 0x350, "mem_calloc");
+    G(uint32_t, 0x463098) = G(uint32_t, 0x4617b8) ? (uint32_t)r.chance(90) : 0;   // sound on (when the library is up)
+    G(int32_t, 0x464994) = r.range(0, 5000);               // the frame number, the level, the field
+    G(int32_t, 0x464998) = r.chance(80) ? r.range(0, 10) : -1;
+    G(int32_t, 0x46499c) = r.range(0, 10);
+    G(int32_t, 0x460058) = r.chance(80) ? 0 : 2;           // net1_get_mode
+    for (int k = r.range(0, 5); k > 0; k--) {               // sounds in the cache already
+        const uint32_t p = tunes_path(r, c, 100000);
+        if (r.chance(80)) fuzz_original_at(0x4276bc, p, 0, 0, 0, "tunes_cache_load");
+    }
+    if (r.chance(30) && G(uint32_t, 0x463098)) fuzz_original_at(0x42741e, (uint32_t)tunes_some_id(r), 0, 0, 0, "tunes_play_music");
+    G(int32_t, 0x46307c) = r.chance(70) ? 0 : r.range(0, 12);    // effects playing
+    // state a long game leaves: the hit history and where it's at, play counts, stamps that tie, a full budget,
+    // staged music records
+    if (r.chance(50)) {
+        for (int k = 0; k < 100; k++) G(int32_t, 0x462ed0 + 4 * k) = r.range(0, 1);
+        G(int32_t, 0x46308c) = r.chance(30) ? 99 : r.range(0, 99);
+    }
+    if (const uint32_t pc = G(uint32_t, 0x463088))
+        if (r.chance(50)) for (int k = 0; k < G(int32_t, 0x463080); k++) ((int32_t*)pc)[k] = r.chance(60) ? 0 : r.range(0, 3);
+    if (const uint32_t cache = G(uint32_t, 0x46306c))
+        if (r.chance(40)) for (int k = 0; k < G(int32_t, 0x463070); k++) {
+            int32_t* stamp = (int32_t*)(cache + 0x70 * k + 0x6c);
+            if (*(const char*)(cache + 0x70 * k)) *stamp = r.range(0, 3);
+            if (G(int32_t, 0x463074) < 4) G(int32_t, 0x463074) = 4;   // (the clock past them: else nothing can be evicted
+        }                                                              // and a full cache loops for ever, as in the game)
+    if (r.chance(20) && G(int32_t, 0x463078) > 0) G(int32_t, 0x463068) = G(int32_t, 0x463078) + r.range(-1, 0);   // (the budget: used up)
+    if (r.chance(50)) {
+        G(int32_t, 0x463060) = r.range(0, 1);
+        const uint32_t* fl = (const uint32_t*)G(uint32_t, 0x463094);
+        for (int k = r.range(0, 6); k > 0; k--) {
+            uint8_t* rec = (uint8_t*)(0x462250 + 0x20 * r.range(0, 9));
+            *(int32_t*)rec = 1;
+            const int32_t i = tunes_some_id(r);
+            const char* nm = fl && i >= 0 && i < G(int32_t, 0x463080) && fl[i] ? (const char*)fl[i] : "x";
+            strncpy((char*)rec + 4, nm, 0x13);
+            *(int32_t*)(rec + 0x18) = r.range(0, 4);
+            *(int32_t*)(rec + 0x1c) = r.range(0, 300000);
+        }
+    }
+    fuzz_ds_set_fail_rate(r.chance(80) ? 0 : (uint32_t)r.range(5, 40));
+}
+static void make_tunes2(Rng& r, FuzzCase& c) {            // the ones taking a sound number (or nothing)
+    tunes2_setup(r, c);
+    c.args = {(uint32_t)tunes_some_id(r), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_tunes2_path(Rng& r, FuzzCase& c) {       // cache_load, play_file, start_music, start_stream (a path)
+    tunes2_setup(r, c);
+    c.args = {tunes_path(r, c), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_tunes2_name(Rng& r, FuzzCase& c) {       // sound_stageup (a sound's file name)
+    tunes2_setup(r, c);
+    const int32_t i = tunes_some_id(r);
+    const uint32_t* fl = (const uint32_t*)G(uint32_t, 0x463094);
+    const bool ok = fl && i >= 0 && i < G(int32_t, 0x463080) && fl[i];
+    c.args = {ok && r.chance(90) ? fl[i] : (uint32_t)db_text(c, r.chance(50) ? "nosound.snd" : "x"), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_tunes2_small(Rng& r, FuzzCase& c) {      // stat_add (v); sfx_done_callback (data, event); evict (n)
+    tunes2_setup(r, c);
+    c.args = {(uint32_t)(r.chance(80) ? r.range(0, 3) : r.range(0, 100)), (uint32_t)(r.chance(70) ? 1 : r.range(0, 0x400)), r.next(), r.next(), c.stack};
+}
+static void make_tunes2_big(Rng& r, FuzzCase& c) {        // preload_all, preload_common, init, sound_init: a 16 MB arena
+    tunes2_setup(r, c, 1024);
+    tunes_list_serve(r, c, 0);                              // (tunes_init loads the list itself)
+    c.args = {(uint32_t)r.range(0, 1), r.next(), r.next(), r.next(), c.stack};
 }
 
 static const FuzzTarget k_targets[] = {
@@ -5548,6 +5679,35 @@ static const FuzzTarget k_targets[] = {
     {"sound_remove_fade_entry", 0, make_snd_fade},
     {"sound_volume_to_directsound", 0, make_snd_x87},
     {"sound_get_volume", 0, make_snd_getvol},
+    {"tunes_cache_hits", 0, make_tunes2},
+    {"tunes_stop_music", 0, make_tunes2},
+    {"tunes_play_music", 0, make_tunes2},
+    {"tunes_play_music_hds", 0, make_tunes2},
+    {"tunes_play_music_random", 0, make_tunes2},
+    {"tunes_play_exact", 0, make_tunes2},
+    {"tunes_play", 0, make_tunes2},
+    {"tunes_play_throttled", 0, make_tunes2},
+    {"tunes_play_stream", 0, make_tunes2},
+    {"tunes_play_stream_random", 0, make_tunes2},
+    {"tunes_cache_flush", 0, make_tunes2},
+    {"tunes_shutdown", 0, make_tunes2},
+    {"tunes_preload_series", 0, make_tunes2},
+    {"tunes_cache_bytes", 0, make_tunes2},
+    {"tunes_stage_alloc", 0, make_tunes2},
+    {"tunes_stage_oldest", 0, make_tunes2},
+    {"tunes_sound_stageup", 0, make_tunes2_name},
+    {"tunes_play_wave_tune", 0, make_tunes2},
+    {"tunes_cache_load", 0, make_tunes2_path},
+    {"tunes_play_file", 0, make_tunes2_path},
+    {"tunes_start_music", 0, make_tunes2_path},
+    {"tunes_start_stream", 0, make_tunes2_path},
+    {"tunes_cache_stat_add", 0, make_tunes2_small},
+    {"tunes_sfx_done_callback", 0, make_tunes2_small},
+    {"tunes_cache_evict", 0, make_tunes2_small},
+    {"tunes_preload_common", 0, make_tunes2_big},
+    {"tunes_preload_all", 0, make_tunes2_big},
+    {"tunes_init", 0, make_tunes2_big},
+    {"tunes_sound_init", 0, make_tunes2_big},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
