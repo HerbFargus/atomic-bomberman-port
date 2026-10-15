@@ -14,3 +14,5 @@ entry,name,module,summary,confidence
 43ba2b,netdrv_null_entry_4,net,"driver 0 (none): push 7, then the ""not available"" exit of netdrv_null_unsupported",high
 43ba32,netdrv_null_entry_5,net,"driver 0 (none): push 8, then the ""not available"" exit of netdrv_null_unsupported",high
 43ba39,netdrv_null_entry_6,net,"driver 0 (none): push 9, then the ""not available"" exit of netdrv_null_unsupported",high
+42c1a8,gnw_debug_log,gnw,debug output to the log file: fprintf the string and flush when this is the current debug function (= fallout2-ce _debug_log),high
+42fb1c,gnw_win_debug_close,gnw,"the debug window's Close button: destroys the window, 0x45c300 back to -1",high

@@ -82,6 +82,8 @@ void fuzz_fs_regions(FuzzCase& c);
 uint32_t fuzz_fs_std_handle(int n);
 const FuzzFs& fuzz_fs();
 uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0);
+// memory at a fixed address (the game's DOS text screens at 0xb0000): 0 when it can't be had
+void* fuzz_map_fixed(uint32_t addr, uint32_t n);
 uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
 // a setup call to an original by address (one with no rewrite yet)
 uint32_t fuzz_original_at(uint32_t addr, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0, const char* name = "(by address)");

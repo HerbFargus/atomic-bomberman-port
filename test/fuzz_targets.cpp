@@ -3392,6 +3392,714 @@ static void make_tm(Rng& r, FuzzCase& c) {              // no arguments, a ring 
     c.args = {(uint32_t)r.range(0, 4), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- GNW 2.2d: debug output ------------------------------------------------------------------------------
+// The text screens (mono 0xb0000, colour 0xb8000): mapped here, where DOS had them (a Windows process doesn't)
+static uint8_t* text_screens() {
+    static uint8_t* p = (uint8_t*)fuzz_map_fixed(0xb0000, 0x10000);
+    return p;
+}
+static void debug_setup(Rng& r, FuzzCase& c) {
+    io_setup(r, c);
+    stdio_reset();
+    uint8_t* scr = text_screens();
+    if (scr) {
+        for (int k = 0; k < 0x10000; k++) scr[k] = (uint8_t)(r.chance(80) ? 0x20 + (k & 1) * (7 - 0x20) : r.next());
+        c.regions.push_back({scr, 0x10000});
+        c.region_names.push_back("the text screens");
+    }
+    static const uint32_t outs[] = {0, 0x42c184, 0x42c1e8, 0x42c1a8, 0x42c184, 0x42c1a8};
+    G(uint32_t, 0x45bfd0) = scr || r.chance(50) ? outs[r.range(0, 5)] : 0x42c1a8;
+    G(uint32_t, 0x45bfc4) = r.chance(60) ? fuzz_original("fopen", (uint32_t)db_text(c, r.chance(80) ? "debug.log" : "a.txt"),
+                                                         (uint32_t)db_text(c, r.chance(70) ? "wt" : "at")) : 0;
+    G(int32_t, 0x4a3e90) = r.range(0, 32);                   // the atexit list's count (startup never ran here)
+    G(int32_t, 0x45bfc8) = r.chance(85) ? r.range(0, 79) : r.range(76, 81);
+    G(int32_t, 0x45bfcc) = r.chance(85) ? r.range(0, 24) : r.range(22, 25);
+    if (!scr) G(uint32_t, 0x45bfd0) = r.chance(50) ? 0 : 0x42c1a8;    // (no screen to write)
+    char t[60];
+    sprintf(t, "output 0x%x, log %s, at %d,%d", G(uint32_t, 0x45bfd0), G(uint32_t, 0x45bfc4) ? "open" : "none",
+            G(int32_t, 0x45bfc8), G(int32_t, 0x45bfcc));
+    c.describe = t;
+}
+static char* debug_text(Rng& r, FuzzCase& c) {
+    const int n = r.range(0, 120);
+    char* s = (char*)c.buffer((size_t)n + 1, "the text", false);
+    static const char ctl[] = {7, 8, 9, 10, 13, 11, 12};
+    // (no '%': the log and screen outputs pass the text to fprintf/printf as the format, which then reads
+    // the caller's stack garbage)
+    for (int k = 0; k < n; k++) s[k] = r.chance(15) ? ctl[r.range(0, 6)] : (char)r.range(' ', '$');
+    for (int k = 0; k < n; k++) if (s[k] != 7 && s[k] >= ' ' && r.chance(70)) s[k] = (char)r.range('&', '~');
+    s[n] = 0;
+    return s;
+}
+static void make_debug(Rng& r, FuzzCase& c) {           // nothing, a string, a character, an output function
+    debug_setup(r, c);
+    uint32_t a = (uint32_t)debug_text(r, c);
+    if (r.chance(30)) a = r.chance(60) ? (uint32_t)"\a\b\t\n\r\x0b\x0c"[r.range(0, 6)] : (uint32_t)r.range(0, 255);
+    if (r.chance(15)) { static const uint32_t fns[] = {0, 0x42c184, 0x42c1e8, 0x42c1a8}; a = fns[r.range(0, 3)]; }
+    c.args = {a, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_debug_str(Rng& r, FuzzCase& c) {       // (string): an output
+    debug_setup(r, c);
+    c.args = {(uint32_t)debug_text(r, c), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_debug_log(Rng& r, FuzzCase& c) {       // (name, mode)
+    debug_setup(r, c);
+    static const char* const modes[] = {"wt", "at", "w", "rt", "a", "wb", "at+", ""};
+    c.args = {(uint32_t)db_text(c, r.chance(70) ? "debug.log" : "a.txt"), (uint32_t)db_text(c, modes[r.range(0, 7)]), r.next(), r.next(), c.stack};
+    c.describe += std::string(" mode ") + (char*)c.args.edx;
+}
+static void make_debug_print(Rng& r, FuzzCase& c) {     // (format, ...): __cdecl
+    debug_setup(r, c);
+    static const char* const fmts[] = {"%s %d\n", "frame %d: %x\n", "plain\n", "%c%c%c", "\t%5d|%-4s|\n", "%s"};
+    c.stack[0] = (uint32_t)db_text(c, fmts[r.range(0, 5)]);
+    for (int k = 1; k < 6; k++) c.stack[k] = r.chance(50) ? (uint32_t)debug_text(r, c) : (uint32_t)r.range(-500, 500);
+    if (strstr((char*)c.stack[0], "%s")) c.stack[1] = (uint32_t)db_text(c, "abc");
+    if (strstr((char*)c.stack[0], "%d") && !strstr((char*)c.stack[0], "%s")) c.stack[1] = (uint32_t)r.range(-99, 999);
+    if (!strcmp((char*)c.stack[0], "%s %d\n")) c.stack[2] = (uint32_t)r.range(0, 9);
+    if (!strcmp((char*)c.stack[0], "\t%5d|%-4s|\n")) { c.stack[1] = (uint32_t)r.range(0, 99); c.stack[2] = (uint32_t)db_text(c, "xy"); }
+    for (int k = 0; strchr("%c%c%c", 'c') && !strcmp((char*)c.stack[0], "%c%c%c") && k < 3; k++) c.stack[1 + k] = (uint32_t)r.range(1, 127);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+    c.describe += std::string(" format ") + (char*)c.stack[0];
+}
+
+// ---- GNW 2.2d: windows and buttons ----------------------------------------------------------------------
+// Callbacks the buttons and groups call (watcall: id in EAX, the key or group in EDX): logged, and they keep
+// ECX/EDX as GNW's own callbacks do
+static uint32_t g_cb_log[10];
+static void __cdecl cb_note(uint32_t which, uint32_t a, uint32_t b) {
+    g_cb_log[0]++;
+    g_cb_log[1 + (g_cb_log[0] % 3) * 3] = which;
+    g_cb_log[2 + (g_cb_log[0] % 3) * 3] = a;
+    g_cb_log[3 + (g_cb_log[0] % 3) * 3] = b;
+}
+#define FAKE_CB(n)                                                                                             \
+    static __declspec(naked) void fake_cb_##n() {                                                              \
+        __asm push ecx                                                                                         \
+        __asm push edx                                                                                         \
+        __asm push edx                                                                                         \
+        __asm push eax                                                                                         \
+        __asm push n                                                                                           \
+        __asm call cb_note                                                                                     \
+        __asm add esp, 12                                                                                      \
+        __asm pop edx                                                                                          \
+        __asm pop ecx                                                                                          \
+        __asm ret                                                                                              \
+    }
+FAKE_CB(1)
+FAKE_CB(2)
+FAKE_CB(3)
+FAKE_CB(4)
+static uint32_t fake_cb(Rng& r) {
+    static const uint32_t fns[] = {0, 0, (uint32_t)fake_cb_1, (uint32_t)fake_cb_2, (uint32_t)fake_cb_3, (uint32_t)fake_cb_4};
+    return fns[r.range(0, 5)];
+}
+static uint32_t gnw_image(Rng& r, int32_t w, int32_t h) {
+    const uint32_t p = gnw_alloc((uint32_t)(w * h > 0 ? w * h : 1));
+    for (int32_t k = 0; p && k < w * h; k++) G(uint8_t, p + k) = (uint8_t)(r.chance(30) ? 0 : r.next());
+    return p;
+}
+static int32_t g_win_ids[50], g_n_wins;
+static uint32_t g_btn[64], g_n_btns;
+// A screen, window 0 and up to five windows (each with up to four buttons, some in a radio group), the screen
+// copy, the texture, GNW's colours; the screen blit logs what it's asked
+static void win_setup(Rng& r, FuzzCase& c, bool io = true) {
+    if (io) text_setup(r, c);
+    mouse_setup(r, c, false);
+    G(uint32_t, 0x45c35c) = G(uint32_t, 0x45c358);           // (the cursor's ticker may be in the list: its strip)
+    G(uint32_t, 0x45c4ac) = 0;
+    memset(g_cb_log, 0, sizeof g_cb_log);
+    c.regions.push_back({g_cb_log, sizeof g_cb_log});
+    c.region_names.push_back("the callbacks called");
+    int32_t* scr = (int32_t*)0x4a3be0;
+    scr[0] = 0; scr[1] = 0; scr[2] = r.range(40, 200); scr[3] = r.range(30, 150);
+    const int32_t W = scr[2] + 1, H = scr[3] + 1;
+    G(int32_t, 0x45c468) = r.chance(95) ? 1 : 0;
+    G(uint32_t, 0x4a3998) = r.chance(70) ? 0 : (uint32_t)r.range(0, 3) | (r.chance(30) ? 0x100 : 0);
+    G(uint32_t, 0x4a3c08) = (uint32_t)blit_plain;
+    G(uint32_t, 0x49d7fc) = (uint32_t)blit_plain;
+    G(uint32_t, 0x45c484) = r.chance(70) ? gnw_image(r, W, H) : 0;
+    G(uint32_t, 0x4a399c) = G(uint32_t, 0x45c484) && r.chance(50) ? 1 : 0;
+    G(uint32_t, 0x4a39a8) = 0;
+    G(uint32_t, 0x4a39a0) = (uint32_t)r.range(0, 255);
+    if (r.chance(30)) {
+        const int tw = r.range(1, 20), th = r.range(1, 20);
+        int16_t* tex = (int16_t*)gnw_alloc((uint32_t)(4 + tw * th));
+        if (tex) { tex[0] = (int16_t)tw; tex[1] = (int16_t)th; for (int k = 0; k < tw * th; k++) ((uint8_t*)(tex + 2))[k] = (uint8_t)r.next(); }
+        G(uint32_t, 0x4a39ac) = (uint32_t)tex;
+    } else G(uint32_t, 0x4a39ac) = 0;
+    for (uint32_t a = 0x45c46c; a <= 0x45c480; a += 4) G(uint32_t, a) = (uint32_t)r.range(0, 0x7fff);
+    G(uint32_t, 0x45c560) = 0;                               // (the rect allocator's free list: empty)
+    for (int k = 0; k < 0x8000; k += 97) G(uint8_t, 0x495390 + k) = (uint8_t)r.next();
+    G(int32_t, 0x45c398) = r.chance(50) ? -1 : r.range(0, 6);
+    // the windows
+    for (int k = 0; k < 50; k++) G(int32_t, 0x4a3800 + k * 4) = -1;
+    const int n = r.range(0, 5);
+    g_n_wins = 0;
+    g_n_btns = 0;
+    int32_t ids[6] = {0, 1, 2, 3, 4, 5};
+    for (int k = 5; k > 1; k--) { const int j = r.range(1, k); const int32_t t = ids[k]; ids[k] = ids[j]; ids[j] = t; }
+    G(int32_t, 0x4a3994) = 1 + n;
+    for (int i = 0; i <= n; i++) {
+        uint32_t* w = (uint32_t*)gnw_alloc(0x44);
+        if (!w) { G(int32_t, 0x4a3994) = i; break; }
+        memset(w, 0, 0x44);
+        const int32_t id = i == 0 ? 0 : ids[i];
+        int32_t ww = W, wh = H, x = 0, y = 0;
+        if (i) {                                             // (on the screen, as window_move keeps them)
+            ww = r.chance(85) ? r.range(12 < W ? 12 : W, W) : r.range(1, W);
+            wh = r.chance(85) ? r.range(12 < H ? 12 : H, H) : r.range(1, H);
+            x = r.range(0, W - ww); y = r.range(0, H - wh);
+        }
+        w[0] = (uint32_t)id;
+        static const uint32_t fl[] = {0, 0, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 0x100, 0x24, 0x90};
+        w[1] = i ? fl[r.range(0, 11)] | (r.chance(20) ? fl[r.range(0, 11)] : 0) : 0;
+        w[2] = (uint32_t)x; w[3] = (uint32_t)y; w[4] = (uint32_t)(x + ww - 1); w[5] = (uint32_t)(y + wh - 1);
+        w[6] = (uint32_t)ww; w[7] = (uint32_t)wh;
+        w[8] = r.chance(30) ? 0x100 : (uint32_t)r.range(0, 255);
+        w[9] = r.next() & 0xfffe; w[10] = r.next() & 0xfffe;
+        w[11] = i ? gnw_image(r, ww, wh) : 0;
+        w[16] = r.chance(80) ? 0x4428e4 : 0x4428b4;
+        G(uint32_t, 0x4a38c8 + i * 4) = (uint32_t)w;
+        G(int32_t, 0x4a3800 + id * 4) = i;
+        g_win_ids[g_n_wins++] = id;
+        // buttons
+        uint32_t* group = 0;
+        if (i && r.chance(30)) {
+            group = (uint32_t*)gnw_alloc(0x10 + 4 * 8);
+            if (group) { memset(group, 0, 0x30); group[0] = (uint32_t)r.range(1, 3); group[1] = (uint32_t)r.range(0, 2); group[2] = fake_cb(r); }
+        }
+        uint32_t prev = 0;
+        for (int b = i ? r.range(0, 4) : 0; b > 0 && g_n_btns < 64; b--) {
+            uint32_t* bt = (uint32_t*)gnw_alloc(0x7c);
+            if (!bt) break;
+            memset(bt, 0, 0x7c);
+            const int32_t bw = r.range(1, ww), bh = r.range(1, wh);
+            const int32_t bx = r.range(0, ww - bw), by = r.range(0, wh - bh);
+            bt[0] = (uint32_t)(r.chance(90) ? 1 + (int)g_n_btns : r.range(1, 70));
+            static const uint32_t bf[] = {0, 0, 1, 3, 5, 7, 8, 0x10, 0x20, 0x40, 0x20000, 0x40000, 0x80000, 0x21, 0x10000,
+                                          0x20001, 0x20003, 0x20007, 0x40001, 0x80003, 0x60003};
+            bt[1] = bf[r.range(0, 20)] | (r.chance(40) ? bf[r.range(0, 20)] : 0);
+            bt[2] = (uint32_t)bx; bt[3] = (uint32_t)by; bt[4] = (uint32_t)(bx + bw - 1); bt[5] = (uint32_t)(by + bh - 1);
+            for (int k = 6; k < 12; k++) bt[k] = r.chance(80) ? (uint32_t)r.range(0, 0x200) : 0xffffffff;
+            for (int k = 12; k < 15; k++) bt[k] = k == 12 || r.chance(70) ? gnw_image(r, bw, bh) : 0;
+            for (int k = 15; k < 18; k++) bt[k] = r.chance(20) ? gnw_image(r, bw, bh) : 0;
+            bt[18] = r.chance(50) ? bt[12] : r.chance(50) ? bt[13] : 0;
+            if (r.chance(20)) { bt[19] = gnw_image(r, bw, bh); for (int k = 0; bt[19] && k < bw * bh; k++) G(uint8_t, bt[19] + k) = (uint8_t)(r.chance(60) ? 1 : 0); }
+            for (int k = 20; k < 28; k++) bt[k] = fake_cb(r);
+            if (group && r.chance(70) && group[3] < 8) { bt[28] = (uint32_t)group; group[4 + group[3]++] = (uint32_t)bt; }
+            else if (group && r.chance(15)) bt[28] = (uint32_t)group;     // (its group doesn't list it)
+            bt[29] = prev;
+            if (prev) ((uint32_t*)prev)[30] = (uint32_t)bt;
+            else w[12] = (uint32_t)bt;
+            prev = (uint32_t)bt;
+            g_btn[g_n_btns++] = (uint32_t)bt;
+        }
+        // the button the mouse is over, the one pressed
+        if (w[12] && r.chance(50)) w[13] = g_btn[g_n_btns - 1 - r.range(0, 0)];
+        if (w[12] && r.chance(40)) w[14] = w[12];
+    }
+    // the cursor on the screen (mouse_clip keeps it there: its hotspot within the screen's rectangle)
+    G(int32_t, 0x49d7cc) = r.range(0, W - 1) - G(int32_t, 0x49d7f0);
+    G(int32_t, 0x49d7c8) = r.range(0, H - 1) - G(int32_t, 0x49d7ec);
+    // the mouse: over a button, or a window, often; its buttons' state a press, a release or nothing
+    if (g_n_btns && r.chance(40)) {
+        const uint32_t* b = (const uint32_t*)g_btn[r.range(0, (int)g_n_btns - 1)];
+        for (int i = 1; i < G(int32_t, 0x4a3994); i++) {
+            uint32_t* w = (uint32_t*)G(uint32_t, 0x4a38c8 + 4 * i);
+            for (uint32_t x = w[12]; x; x = ((uint32_t*)x)[30])
+                if (x == (uint32_t)b) {
+                    G(int32_t, 0x49d7cc) = (int32_t)(w[2] + b[2]) + r.range(0, (int)(b[4] - b[2])) - G(int32_t, 0x49d7f0);
+                    G(int32_t, 0x49d7c8) = (int32_t)(w[3] + b[3]) + r.range(0, (int)(b[5] - b[3])) - G(int32_t, 0x49d7ec);
+                    if (r.chance(50)) w[13] = (uint32_t)b;
+                    if (r.chance(30)) w[14] = (uint32_t)b;
+                }
+        }
+    } else
+    if (G(int32_t, 0x4a3994) > 1 && r.chance(70)) {
+        const uint32_t* w = (const uint32_t*)G(uint32_t, 0x4a38c8 + 4 * r.range(1, G(int32_t, 0x4a3994) - 1));
+        G(int32_t, 0x49d7cc) = (int32_t)w[2] + r.range(-3, (int)w[6] + 3) - G(int32_t, 0x49d7f0);
+        G(int32_t, 0x49d7c8) = (int32_t)w[3] + r.range(-3, (int)w[7] + 3) - G(int32_t, 0x49d7ec);
+    }
+    static const uint32_t ev[] = {0, 0, 1, 2, 4, 8, 0x10, 0x20, 5, 3, 0x30, 0xc};
+    G(uint32_t, 0x49d7d4) = ev[r.range(0, 11)];
+    G(uint32_t, 0x45c36c) = r.chance(50) ? 0 : 1;              // (win_drag's loop: a release comes)
+    g_dimouse.left = g_dimouse.right = 0;
+    G(uint32_t, 0x45c530) = 2;                               // (the vcr off: playing back, a drag never sees the release)
+    // a press starts a drag, which waits for the release: the cursor must be able to take the mouse's news
+    // (shown, there, enabled) and a press must be what came before (the release follows only that)
+    if (!G(int32_t, 0x49d7dc) || G(int32_t, 0x49d7b4) || G(int32_t, 0x49d7d0)) G(uint32_t, 0x49d7d4) &= ~3u;
+    if (G(uint32_t, 0x49d7d4) & 3) G(uint32_t, 0x45c36c) = G(uint32_t, 0x49d7d4) & 3;
+    char t[80];
+    sprintf(t, " screen %dx%d, %d windows, %u buttons, composite %u", W, H, G(int32_t, 0x4a3994), g_n_btns, G(uint32_t, 0x4a399c));
+    c.describe += t;
+}
+static uint32_t some_win_id(Rng& r) { return r.chance(90) && g_n_wins ? (uint32_t)g_win_ids[r.range(0, g_n_wins - 1)] : (uint32_t)r.range(-1, 8); }
+static uint32_t some_win(Rng& r) {
+    const int n = G(int32_t, 0x4a3994);
+    return n ? G(uint32_t, 0x4a38c8 + 4 * r.range(0, n - 1)) : 0;
+}
+static uint32_t some_drawn_win_id(Rng& r) {             // a window with pixels (not the screen's), or none
+    return g_n_wins > 1 && r.chance(90) ? (uint32_t)g_win_ids[r.range(1, g_n_wins - 1)] : (uint32_t)(r.chance(50) ? -1 : r.range(6, 9));
+}
+static uint32_t some_btn(Rng& r) { return g_n_btns ? g_btn[r.range(0, (int)g_n_btns - 1)] : 0; }
+static uint32_t win_rect(Rng& r, FuzzCase& c, const char* name = "the rectangle") {
+    int32_t* p = (int32_t*)c.buffer(16, name);
+    const int32_t* s = (const int32_t*)0x4a3be0;
+    p[0] = r.range(-5, s[2] + 5); p[1] = r.range(-5, s[3] + 5);
+    p[2] = r.chance(85) ? p[0] + r.range(0, 60) : r.range(-5, s[2] + 5);
+    p[3] = r.chance(85) ? p[1] + r.range(0, 40) : r.range(-5, s[3] + 5);
+    return (uint32_t)p;
+}
+static uint32_t win_color(Rng& r) {
+    static const uint32_t big[] = {0x1000000, 0x1000000, 0x2000000, 0x4000000, 0x40000, 0x10000, 0x20000, 0x3000000};
+    uint32_t c = r.chance(30) ? 0x100 : (uint32_t)r.range(0, 255);
+    // (a GNW colour number, bits 8-15: 0x45c068 indexed by the low 16 bits -- past the palette, GNW's
+    // globals from 0x45c468; the ones before the screen copy's pointer hold small values)
+    if (r.chance(20)) c = 0x101 + (uint32_t)r.range(0, 5);
+    if (r.chance(40)) c |= big[r.range(0, 7)];
+    return c;
+}
+static void make_win(Rng& r, FuzzCase& c) {             // (id, x, y, w; h, colour): a window's own coordinates
+    win_setup(r, c);
+    // a window that has pixels (not the screen's), and a rectangle inside it, mostly
+    const int n = G(int32_t, 0x4a3994);
+    const uint32_t* w = n > 1 ? (const uint32_t*)G(uint32_t, 0x4a38c8 + 4 * r.range(1, n - 1)) : 0;
+    uint32_t id = w && r.chance(90) ? w[0] : (uint32_t)(r.chance(50) ? -1 : r.range(6, 9));   // (or none)
+    const int32_t ww = w ? (int32_t)w[6] : 1, wh = w ? (int32_t)w[7] : 1;
+    const int32_t x = r.range(0, ww - 1), y = r.range(0, wh - 1);
+    const int32_t cw = r.range(1, ww - x), ch = r.range(1, wh - y);
+    c.stack[0] = (uint32_t)ch;
+    c.stack[1] = win_color(r);
+    c.stack[2] = win_color(r);
+    c.args = {id, (uint32_t)x, (uint32_t)y, (uint32_t)cw, c.stack};
+    char t[100];
+    sprintf(t, " args %d %d %d %d; %d 0x%x", (int)c.args.eax, (int)c.args.edx, (int)c.args.ebx, (int)c.args.ecx, (int)c.stack[0], c.stack[1]);
+    c.describe += t;
+}
+static void make_win_border(Rng& r, FuzzCase& c) {     // (id): a window big enough for a border (12x12 up)
+    make_win(r, c);
+    const int n = G(int32_t, 0x4a3994);
+    c.args.eax = (uint32_t)(r.chance(50) ? -1 : r.range(6, 9));
+    for (int i = n - 1; i >= 1; i--) {
+        const uint32_t* w = (const uint32_t*)G(uint32_t, 0x4a38c8 + 4 * i);
+        if (w[6] >= 12 && w[7] >= 12 && r.chance(80)) { c.args.eax = w[0]; break; }
+    }
+}
+static void make_win_rect_draw(Rng& r, FuzzCase& c) {   // draw_rect (id, l, t, r; b, colour): corners in either order
+    make_win(r, c);
+    if (r.chance(50)) { const uint32_t k = c.args.edx; c.args.edx = c.args.edx + c.args.ecx - 1; c.args.ecx = k; }
+    else c.args.ecx = c.args.edx + c.args.ecx - 1;
+    c.stack[0] = c.args.ebx + c.stack[0] - 1;
+    if (r.chance(50)) { const uint32_t k = c.args.ebx; c.args.ebx = c.stack[0]; c.stack[0] = k; }
+}
+static void make_win_move(Rng& r, FuzzCase& c) {        // move (id, x, y): anywhere
+    make_win(r, c);
+    c.args.edx = (uint32_t)r.range(-20, 220);
+    c.args.ebx = (uint32_t)r.range(-20, 170);
+}
+static void make_win_create(Rng& r, FuzzCase& c) {      // (x, y, w, h; colour, flags)
+    win_setup(r, c);
+    const int32_t* s = (const int32_t*)0x4a3be0;
+    c.stack[0] = win_color(r) & 0xffff;
+    static const uint32_t fl[] = {0, 1, 2, 4, 8, 0x10, 0x20, 0x100, 5, 0x104};
+    c.stack[1] = fl[r.range(0, 9)];
+    c.args = {(uint32_t)r.range(-10, s[2]), (uint32_t)r.range(-10, s[3]), (uint32_t)r.range(1, s[2] + 3), (uint32_t)r.range(1, s[3] + 3), c.stack};
+}
+static bool g_text_many;
+static void make_win_text(Rng& r, FuzzCase& c) {        // draw_text (id, str, width, x; y, colour); win_text (id, strs, n, width; x, y, colour)
+    win_setup(r, c);
+    const int n = r.range(0, 4);
+    uint32_t* strs = (uint32_t*)c.buffer(4 * 5, "the strings", false);
+    for (int k = 0; k < 5; k++) strs[k] = (uint32_t)(r.chance(30) ? db_text(c, "") : text_string(r, c));
+    const bool many = g_text_many;
+    c.stack[0] = (uint32_t)r.range(-2, 30);
+    c.stack[1] = many ? (uint32_t)r.range(-2, 30) : win_color(r);
+    c.stack[2] = win_color(r);
+    c.args = {some_win_id(r), many ? (uint32_t)strs : strs[0], many ? (uint32_t)n : (uint32_t)r.range(0, 60), (uint32_t)r.range(0, 60), c.stack};
+    const int nw = G(int32_t, 0x4a3994);
+    const uint32_t* w = nw > 1 ? (const uint32_t*)G(uint32_t, 0x4a38c8 + 4 * r.range(1, nw - 1)) : 0;
+    c.args.eax = w && r.chance(90) ? w[0] : (uint32_t)(r.chance(50) ? -1 : r.range(6, 9));   // (or none)
+    const int32_t ww = w ? (int32_t)w[6] : 1, wh = w ? (int32_t)w[7] : 1;
+    if (many) { c.stack[0] = (uint32_t)r.range(0, ww - 1); c.stack[1] = (uint32_t)r.range(0, wh - 1); c.args.ecx = (uint32_t)r.range(0, ww - (int32_t)c.stack[0]); }
+    else {
+        c.args.ecx = (uint32_t)r.range(0, ww - 1);
+        c.stack[0] = (uint32_t)r.range(0, wh - 1);
+        c.args.ebx = r.chance(40) ? 0 : (uint32_t)r.range(1, ww - (int32_t)c.args.ecx);
+    }
+}
+static void make_win_ptr(Rng& r, FuzzCase& c) {         // (win*, rect*, buf): win_refresh, win_clip, button_refresh
+    win_setup(r, c);
+    const uint32_t rect = win_rect(r, c);
+    const int32_t* p = (const int32_t*)rect;
+    const int32_t bw = p[2] - p[0] + 1, bh = p[3] - p[1] + 1;
+    uint32_t buf = 0;
+    if (r.chance(40) && bw > 0 && bh > 0) buf = (uint32_t)c.buffer((size_t)(bw * bh), "the buffer");
+    if (r.chance(10)) buf = G(uint32_t, 0x45c484);
+    if (r.chance(30)) G(uint32_t, 0x4a39a8) = 1;             // (called from refresh_all, as it mostly is)
+    c.args = {some_win(r), rect, buf, r.next(), c.stack};
+}
+static void make_win_clip(Rng& r, FuzzCase& c) {        // (win*, &rects, buf)
+    win_setup(r, c);
+    uint32_t* head = (uint32_t*)c.buffer(4, "the list head");
+    *head = 0;
+    for (int k = r.range(0, 3); k > 0; k--) {
+        uint32_t* n = (uint32_t*)fuzz_original_at(0x445818, 0, 0, 0, 0, "gnw_rect_malloc");
+        if (!n) break;
+        const int32_t* q = (const int32_t*)win_rect(r, c, "a rect");
+        memcpy(n, q, 16);
+        n[4] = *head;
+        *head = (uint32_t)n;
+    }
+    c.args = {some_win(r), (uint32_t)head, r.chance(50) ? 0 : G(uint32_t, 0x45c484), r.next(), c.stack};
+}
+static void make_win_rects(Rng& r, FuzzCase& c) {       // (rect*, buf): refresh_all, window_refresh_all; get_mouse_buf (buf)
+    win_setup(r, c);
+    const uint32_t rect = win_rect(r, c);
+    const int32_t* p = (const int32_t*)rect;
+    const int32_t bw = p[2] - p[0] + 1, bh = p[3] - p[1] + 1;
+    uint32_t buf = 0;
+    if (r.chance(40) && bw > 0 && bh > 0) buf = (uint32_t)c.buffer((size_t)(bw * bh + 4096), "the buffer");
+    c.args = {rect, buf, r.next(), r.next(), c.stack};
+}
+static void make_win_get_mouse_buf(Rng& r, FuzzCase& c) {
+    win_setup(r, c);
+    c.args = {(uint32_t)c.buffer(32 * 32 + 64, "the buffer"), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_win_out(Rng& r, FuzzCase& c) {         // (id, &out): get_rect, button_get_button
+    win_setup(r, c);
+    uint32_t id = some_win_id(r);
+    if (r.chance(50)) id = g_n_btns ? *(uint32_t*)some_btn(r) : (uint32_t)r.range(0, 10);
+    c.args = {id, r.chance(50) && c.describe.size() ? (uint32_t)c.buffer(16, "the result") : (uint32_t)c.buffer(16, "the result"), r.next(), r.next(), c.stack};
+}
+static void make_win_key(Rng& r, FuzzCase& c) {         // check_menu_bars (key); check_all_buttons
+    win_setup(r, c);
+    c.args = {r.chance(50) ? (uint32_t)r.range(0, 0x200) : 0xffffffff, r.next(), r.next(), r.next(), c.stack};
+}
+// buttons
+static void make_btn_id(Rng& r, FuzzCase& c) {          // (button id, ...): destroy, get_window_id, set_mouse_callbacks
+    win_setup(r, c);
+    c.stack[0] = fake_cb(r);
+    c.args = {g_n_btns && r.chance(85) ? *(uint32_t*)some_btn(r) : (uint32_t)r.range(0, 70), fake_cb(r), fake_cb(r), fake_cb(r), c.stack};
+}
+static void make_btn_ptr(Rng& r, FuzzCase& c) {         // (button*, rect*/win*, image, now; rect, sound)
+    win_setup(r, c);
+    if (!g_n_btns) {                                            // (none: a bare one, off any window)
+        uint32_t* b = (uint32_t*)gnw_alloc(0x7c);
+        memset(b, 0, 0x7c);
+        b[4] = 3; b[5] = 3;
+        g_btn[g_n_btns++] = (uint32_t)b;
+    }
+    const uint32_t* b = (const uint32_t*)some_btn(r);
+    uint32_t win = 0;                                           // its window
+    for (int i = 0; i < G(int32_t, 0x4a3994); i++)
+        for (uint32_t x = ((uint32_t*)G(uint32_t, 0x4a38c8 + 4 * i))[12]; x; x = ((uint32_t*)x)[30])
+            if (x == (uint32_t)b) win = G(uint32_t, 0x4a38c8 + 4 * i);
+    const uint32_t* w = (const uint32_t*)win;
+    int32_t* rr = (int32_t*)c.buffer(16, "the rectangle");
+    rr[0] = (int32_t)(b[2] + (w ? w[2] : 0)) + r.range(-3, 3); rr[1] = (int32_t)(b[3] + (w ? w[3] : 0)) + r.range(-3, 3);
+    rr[2] = (int32_t)(b[4] + (w ? w[2] : 0)) + r.range(-3, 3); rr[3] = (int32_t)(b[5] + (w ? w[3] : 0)) + r.range(-3, 3);
+    static const int img[] = {12, 13, 14, 15, 16, 17};
+    c.stack[0] = r.chance(50) ? 0 : (uint32_t)rr;
+    c.stack[1] = r.next() & 1;
+    c.args = {(uint32_t)b, r.chance(50) ? (uint32_t)rr : win, r.chance(10) ? 0 : b[img[r.range(0, 5)]], r.next() & 1, c.stack};
+    if (!c.args.edx) c.args.edx = (uint32_t)rr;
+    c.describe += " button " + std::to_string(b[0]);
+}
+static void make_btn_draw(Rng& r, FuzzCase& c) {        // (button*, win*, image, now; rect, sound)
+    make_btn_ptr(r, c);
+    if (!c.args.eax) return;
+    const uint32_t b = c.args.eax;
+    for (int i = 0; i < G(int32_t, 0x4a3994); i++)
+        for (uint32_t x = ((uint32_t*)G(uint32_t, 0x4a38c8 + 4 * i))[12]; x; x = ((uint32_t*)x)[30])
+            if (x == b) c.args.edx = G(uint32_t, 0x4a38c8 + 4 * i);
+    if (c.stack[0]) {                                           // a clip in the window's coordinates? no: the screen's
+    }
+}
+static void make_btn_refresh(Rng& r, FuzzCase& c) {     // (win*, rect*)
+    win_setup(r, c);
+    c.args = {some_win(r), win_rect(r, c), r.next(), r.next(), c.stack};
+}
+static void make_check_buttons(Rng& r, FuzzCase& c) {   // (win*, &key)
+    win_setup(r, c);
+    int32_t* key = (int32_t*)c.buffer(4, "the key");
+    *key = r.range(-1, 9);
+    c.args = {some_win(r), (uint32_t)key, r.next(), r.next(), c.stack};
+}
+static void make_btn_create(Rng& r, FuzzCase& c) {      // create/create_internal (win, x, y, w; h, enter, exit, down, up, normal, pressed, hover, flags)
+    win_setup(r, c);
+    const int32_t bw = r.range(1, 40), bh = r.range(1, 30);
+    for (int k = 1; k < 5; k++) c.stack[k] = (uint32_t)r.range(-1, 0x200);
+    c.stack[0] = (uint32_t)bh;
+    c.stack[5] = r.chance(85) ? gnw_image(r, bw, bh) : 0;
+    c.stack[6] = r.chance(60) ? gnw_image(r, bw, bh) : 0;
+    c.stack[7] = r.chance(40) ? gnw_image(r, bw, bh) : 0;
+    static const uint32_t bf[] = {0, 1, 2, 3, 4, 5, 7, 8, 0x10, 0x20, 0x40, 0x23};
+    c.stack[8] = bf[r.range(0, 11)];
+    c.args = {some_drawn_win_id(r), (uint32_t)r.range(-3, 60), (uint32_t)r.range(-3, 40), (uint32_t)bw, c.stack};
+}
+static void make_btn_create_internal(Rng& r, FuzzCase& c) {    // (win, x, y, w; h, enter, exit, down, up, flags, normal, pressed, hover)
+    make_btn_create(r, c);
+    const uint32_t f = c.stack[8];
+    c.stack[8] = c.stack[7]; c.stack[7] = c.stack[6]; c.stack[6] = c.stack[5]; c.stack[5] = f;
+}
+static void make_btn_create_text(Rng& r, FuzzCase& c) { // (win, x, y, enter; exit, down, up, title, flags)
+    win_setup(r, c);
+    for (int k = 0; k < 3; k++) c.stack[k] = (uint32_t)r.range(-1, 0x200);
+    c.stack[3] = (uint32_t)text_string(r, c);
+    static const uint32_t bf[] = {0, 1, 3, 8, 0x20, 0x40};
+    c.stack[4] = bf[r.range(0, 5)];
+    c.args = {some_drawn_win_id(r), (uint32_t)r.range(-3, 60), (uint32_t)r.range(-3, 40), (uint32_t)r.range(-1, 0x200), c.stack};
+}
+static void make_btn_group(Rng& r, FuzzCase& c) {       // check_group (button*); free (button*)
+    win_setup(r, c);
+    c.args = {some_btn(r), r.next(), r.next(), r.next(), c.stack};
+    if (!c.args.eax) {
+        uint32_t* b = (uint32_t*)gnw_alloc(0x7c);
+        memset(b, 0, 0x7c);
+        c.args.eax = (uint32_t)b;
+    }
+}
+static void make_win_drag(Rng& r, FuzzCase& c) {        // (id): the mouse loop until the buttons come up
+    win_setup(r, c);
+    G(int32_t, 0x49d7dc) = 1;                                // (a press, the cursor shown: the release ends it)
+    G(int32_t, 0x49d7b4) = 0;
+    G(int32_t, 0x49d7d0) = 0;
+    G(uint32_t, 0x49d7d4) = (uint32_t)r.range(1, 3);
+    G(uint32_t, 0x45c36c) = G(uint32_t, 0x49d7d4);
+    c.args = {some_win_id(r), r.next(), r.next(), r.next(), c.stack};
+}
+
+static void make_win_text_one(Rng& r, FuzzCase& c) { g_text_many = false; make_win_text(r, c); }
+static void make_win_text_many(Rng& r, FuzzCase& c) { g_text_many = true; make_win_text(r, c); }
+static void make_win_rr(Rng& r, FuzzCase& c) {          // (id, rect*): refresh_rect
+    make_win(r, c);
+    c.args.edx = win_rect(r, c);
+}
+
+// ---- GNW 2.2d: dialogs and menus ----------------------------------------------------------------------------
+// Their loops run on get_input: Windows' messages stubbed (the pump returns at once), the game in front, and the
+// keys a script in GNW's input queue -- some keys the dialog reacts to, ending with ones that close it
+// a font the dialogs can lay out with (6+ high, 128+ glyphs: a 0-1 high font makes their sizes negative and
+// their fills run away, as no game font is)
+static void dlg_font(Rng& r) {
+    for (int n = 0; n < 10; n++) {
+        const uint32_t* f = (const uint32_t*)(0x49d810 + n * 0x14);
+        if ((int32_t)f[1] >= 6 && (int32_t)f[0] >= 0x80 && f[3] && f[4]) { G(uint32_t, 0x49da90) = (uint32_t)f; return; }
+    }
+    FuzzFont ff = random_font(r);
+    ff.count = 256;
+    ff.height = r.range(6, 12);
+    int32_t at = 0;
+    for (int k = 0; k < 256; k++) { ff.glyphs[k * 2 + 1] = at; at += ((ff.glyphs[k * 2] + 7) >> 3) * ff.height; }
+    ff.bits.resize((size_t)at + 8);
+    uint32_t* f = (uint32_t*)(0x49d810 + 9 * 0x14);
+    f[0] = 256; f[1] = (uint32_t)ff.height; f[2] = (uint32_t)ff.spacing;
+    f[3] = gnw_alloc(256 * 8);
+    f[4] = gnw_alloc((uint32_t)ff.bits.size());
+    if (f[3]) memcpy((void*)f[3], ff.glyphs.data(), 256 * 8);
+    if (f[4]) memcpy((void*)f[4], ff.bits.data(), ff.bits.size());
+    G(uint32_t, 0x49da90) = (uint32_t)f;
+}
+static void dlg_setup(Rng& r, FuzzCase& c, const uint32_t* keys, int nkeys) {
+    win_setup(r, c);
+    dlg_font(r);
+    *(uint8_t*)0x43b5ec = 0xc3;                               // gnw_process_messages: nothing to pump
+    G(int32_t, 0x45c4e0) = 1;                                 // in front (no waiting while inactive)
+    G(int32_t, 0x45c468) = 1;                                 // GNW set up (else get_input's menu-bar check gives -1 for ever)
+    G(int32_t, 0x4a37ac) = 0;                                 // not paused, tickers on
+    G(int32_t, 0x4a37c4) = 0;
+    G(uint32_t, 0x45c3b4) = G(uint32_t, 0x45c3b8);           // the keyboard's ring empty
+    G(uint32_t, 0x4a37b4) = 0x7ffffff0;                       // no pause key, no dump key
+    G(uint32_t, 0x4a37b0) = 0x7ffffff1;
+    G(uint32_t, 0x49d7d4) = 0;                                // no clicks (a click is -2)
+    G(uint32_t, 0x45c36c) = 0;
+    const int n = r.range(0, 30);
+    int at = 0;
+    for (int k = 0; k < n && at < 36; k++) {
+        int32_t* e = (int32_t*)(0x4a35b0 + at++ * 12);
+        e[0] = r.chance(70) && nkeys ? (int32_t)keys[r.range(0, nkeys - 1)] : r.range(0x20, 0x7e);
+        e[1] = r.range(0, 200);
+        e[2] = r.range(0, 150);
+    }
+    static const int32_t ends[] = {0x1b, 0x0d, 0x1b, 0x0d};
+    for (int k = 0; k < 4; k++) {
+        int32_t* e = (int32_t*)(0x4a35b0 + at++ * 12);
+        e[0] = ends[k];
+        e[1] = 0;
+        e[2] = 0;
+    }
+    G(int32_t, 0x4a37b8) = 0;
+    G(int32_t, 0x4a37c0) = at;
+    char t[40];
+    sprintf(t, " %d keys queued", at);
+    c.describe += t;
+}
+// a window for a dialog to work in, made by the original window_create (and so in the list properly)
+static const uint32_t* dlg_window(Rng& r, int32_t w, int32_t h) {
+    const int32_t* s = (const int32_t*)0x4a3be0;
+    if (w > s[2] + 1) w = s[2] + 1;
+    if (h > s[3] + 1) h = s[3] + 1;
+    const uint32_t st[2] = {(uint32_t)r.range(0, 255), 0};
+    const uint32_t id = watcall_stack(0x43c734, 2, st, (uint32_t)r.range(0, s[2] + 1 - w), (uint32_t)r.range(0, s[3] + 1 - h),
+                                      (uint32_t)w, (uint32_t)h);
+    if (id == 0xffffffff) return 0;
+    g_win_ids[g_n_wins++] = (int32_t)id;
+    return (const uint32_t*)fuzz_original_at(0x43dd7c, id, 0, 0, 0, "gnw_window_get_window");
+}
+// the keys GNW's dialogs react to: arrows, page keys, home/end, backspace/delete, y/n, Tab, letters
+static const uint32_t k_dlg_keys[] = {0x148, 0x150, 0x14b, 0x14d, 0x149, 0x151, 0x147, 0x14f, 0x8, 0x153, 0x79, 0x6e,
+                                      0x59, 0x4e, 0x9, 0x61, 0x62, 0x63, 0x41, 0x31, 0x20, 0x152, 0x0d};
+static char** dlg_list(Rng& r, FuzzCase& c, int n) {
+    char** list = (char**)c.buffer(4 * (size_t)(n + 1), "the list", false);
+    for (int k = 0; k < n; k++) list[k] = text_string(r, c);
+    list[n] = 0;
+    return list;
+}
+// menus: a menu bar on a window (0x23c bytes: window id, rect, count, 15 menus of 0x24 -- title rect, key,
+// item count, items, colours -- then the bar's colours)
+static uint32_t dlg_menu_bar(Rng& r, FuzzCase& c) {
+    uint32_t* w = (uint32_t*)dlg_window(r, r.range(40, 200), r.range(12, 60));
+    if (!w) return 0;
+    uint32_t* bar = (uint32_t*)gnw_alloc(0x23c);
+    if (!bar) return 0;
+    memset(bar, 0, 0x23c);
+    const int bh = r.range(1, (int)w[7] < 12 ? (int)w[7] : 12);
+    bar[0] = w[0];
+    bar[1] = w[2]; bar[2] = w[3]; bar[3] = w[4]; bar[4] = w[3] + (uint32_t)bh - 1;
+    const int m = r.range(1, 4);
+    bar[5] = (uint32_t)m;
+    int x = 0;
+    for (int j = 0; j < m; j++) {
+        uint32_t* e = bar + 6 + j * 9;
+        const int tw = r.range(1, (int)w[6] < 20 ? (int)w[6] : 20);
+        if (x + tw > (int)w[6]) x = 0;
+        e[0] = (uint32_t)x; e[1] = 0; e[2] = (uint32_t)(x + tw - 1); e[3] = (uint32_t)(bh - 1);
+        x += tw;
+        e[4] = (uint32_t)r.range(0x100, 0x110);
+        e[5] = (uint32_t)r.range(1, 6);
+        char** items = dlg_list(r, c, (int)e[5]);
+        for (int k = 0; k < (int)e[5]; k++) if (r.chance(15)) items[k] = db_text(c, "");
+        e[6] = (uint32_t)items;
+        e[7] = (uint32_t)r.range(0, 255); e[8] = (uint32_t)r.range(0, 255);
+    }
+    bar[0x234 / 4] = (uint32_t)r.range(0, 255); bar[0x238 / 4] = (uint32_t)r.range(0, 255);
+    w[15] = (uint32_t)bar;
+    G(uint32_t, 0x45c304) = 0;
+    return (uint32_t)bar;
+}
+static void make_dlg_width(Rng& r, FuzzCase& c) {       // width_needed (items, n)
+    win_setup(r, c);
+    const int n = r.range(0, 8);
+    c.args = {(uint32_t)dlg_list(r, c, n), (uint32_t)n, r.next(), r.next(), c.stack};
+}
+static void make_dlg_letter(Rng& r, FuzzCase& c) {      // find_first_letter (c, items, n)
+    win_setup(r, c);
+    const int n = r.range(0, 8);
+    c.args = {(uint32_t)r.range(0x10, 0x7e), (uint32_t)dlg_list(r, c, n), (uint32_t)n, r.next(), c.stack};
+}
+static void make_dlg_create_pull_down(Rng& r, FuzzCase& c) {   // (items, n, x, y; fg, bg, &rect)
+    win_setup(r, c);
+    const int n = r.range(0, 6);
+    c.stack[0] = (uint32_t)r.range(0, 255); c.stack[1] = (uint32_t)r.range(0, 255);
+    c.stack[2] = (uint32_t)c.buffer(16, "the rect");
+    c.args = {(uint32_t)dlg_list(r, c, n), (uint32_t)n, (uint32_t)r.range(0, 40), (uint32_t)r.range(0, 40), c.stack};
+}
+static void make_dlg_pull_down(Rng& r, FuzzCase& c) {   // (win, &rect, items, n; fg, bg, bar, j): a window as the menu
+    dlg_setup(r, c, k_dlg_keys, (int)(sizeof k_dlg_keys / 4));
+    const uint32_t bar = r.chance(60) ? dlg_menu_bar(r, c) : 0;
+    const uint32_t* w = dlg_window(r, r.range(30, 160), r.range(30, 120));
+    if (!w) { c.args = {0xffffffff, 0, 0, 0, c.stack}; return; }
+    int32_t* rect = (int32_t*)c.buffer(16, "the rect");
+    memcpy(rect, w + 2, 16);
+    const int n = r.range(1, 6);
+    char** list = dlg_list(r, c, n);
+    for (int k = 0; k < n; k++) if (r.chance(15)) list[k] = db_text(c, "");
+    c.stack[0] = (uint32_t)r.range(0, 255); c.stack[1] = (uint32_t)r.range(0, 255);
+    c.stack[2] = bar; c.stack[3] = bar ? (uint32_t)r.range(0, (int)((uint32_t*)bar)[5] - 1) : 0;
+    c.args = {w[0], (uint32_t)rect, (uint32_t)list, (uint32_t)n, c.stack};
+}
+static void make_dlg_process_menu(Rng& r, FuzzCase& c) {        // (bar, j)
+    dlg_setup(r, c, k_dlg_keys, (int)(sizeof k_dlg_keys / 4));
+    const uint32_t bar = dlg_menu_bar(r, c);
+    if (r.chance(5)) G(uint32_t, 0x45c304) = 1;
+    c.args = {bar, bar ? (uint32_t)r.range(0, (int)((uint32_t*)bar)[5] - 1) : 0, r.next(), r.next(), c.stack};
+}
+// the dialogs make their own windows (up to 300x192 for the debug one): a screen they fit on, no screen copy
+static void dlg_big_screen(Rng& r) {
+    int32_t* scr = (int32_t*)0x4a3be0;
+    scr[2] = r.range(380, 639); scr[3] = r.range(280, 479);
+    G(uint32_t, 0x45c484) = 0;
+    G(uint32_t, 0x4a399c) = 0;
+}
+static void make_dlg_list_select(Rng& r, FuzzCase& c) {   // (title, list, count, callback; x, y, colour, start)
+    static uint32_t keys[64];
+    int nk = 0;
+    for (uint32_t k : k_dlg_keys) keys[nk++] = k;
+    for (int i = 0; i < 8; i++) { keys[nk++] = 0x200 + (uint32_t)i; keys[nk++] = 0x400 + (uint32_t)i; }
+    keys[nk++] = 0x800; keys[nk++] = 0x800;
+    dlg_setup(r, c, keys, nk);
+    dlg_big_screen(r);
+    const int n = r.chance(10) ? 0 : r.range(1, 25);
+    c.stack[0] = (uint32_t)r.range(0, 200); c.stack[1] = (uint32_t)r.range(0, 150);
+    c.stack[2] = r.chance(70) ? (uint32_t)r.range(0, 255) : win_color(r) & 0xff00ffff;
+    c.stack[3] = (uint32_t)r.range(-2, n + 2);
+    c.args = {(uint32_t)text_string(r, c), (uint32_t)dlg_list(r, c, n), (uint32_t)n, r.chance(30) ? fake_cb(r) : 0, c.stack};
+}
+static void make_dlg_get_str(Rng& r, FuzzCase& c) {      // (dest, length, title, x; y)
+    static const uint32_t keys[] = {0x8, 0x8, 0x41, 0x62, 0x33, 0x20, 0x7e, 0x148, 0x1ff, 0x0d};
+    dlg_setup(r, c, keys, 10);
+    dlg_big_screen(r);
+    const int len = r.range(0, 12);
+    char* dest = (char*)c.buffer((size_t)len + 3, "the string");
+    const int have = r.range(0, len);
+    for (int k = 0; k < have; k++) dest[k] = (char)r.range('a', 'z');
+    dest[have] = 0;
+    c.stack[0] = (uint32_t)r.range(0, 150);
+    c.args = {(uint32_t)dest, (uint32_t)len, (uint32_t)text_string(r, c), (uint32_t)r.range(0, 150), c.stack};
+}
+static void make_dlg_yes_no(Rng& r, FuzzCase& c) {       // yes_no/msg (text, x, y, colour)
+    static const uint32_t keys[] = {0x79, 0x59, 0x6e, 0x4e, 0x20, 0x0d, 0x1b, 0x61, 0x148};
+    dlg_setup(r, c, keys, 9);
+    dlg_big_screen(r);
+    c.args = {(uint32_t)text_string(r, c), (uint32_t)r.range(0, 200), (uint32_t)r.range(0, 150), win_color(r) & 0xff00ffff, c.stack};
+}
+static void make_dlg_debug(Rng& r, FuzzCase& c) {        // win_debug (text)
+    win_setup(r, c);
+    dlg_font(r);
+    dlg_big_screen(r);
+    G(int32_t, 0x45c300) = r.chance(70) || g_n_wins < 2 ? -1 : g_win_ids[r.range(1, g_n_wins - 1)];
+    G(int32_t, 0x49d7ac) = r.range(9, 0x100);
+    G(int32_t, 0x49d7a8) = r.range(0x1a, 0x90);
+    const int n = r.range(0, 120);
+    char* s = (char*)c.buffer((size_t)n + 1, "the text", false);
+    for (int k = 0; k < n; k++) s[k] = r.chance(8) ? '\n' : (char)r.range(' ', '~');
+    s[n] = 0;
+    c.args = {(uint32_t)s, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_dlg_debug_close(Rng& r, FuzzCase& c) {
+    win_setup(r, c);
+    G(int32_t, 0x45c300) = r.chance(20) || g_n_wins < 2 ? -1 : g_win_ids[r.range(1, g_n_wins - 1)];
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_dlg_input_str(Rng& r, FuzzCase& c) {    // (win, dest, max, x; y, ink, paper): room in the window for max+2 glyphs
+    static const uint32_t keys[] = {0x8, 0x8, 0x41, 0x62, 0x33, 0x20, 0x7e, 0x148, 0x1ff, 0, 0x0d, 0x7f, 0x80, 0xe9, 0xff, 0x100};
+    dlg_setup(r, c, keys, 16);
+    const int32_t fh = G(int32_t, G(uint32_t, 0x49da90) + 4);
+    const uint32_t* w = dlg_window(r, r.range(40, 200), r.range(fh + 2, fh + 40));
+    if (!w || (int32_t)w[7] < fh + 2 || (int32_t)w[6] < 40) { c.args = {0xffffffff, 0, 0, 0, c.stack}; c.describe += " (no window)"; return; }
+    const int32_t x = r.range(0, 8);
+    const int maxc = r.range(0, ((int32_t)w[6] - x) / 17 - 2 > 0 ? ((int32_t)w[6] - x) / 17 - 2 : 0);
+    char* dest = (char*)c.buffer((size_t)maxc + 4, "the string");
+    const int have = r.range(0, maxc);
+    for (int k = 0; k < have; k++) dest[k] = (char)r.range('a', 'z');
+    dest[have] = 0;
+    c.stack[0] = (uint32_t)r.range(0, (int32_t)w[7] - fh - 2);
+    c.stack[1] = (uint32_t)r.range(0, 255);
+    c.stack[2] = (uint32_t)r.range(0, 255);
+    c.args = {w[0], (uint32_t)dest, (uint32_t)maxc, (uint32_t)x, c.stack};
+    c.describe += " win " + std::to_string(w[0]) + " max " + std::to_string(maxc) + " have " + std::to_string(have) + " x " + std::to_string(x) + " y " + std::to_string((int)c.stack[0]) + " ww " + std::to_string(w[6]) + " wh " + std::to_string(w[7]);
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -3440,6 +4148,31 @@ static const FuzzTarget k_targets[] = {
     {"gnw_intr_init", 0, make_tm}, {"gnw_intr_exit", 0, make_tm}, {"gnw_tm_watch_msgs", 0, make_tm},
     {"gnw_tm_kill_msg", 0, make_tm}, {"gnw_tm_kill_out_of_order", 0, make_tm}, {"gnw_tm_click_response", 0, make_tm},
     {"gnw_tm_index_active", 0, make_tm},
+    {"gnw_debug_init", 0, make_debug}, {"gnw_debug_register_mono", 0, make_debug}, {"gnw_debug_register_log", 0, make_debug_log},
+    {"gnw_debug_register_func", 0, make_debug}, {"gnw_debug_print", 0, make_debug_print}, {"gnw_debug_clear", 0, make_debug},
+    {"gnw_debug_scroll", 0, make_debug}, {"gnw_debug_putc", 0, make_debug}, {"gnw_debug_mono", 0, make_debug_str},
+    {"gnw_debug_screen", 0, make_debug_str}, {"gnw_debug_log", 0, make_debug_str}, {"gnw_debug_exit", 0, make_debug},
+    {"gnw_window_get_window", 0, make_win}, {"gnw_window_get_buffer", 0, make_win}, {"gnw_window_get_width", 0, make_win},
+    {"gnw_window_get_height", 0, make_win}, {"gnw_window_get_rect", 0, make_win_out}, {"gnw_window_create", 0, make_win_create},
+    {"gnw_window_free", 0, make_win}, {"gnw_window_destroy", 0, make_win}, {"gnw_window_draw_border", 0, make_win_border},
+    {"gnw_window_draw_text", 0, make_win_text_one}, {"gnw_win_text", 0, make_win_text_many}, {"gnw_window_draw_rect", 0, make_win_rect_draw},
+    {"gnw_window_fill", 0, make_win}, {"gnw_window_show", 0, make_win}, {"gnw_window_move", 0, make_win_move},
+    {"gnw_window_refresh", 0, make_win}, {"gnw_window_refresh_rect", 0, make_win_rr}, {"gnw_win_refresh", 0, make_win_ptr},
+    {"gnw_window_refresh_all", 0, make_win_rects}, {"gnw_win_clip", 0, make_win_clip}, {"gnw_win_drag", 0, make_win_drag},
+    {"gnw_win_get_mouse_buf", 0, make_win_get_mouse_buf}, {"gnw_refresh_all", 0, make_win_rects},
+    {"gnw_win_check_all_buttons", 0, make_win_key}, {"gnw_button_get_button", 0, make_win_out}, {"gnw_check_menu_bars", 0, make_win_key},
+    {"gnw_default_pause_window", 0, make_win},
+    {"gnw_button_create", 0, make_btn_create}, {"gnw_button_create_text", 0, make_btn_create_text},
+    {"gnw_button_set_mouse_callbacks", 0, make_btn_id}, {"gnw_button_create_internal", 0, make_btn_create_internal},
+    {"gnw_check_buttons", 0, make_check_buttons}, {"gnw_button_under_mouse", 0, make_btn_ptr},
+    {"gnw_button_get_window_id", 0, make_btn_id}, {"gnw_button_destroy", 0, make_btn_id}, {"gnw_button_free", 0, make_btn_group},
+    {"gnw_button_check_group", 0, make_btn_group}, {"gnw_button_draw", 0, make_btn_draw}, {"gnw_button_refresh", 0, make_btn_refresh},
+    {"gnw_win_width_needed", 0, make_dlg_width}, {"gnw_find_first_letter", 0, make_dlg_letter},
+    {"gnw_create_pull_down", 0, make_dlg_create_pull_down}, {"gnw_process_pull_down", 0, make_dlg_pull_down},
+    {"gnw_process_menu", 0, make_dlg_process_menu}, {"gnw_win_list_select", 0, make_dlg_list_select},
+    {"gnw_win_list_select_at", 0, make_dlg_list_select}, {"gnw_win_get_str", 0, make_dlg_get_str},
+    {"gnw_win_yes_no", 0, make_dlg_yes_no}, {"gnw_win_msg", 0, make_dlg_yes_no}, {"gnw_win_debug", 0, make_dlg_debug},
+    {"gnw_win_debug_close", 0, make_dlg_debug_close}, {"gnw_win_input_str", 0, make_dlg_input_str},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},

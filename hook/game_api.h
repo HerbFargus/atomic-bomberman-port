@@ -3793,6 +3793,11 @@ inline uint32_t gnw_debug_clear() { return watcall(gnw_debug_clear_addr); }
 constexpr uint32_t gnw_debug_mono_addr = 0x42c184;
 inline uint32_t gnw_debug_mono(uint32_t eax) { return watcall(gnw_debug_mono_addr, eax); }
 
+// debug output to the log file: fprintf the string and flush when this is the current debug function (= fallout2-ce _debug_log)
+// 42c1a8: 2 register argument(s); Ghidra guessed 0 reg + 0 stack
+constexpr uint32_t gnw_debug_log_addr = 0x42c1a8;
+inline uint32_t gnw_debug_log(uint32_t eax, uint32_t edx) { return watcall(gnw_debug_log_addr, eax, edx); }
+
 // debug output to the screen: printf the string when this is the current debug function (0x45bfd0) (= fallout2-ce _debug_screen)
 // 42c1e8: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
 constexpr uint32_t gnw_debug_screen_addr = 0x42c1e8;
@@ -4032,6 +4037,11 @@ inline uint32_t gnw_process_pull_down(uint32_t eax, uint32_t edx, uint32_t ebx, 
 // 42f7cc: 1 register argument(s)
 constexpr uint32_t gnw_win_debug_addr = 0x42f7cc;
 inline uint32_t gnw_win_debug(uint32_t eax) { return watcall(gnw_win_debug_addr, eax); }
+
+// the debug window's Close button: destroys the window, 0x45c300 back to -1
+// 42fb1c: 4 register argument(s); Ghidra guessed 0 reg + 0 stack
+constexpr uint32_t gnw_win_debug_close_addr = 0x42fb1c;
+inline uint32_t gnw_win_debug_close(uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) { return watcall(gnw_win_debug_close_addr, eax, edx, ebx, ecx); }
 
 // attach a menu bar to a window (window+0x3c) (= fallout2-ce _win_register_menu_bar)
 // 42fb34: 4 register argument(s), 12 stack bytes (callee pops)

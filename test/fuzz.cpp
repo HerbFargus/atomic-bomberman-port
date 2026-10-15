@@ -370,6 +370,10 @@ uint32_t fuzz_original(const char* name, uint32_t eax, uint32_t edx, uint32_t eb
     if (!f) { fprintf(stderr, "a generator's setup call names %s, which has no rewrite (use fuzz_original_at)\n", name); ExitProcess(3); }
     return fuzz_original_at(f->addr, eax, edx, ebx, ecx, name);
 }
+void* fuzz_map_fixed(uint32_t addr, uint32_t n) {
+    void* p = VirtualAlloc((void*)addr, n, MEM_COMMIT, PAGE_READWRITE);     // (reserved at the start)
+    return p ? p : VirtualAlloc((void*)addr, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+}
 uint32_t fuzz_original_at(uint32_t addr, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, const char* name) {
     static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
     if (trace) fprintf(stderr, "  setup: %s(0x%x, 0x%x, 0x%x, 0x%x)", name, eax, edx, ebx, ecx);
@@ -651,6 +655,8 @@ static int relaunch() {
         TerminateProcess(pi.hProcess, 2);
         return 2;
     }
+    // and the DOS text screens' 0xb0000 (GNW's debug output writes there), if it's free
+    VirtualAllocEx(pi.hProcess, (void*)0xb0000, 0x10000, MEM_RESERVE, PAGE_READWRITE);
     ResumeThread(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD rc = 2;

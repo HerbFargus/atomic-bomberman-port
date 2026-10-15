@@ -96,6 +96,7 @@ Done:
 | 2.2a pixels, colour (2026-10-14) | `hook/rw_gnw_draw.cpp` (lines, boxes, fills, texture tiling, lighten/swap, the blit wrappers, the rect lists, MMX on/off), `hook/rw_gnw_color.cpp` (palette load, system palette, intensity and blend tables, the inverse-table search); `hook/gnw_asm.asm` from `tools/gnw_asm.spec` (the MMX blits, the CPUID probe, the two x87 colour functions) | 20k fuzz cases per function (the table builds capped), planted bugs caught; both sessions, every 2.2a C++ rewrite shadowed (0 differences) |
 | 2.2b files, memory (2026-10-14) | `hook/rw_gnw_db.cpp` (the db file layer: DAT archives -- stored, LZSS whole, LZSS in 16 KB blocks -- and the patches directory, streams, typed reads/writes, the patches name hash), `hook/rw_gnw_lzss.cpp`, `hook/rw_gnw_assoc.cpp` (the assoc arrays' reachable half), `hook/rw_gnw_mem.cpp` (GNW's allocator hooks and memchk) | 3k fuzz cases per function on DAT archives built by the fuzz (with its own LZSS encoder) and loose files; planted bugs caught; both sessions, the 2.2b rewrites shadowed with the OS replayed |
 | 2.2c text, input, time (2026-10-14) | `hook/rw_gnw_kb.cpp` (the keyboard: events, the ring, the five layouts' decoders; the map builders from `hook/gnw_kbmaps.inc`, which `tools/kbmap.py` makes by running the original builders), `hook/rw_gnw_text.cpp` (font managers, GNW's bitmap fonts, drawing and measuring), `hook/rw_gnw_mouse.cpp` (the cursor, its animation, clicks and double clicks, clipping; `mouse_info`'s x87 sensitivity sum in `hook/gnw_asm.asm`), `hook/rw_gnw_input.cpp` (`get_input`, the queue, tickers, pause, the screen dump and its BMP writer, the clock), `hook/rw_gnw_vcr.cpp` (the VCR's reachable half), `hook/rw_gnw_tm.cpp` (timed messages) | 1-5k fuzz cases per function, planted bugs caught; both sessions IDENTICAL in new mode, the 2.2c rewrites shadowed |
+| 2.2d windows, buttons, dialogs, debug (2026-10-14) | `hook/rw_gnw_win.cpp` (the window manager: set-up and close-down, windows made/freed/moved/shown, drawing in them, compositing them to the screen with the cursor on top, dragging), `hook/rw_gnw_button.cpp` (buttons: image and text buttons, their states, toggles and radio groups, the mouse pass with its keys and callbacks), `hook/rw_gnw_listsel.cpp`, `hook/rw_gnw_menu.cpp` and `hook/rw_gnw_dialog.cpp` (the list box, menu bars and pull-downs, the string/yes-no/message dialogs, the line editor, the debug window), `hook/rw_gnw_debug.cpp` (debug output: log, screen, a function, the DOS mono screen) | 3k fuzz cases per function on window stacks built by the fuzz (the dialogs run on scripted keys through GNW's own input queue), planted bugs caught; both sessions IDENTICAL, the 2.2d rewrites the sessions reach shadowed with 0 differences |
 
 Found on the way (kept, as the original does them): the transparent blit's non-MMX path doesn't check for a
 height of 0 and runs off the buffers; the MMX probe's CPUID changes EBX unsaved, and `mmx_set_enabled` keeps
@@ -126,6 +127,16 @@ the key table; a playback's start waits for the mouse buttons to come up (foreve
 bitmap from glyph -1; `get_input` is checked by the replays only; `default_pause_window` and `do_pause` by neither yet (the
 sessions never pause, and their fuzz needs windows: it comes with 2.2d). The fuzz restores only the static data up to 0x4a6200: an original that
 writes past it changes what the rewrite then sees.
+
+2.2d: two more functions reached only through pointers joined the inventory (`gnw_debug_log`, the debug window's Close
+callback `gnw_win_debug_close`). Kept: debug output passes its text to `fprintf`/`printf` as the format (a `%` reads
+stack garbage) and the mono output writes to DOS's text screen at 0xb0000; a button its radio group doesn't list is
+never freed; `win_list_select_at` takes the highlighted row on a row click, not the row clicked; `process_menu` puts the
+chosen item into the input queue and returns the menu's key; `win_input_str`'s first Backspace clears all the starting
+text. Dialogs only work with GNW set up: `get_input`'s menu-bar check gives -1 otherwise. Fuzz tooling: the DOS text
+screens (0xb0000) are reserved in the fuzz process, windows are built straight into GNW's lists (or by the original
+`window_create`), the dialogs' get_input runs with the message pump stubbed and keys scripted in the input queue,
+`tools/syncheck.bat` checks one file's syntax.
 
 ## Decisions (the user, 2026-10-13)
 
