@@ -154,6 +154,30 @@ screens (0xb0000) are reserved in the fuzz process, windows are built straight i
 | 2.3b text data | VALUELST.RES and MESSAGES.TXT (`misc_load_*`, `value_get`/`value_set`, `misc_init`), options.ini (load, save, defaults, first run), SOUNDLST.RES and sound.ini (`tunes_load_list`, `tunes_cull_series`), the string and file-list helpers |
 | 2.3c level data | `scheme_*` (load, save, defaults, cells, titles), `extra_*` setup and EXTRA<n>.RES parsing, `campaign_load` and its table |
 
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.3a images (2026-10-14) | `hook/rw_datafile.cpp` (`pcx_*`: header, RLE lines, the trailing palette, the loader; `datafile_*`: the name mangler and loader hooks, read/read_raw through the RGB555 inverse table, palette-only and whole-file loads, trimming), `hook/rw_ani.cpp` (the rest of ani.c: the chunk walk, CIMG frames -- raw and RLE16, the key colour, cropping -- SEQ/STAT/FRAM sequences, master.ali with the small-memory skips, the sorted name search, the sequence lists, the exit-time free) | 1k fuzz cases per function on the user's own PCX and ANI files (read at run time from the install, whole or damaged -- never a chunk header or PCX size field -- or cut short, and the fields the real files never vary -- a key colour's top half, negative sequence words, a SEQ marked a leaf -- set), planted bugs caught (the four missed changed nothing observable: allocator line tags, a pointer a memset clears anyway, a missing-name search step); both sessions IDENTICAL in new mode, every 2.3a rewrite the sessions reach shadowed with 0 differences (inner layers in passes of their own, their callers new) except the three below |
+
+2.3a kept: `pcx_read_word` returns its uninitialised stack word on a short read; `pcx_load` steps its rows by the
+width, not the bytes per line; `datafile_trim`'s width is stack garbage when no row is kept; `datafile_load_block`
+leaves the file open when malloc fails; `ani_find_sequence` loops for ever on a name that isn't there and is fatal
+whenever only one sequence is loaded; `ani_load_frame` reads the chunk past the table's end before its end test; an
+all-key-colour frame crops to a negative size; `ani_free_all` frees the states but keeps their pointers. Not
+shadowed: `ani_open_file`'s chunk tables keep two fields of stack leftovers (never read, but compared), and they depend
+on the caller's frame, so a shadow of it or of `ani_load_file` (whose nested `open_file` runs as the original) always
+differs; the fuzz clears those bytes wherever the tables are in the heap (by size, leaf and offset: a freed block's
+first entry has the allocator's links over its tag and size) and checks `load_file`/`load_all` with the rewritten
+`open_file` under both sides (`fuzz_use_rewrite`); the sessions check them in new mode. `ani_load_all` and
+`ani_free_all` are no-shadow (the progress bar and the exit handler). Found by shadowing: the PCX stream readers'
+footprints lacked the heap, where the stream buffers live (a refill in the original left the rewrite reading
+other bytes). Fuzz tooling: the install's files at run time (`fuzz_real_file`, `fuzz_real_list`, read-only
+`fuzz_fs_put_ro` slots), an arena size per target (up to 16 MB), `fuzz_use_rewrite`, `FUZZ_DUMP_DIFF` (the bytes
+around the first difference) and the fault's return addresses under `FUZZ_TRACE_SETUP`. The fuzz's static data
+held garbage the game zeroes or sets at start-up (misc_data_path's rotating index, memory.c's hooks, the message
+table): the ANI setup sets them.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

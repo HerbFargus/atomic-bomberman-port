@@ -3,6 +3,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <string.h>
+#include <unordered_map>
+#include <unordered_set>
 #include "fuzz.h"
 
 // map_cell (rw_map.cpp): any grid up to 20 x 20, any cell values, x/y on and off the grid
@@ -470,7 +472,10 @@ static uint32_t heap_pick(Rng& r, bool remove) {
     if (remove) { g_live[i] = g_live.back(); g_live.pop_back(); }
     return p;
 }
+static uint32_t g_vm_slots_next = 64;                     // the next case's arena (a generator asks before its setup)
 static void heap_setup(Rng& r, FuzzCase& c) {
+    fuzz_vm_set_slots(g_vm_slots_next);
+    g_vm_slots_next = 64;
     fuzz_vm_reset();
     // the thread's data (errno at +4, _doserrno +8, the random state +0xc, gmtime's tm +0x14): the
     // startup that would allocate it never ran in this image
@@ -687,7 +692,10 @@ static uint32_t io_open(Rng& r, FuzzCase& c, bool original, uint32_t* stack) {
     stack[3] = perms[r.range(0, 3)];
     return original ? fuzz_original_cdecl("sopen", 4, stack) : 0;
 }
+static bool g_io_plain;                                   // the next io_setup: no files left open, no full table
 static void io_setup(Rng& r, FuzzCase& c) {
+    const bool plain = g_io_plain;
+    g_io_plain = false;
     heap_setup(r, c);
     fuzz_fs_reset(r);
     fuzz_fs_regions(c);
@@ -698,7 +706,7 @@ static void io_setup(Rng& r, FuzzCase& c) {
     G(uint32_t, 0x45cc7c) = r.chance(80) ? 0 : 0x80;        // umask
     fuzz_original("__initPOSIXHandles");
     g_fds.clear();
-    for (int k = r.range(0, 6); k > 0; k--) {
+    for (int k = plain ? 0 : r.range(0, 6); k > 0; k--) {
         uint32_t st[4];
         uint32_t fd = io_open(r, c, true, st);
         if (fd != 0xffffffff) {
@@ -706,7 +714,7 @@ static void io_setup(Rng& r, FuzzCase& c) {
             if (r.chance(35)) fuzz_original("lseek", fd, (uint32_t)r.range(11000, 12287), 0);   // near the 12 KB end
         }
     }
-    if (r.chance(5)) for (int k = 0; k < 20; k++) fuzz_original("__allocPOSIXHandle", 0x500 + k);   // a full table
+    if (!plain && r.chance(5)) for (int k = 0; k < 20; k++) fuzz_original("__allocPOSIXHandle", 0x500 + k);   // a full table
 }
 static uint32_t io_fd(Rng& r) {
     int k = r.range(0, 99);
@@ -4100,6 +4108,434 @@ static void make_dlg_input_str(Rng& r, FuzzCase& c) {    // (win, dest, max, x; 
     c.describe += " win " + std::to_string(w[0]) + " max " + std::to_string(maxc) + " have " + std::to_string(have) + " x " + std::to_string(x) + " y " + std::to_string((int)c.stack[0]) + " ww " + std::to_string(w[6]) + " wh " + std::to_string(w[7]);
 }
 
+// ---- 2.3a: images (datafile.c, pcx.c) -------------------------------------------------------------------------
+// The game's own image files, from the user's install (never in the repo): as they are, or damaged (bytes
+// changed, the end cut off), served read-only from the made-up files
+static uint32_t g_loader_log[4];
+static void __cdecl loader_note(uint32_t name, uint32_t pal, uint32_t pw, uint32_t ph) {
+    g_loader_log[0]++;
+    g_loader_log[1] = (uint32_t)strlen((const char*)name);
+    g_loader_log[2] = pal;
+    g_loader_log[3] = (pw ? 1 : 0) | (ph ? 2 : 0);
+}
+static __declspec(naked) void fake_loader() {                // (name, palette, &w, &h): logs, loads nothing
+    __asm push ecx
+    __asm push edx
+    __asm push ebx
+    __asm push ecx
+    __asm push ebx
+    __asm push edx
+    __asm push eax
+    __asm call loader_note
+    __asm add esp, 16
+    __asm pop ebx
+    __asm pop edx
+    __asm pop ecx
+    __asm xor eax, eax
+    __asm ret
+}
+static const char* real_image(Rng& r, std::string& rel) {
+    const std::vector<std::string>& pcx = fuzz_real_list("DATA\\RES\\*.PCX");
+    if (pcx.empty()) return nullptr;
+    rel = "DATA\\RES\\" + pcx[r.range(0, (int)pcx.size() - 1)];
+    return rel.c_str();
+}
+static int g_img_min;                                     // the shortest a damaged file is cut to
+// a file in slot 3 named `name`: a real image (maybe damaged), or (no install) a few random bytes
+static void img_file(Rng& r, FuzzCase& c, const char* name) {
+    std::string rel;
+    const std::vector<uint8_t>* real = real_image(r, rel) ? fuzz_real_file(rel.c_str()) : nullptr;
+    uint32_t n = real ? (uint32_t)real->size() : (uint32_t)r.range(0, 200);
+    uint8_t* d = c.buffer(n + 16, "the file's bytes", false);
+    for (uint32_t k = 0; k < n; k++) d[k] = real ? (*real)[k] : (uint8_t)r.next();
+    if (real && r.chance(40)) {                             // damaged
+        // (not the picture's size -- window, planes, bytes per line: a width past the bytes per line walks
+        // the original's row pointer off its block, as it would crash the game)
+        for (int k = r.range(1, 6); k > 0; k--) {
+            int at = r.chance(60) ? r.range(0, 127) : r.range(0, (int)n - 1);
+            if ((at >= 4 && at < 0xc) || (at >= 0x41 && at < 0x44)) at = 0x80 + at;
+            if (at < (int)n) d[at] = (uint8_t)r.next();
+        }
+        if (r.chance(30)) n = (uint32_t)r.range(g_img_min < (int)n ? g_img_min : (int)n, (int)n);
+    }
+    fuzz_fs_put_ro(3, name, d, n);
+    std::string in_c = std::string("c") + (char)92 + name;      // (and in the patches directory "c", when that's the one)
+    fuzz_fs_put_ro(4, in_c.c_str(), d, n);
+    c.describe += " " + (real ? rel : std::string("random")) + " (" + std::to_string(n) + " bytes)";
+}
+static void img_setup(Rng& r, FuzzCase& c) {
+    g_vm_slots_next = 160;                                  // (a 640x480 picture and its copies)
+    g_io_plain = true;                                      // (the C library's files free: the loaders open theirs)
+    db_setup(r, c, false, 0);
+    G(uint32_t, 0x45c4ac) = 0;
+    memset(g_loader_log, 0, sizeof g_loader_log);
+    c.regions.push_back({g_loader_log, sizeof g_loader_log});
+    c.region_names.push_back("the loader's calls");
+    G(uint32_t, 0x45be38) = 0x41bb56;                       // the default name mangler
+    G(uint32_t, 0x45be34) = r.chance(50) ? (uint32_t)fake_loader : 0;
+    G(uint8_t, 0x45bec8) = (uint8_t)(r.chance(70) ? 0 : r.range(0, 63));
+    G(uint8_t, 0x45bec9) = (uint8_t)r.next();
+    for (int i = 0; i < 0x8000; i += 61) G(uint8_t, 0x495390 + i) = (uint8_t)r.next();
+}
+// the database as the game makes it (no DAT, loose files from the current directory): after the files are
+// there, as db_init lists the patch files then
+static void img_db(FuzzCase& c) {
+    G(uint32_t, 0x45c4a0) = 0;                              // (no patches name table, as the game has it)
+    const uint32_t db = fuzz_original_at(0x43e750, 0, 0, (uint32_t)db_text(c, ""), 0, "gnw_db_init");
+    // (the name table's pointer is only set with the table on: the game's database is among the first blocks,
+    // fresh memory, so it's 0 there; here it would be whatever the random heap left)
+    if (db + 1 > 1) G(uint32_t, db + 0x1ac) = 0;
+}
+static uint32_t img_stream(Rng& r, FuzzCase& c) {         // the file open through the db layer
+    img_file(r, c, "f.pcx");
+    img_db(c);
+    return fuzz_original_at(0x43f134, (uint32_t)db_text(c, "f.pcx"), (uint32_t)db_text(c, "rb"), 0, 0, "gnw_db_fopen");
+}
+static void make_pcx_stream(Rng& r, FuzzCase& c) {        // read_word (s); read_header (hdr, s); read_palette (hdr, pal, s)
+    img_setup(r, c);
+    const uint32_t s = img_stream(r, c);
+    if (s && r.chance(50)) fuzz_original_at(0x43fd08, s, (uint32_t)r.range(0, 2000), 0, 0, "gnw_db_fseek");
+    uint8_t* hdr = c.buffer(0x80, "the header");
+    for (int k = 0; k < 0x80; k++) hdr[k] = (uint8_t)r.next();
+    hdr[1] = (uint8_t)(r.chance(70) ? 5 : r.range(0, 6));
+    uint8_t* pal = c.buffer(0x300, "the palette");
+    c.args = {s, (uint32_t)hdr, (uint32_t)pal, r.next(), c.stack};
+}
+// (the header from inside the file: a word read past its end is pcx_read_word's uninitialised stack word, which
+// depends on the caller's frame)
+static void make_pcx_header(Rng& r, FuzzCase& c) {
+    g_img_min = 0x80;
+    make_pcx_stream(r, c);
+    g_img_min = 0;
+    const uint32_t s = c.args.eax;
+    if (s) fuzz_original_at(0x43fd08, s, 0, 0, 0, "gnw_db_fseek");
+    if (s && fuzz_original_at(0x441284, s, 0, 0, 0, "gnw_db_filelength") < 0x80) c.args.eax = 0;
+    c.args = {c.args.edx, c.args.eax, r.next(), r.next(), c.stack};
+    if (!c.args.edx) c.args.eax = (uint32_t)c.buffer(0x80, "the header");    // (no stream: nothing to read, all -1)
+}
+static void make_pcx_palette(Rng& r, FuzzCase& c) { make_pcx_stream(r, c); c.args = {c.args.edx, c.args.ebx, c.args.eax, r.next(), c.stack}; }
+static void make_pcx_line(Rng& r, FuzzCase& c) {          // decode_line (buf, width, s)
+    img_setup(r, c);
+    const uint32_t s = img_stream(r, c);
+    if (s) fuzz_original_at(0x43fd08, s, (uint32_t)(r.chance(60) ? 128 : r.range(0, 4000)), 0, 0, "gnw_db_fseek");
+    const int32_t w = r.chance(90) ? r.range(0, 700) : r.range(-3, 0);
+    c.args = {(uint32_t)c.buffer((size_t)(w > 0 ? w : 1) + 64, "the line"), (uint32_t)w, s, r.next(), c.stack};
+}
+static void make_img_load(Rng& r, FuzzCase& c) {          // pcx_load (name, &w, &h, pal); datafile_read(_raw) (name, &w, &h); load_palette/load_block
+    img_setup(r, c);
+    static const char* const names[] = {"f.pcx", "f.pcx", "F.PCX", "f.ani", "f", "nofile.pcx", "f.pcx.x"};
+    const char* name = names[r.range(0, 6)];
+    img_file(r, c, r.chance(85) ? name : "other.pcx");
+    img_db(c);
+    c.args = {(uint32_t)db_text(c, name), (uint32_t)c.buffer(4, "w"), (uint32_t)c.buffer(4, "h"), (uint32_t)c.buffer(0x300, "the palette"), c.stack};
+    c.describe += std::string(" as ") + name;
+}
+static void make_img_convert(Rng& r, FuzzCase& c) {       // convert(_vga) (pixels, palette, w, h)
+    img_setup(r, c);
+    const int32_t w = r.range(0, 64), h = r.range(0, 48);
+    uint8_t* px = c.buffer((size_t)(w * h + 1), "the pixels");
+    for (int k = 0; k < w * h; k++) px[k] = (uint8_t)r.next();
+    uint8_t* pal = c.buffer(0x300, "the palette", false);
+    for (int k = 0; k < 0x300; k++) pal[k] = (uint8_t)r.next();
+    c.args = {(uint32_t)px, (uint32_t)pal, (uint32_t)w, (uint32_t)h, c.stack};
+}
+static void make_img_convert_vga(Rng& r, FuzzCase& c) {   // a VGA palette: 6-bit (more indexes past the inverse table)
+    make_img_convert(r, c);
+    uint8_t* pal = (uint8_t*)c.args.edx;
+    for (int k = 0; k < 0x300; k++) pal[k] &= 0x3f;
+}
+static int32_t* g_trim_w, * g_trim_h;
+static void trim_normalize() { if (*g_trim_h == 0) *g_trim_w = 0; }      // (no row kept: the original's width is stack garbage)
+static void make_img_trim(Rng& r, FuzzCase& c) {          // trim (pixels, &w, &h)
+    img_setup(r, c);
+    const int32_t w = r.range(0, 40), h = r.range(0, 30);
+    uint8_t* px = c.buffer((size_t)(w * h + 1), "the pixels");
+    const int32_t cw = r.range(0, w), ch = r.range(0, h);
+    for (int32_t y = 0; y < h; y++)
+        for (int32_t x = 0; x < w; x++) px[y * w + x] = (uint8_t)(y < ch && x < cw ? r.range(1, 255) : r.chance(70) ? 0 : r.next());
+    g_trim_w = (int32_t*)c.buffer(4, "w");
+    g_trim_h = (int32_t*)c.buffer(4, "h");
+    *g_trim_w = w;
+    *g_trim_h = h;
+    c.normalize = trim_normalize;
+    c.args = {(uint32_t)px, (uint32_t)g_trim_w, (uint32_t)g_trim_h, r.next(), c.stack};
+}
+static void make_img_misc(Rng& r, FuzzCase& c) {          // the setters, the default mangler, get_palette
+    img_setup(r, c);
+    c.args = {r.chance(50) ? (uint32_t)fake_loader : r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// ---- 2.3a: .ANI sprite files (ani.c) ----------------------------------------------------------------------------
+// The game's own .ANI files from the user's install (never in the repo), served read-only under the path the
+// game asks for (misc_data_path's, asked of the original). Damage never touches "CHFILE" or a chunk header (a
+// damaged size has the header walk read byte by byte for up to 4 GB); the setups only ever open whole files,
+// as a fatal exit in a setup ends the run.
+static std::string ani_pick(Rng& r) {
+    // (the files master.ali loads: others in the folder have encodings the loader rejects, fatally)
+    static std::vector<std::string> v;
+    if (v.empty()) {
+        const std::vector<uint8_t>* ali = fuzz_real_file("DATA\\ANI\\MASTER.ALI");
+        std::string line;
+        for (size_t k = 0; ali && k <= ali->size(); k++) {
+            const char ch = k < ali->size() ? (char)(*ali)[k] : '\n';
+            if (ch != '\n' && ch != '\r') { line += (char)toupper((uint8_t)ch); continue; }
+            if (line.size() > 1 && line[0] == '-' && fuzz_real_file(("DATA\\ANI\\" + line.substr(1)).c_str())) v.push_back(line.substr(1));
+            line.clear();
+        }
+    }
+    if (v.empty()) return "";
+    for (int k = 0; k < 8; k++) {                           // (mostly the small ones: every case compares the arena)
+        const std::string& n = v[r.range(0, (int)v.size() - 1)];
+        const std::vector<uint8_t>* d = fuzz_real_file(("DATA\\ANI\\" + n).c_str());
+        if (d && (d->size() < 40000 || r.chance(15))) return n;
+    }
+    return v[0];
+}
+static std::string ani_base(const std::string& file) {     // "KFACE.ANI" -> "kface"
+    std::string n = file.substr(0, file.find('.'));
+    for (char& ch : n) ch = (char)tolower((uint8_t)ch);
+    return n;
+}
+static int g_ani_slot;
+static bool g_ani_seq_damage_only;                        // (load_sequence's setup loads the frames: whole CIMGs)
+// Every chunk header of the served files: size, leaf and offset. A chunk table entry's bytes +0xa..+0xb and
+// +0x10..+0x13 are the original's stack leftovers; tables are grown (realloc) and freed, so normalize finds them
+// wherever they are in the heap by their size, leaf and offset (not the tag: in a freed block the allocator's
+// link is written over the first one), and clears those
+static std::unordered_set<uint64_t> g_ani_keys;
+static std::unordered_set<uint64_t> g_ani_any;                // (the same without the size)
+static uint64_t ani_key(uint32_t size, uint16_t leaf, uint32_t offset) { return size | (uint64_t)(offset | (uint32_t)leaf << 31) << 32; }
+static uint8_t* g_ani_heap;
+static uint32_t g_ani_heap_n;
+static void ani_chunks_normalize() {
+    for (uint32_t at = 0; g_ani_heap && at + 0x14 <= g_ani_heap_n; at += 2) {     // (blocks: 2-aligned)
+        uint8_t* e = g_ani_heap + at;
+        const uint16_t leaf = *(const uint16_t*)(e + 8);
+        const uint32_t offset = *(const uint32_t*)(e + 0xc);
+        if (leaf > 1 || offset < 16 || offset > 0x1000000) continue;
+        const uint32_t size = *(const uint32_t*)(e + 4);
+        const bool link = size - (uint32_t)g_ani_heap < g_ani_heap_n;   // (a freed block's first: links over tag and size)
+        if (g_ani_keys.count(ani_key(link ? 0 : size, leaf, offset)) || (link && g_ani_any.count(ani_key(0, leaf, offset)))) {
+            *(uint16_t*)(e + 0xa) = 0;
+            *(uint32_t*)(e + 0x10) = 0;
+        }
+    }
+}
+// a real .ANI (maybe damaged) at `path` in the next free slot (3, 4, 5); false when it couldn't be
+static bool ani_serve(Rng& r, FuzzCase& c, const std::string& file, const std::string& path, bool damage) {
+    const std::vector<uint8_t>* real = file.empty() ? nullptr : fuzz_real_file(("DATA\\ANI\\" + file).c_str());
+    if (!real || g_ani_slot > 5 || path.size() >= 38) return false;
+    uint32_t n = (uint32_t)real->size();
+    uint8_t* d = c.buffer(n + 16, "an .ANI's bytes", false);
+    memcpy(d, real->data(), n);
+    if (damage && r.chance(40)) {                           // fields the real files never vary
+        bool after_seq = false;
+        for (uint32_t at = 6; at + 10 <= n;) {
+            const uint32_t size = *(const uint32_t*)(d + at + 4);
+            uint16_t& leaf = *(uint16_t*)(d + at + 8);
+            const uint32_t body = at + 10;
+            if (!g_ani_seq_damage_only && leaf == 1 && !memcmp(d + at, "CIMG", 4) && body + 0x18 <= n && r.chance(25))
+                d[body + 0x16 + r.range(0, 1)] = (uint8_t)r.next();          // the key colour's top half
+            if (leaf == 1 && after_seq && body + 0x2e <= n && r.chance(30))
+                d[body + 0x2b + 2 * r.range(0, 1)] |= 0x80;                    // info0/info1 negative
+            after_seq = !memcmp(d + at, "SEQ ", 4);
+            if (after_seq && leaf == 0 && r.chance(10)) leaf = 1;              // a SEQ made a leaf
+            at += 10 + (leaf == 1 ? size : 0);
+            if (at < 16) break;
+        }
+    }
+    if (damage && !g_ani_seq_damage_only && r.chance(30)) {
+        std::vector<bool> hdr(n, false);                    // "CHFILE" and every chunk header
+        for (uint32_t k = 0; k < 6 && k < n; k++) hdr[k] = true;
+        for (uint32_t at = 6; at + 10 <= n;) {
+            for (uint32_t k = 0; k < 10; k++) hdr[at + k] = true;
+            const uint32_t size = *(const uint32_t*)(d + at + 4);
+            const bool leaf = *(const uint16_t*)(d + at + 8) == 1;
+            at += 10 + (leaf ? size : 0);
+        }
+        for (int k = r.range(1, 4); k > 0; k--) {
+            const uint32_t at = (uint32_t)r.range(0, (int)n - 1);
+            if (!hdr[at]) d[at] = (uint8_t)(r.chance(50) ? r.next() : d[at] ^ (1 << r.range(0, 7)));
+        }
+        if (r.chance(25)) n = (uint32_t)r.range((int)n / 2, (int)n);
+    }
+    for (uint32_t at = 6; at + 10 <= n;) {                  // the headers ani_open_file will keep (normalize's)
+        const uint32_t size = *(const uint32_t*)(d + at + 4);
+        const uint16_t leaf = *(const uint16_t*)(d + at + 8);
+        g_ani_keys.insert(ani_key(size, leaf, at + 10)); g_ani_any.insert(ani_key(0, leaf, at + 10));
+        at += 10 + (leaf == 1 ? size : 0);
+        if (at < 16) break;                                 // (wrapped)
+    }
+    fuzz_fs_put_ro(g_ani_slot++, path.c_str(), d, n);
+    c.describe += " " + file + (n != real->size() ? " (cut)" : "");
+    return true;
+}
+static std::string ani_path(FuzzCase& c, const std::string& name) {    // misc_data_path's path for a name
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, name), 0, 0, 0, "misc_data_path");
+    return p ? std::string((const char*)p) : name;
+}
+static void ani_setup(Rng& r, FuzzCase& c, int preload = 70) {
+    g_vm_slots_next = 1024;                                 // (decoded frames)
+    g_io_plain = true;                                      // (the C library's files free: ani opens its own)
+    db_setup(r, c, false, 0);
+    g_ani_slot = 3;
+    g_ani_keys.clear();
+    g_ani_any.clear();
+    g_ani_heap = nullptr;
+    for (size_t k = 0; k < c.region_names.size(); k++)
+        if (c.region_names[k] == "the heap's memory") { g_ani_heap = (uint8_t*)c.regions[k].p; g_ani_heap_n = c.regions[k].n; }
+    c.normalize = ani_chunks_normalize;
+    for (uint32_t a = 0x461b54; a <= 0x461b70; a += 4) G(uint32_t, a) = 0;
+    memset((void*)0x461ac4, 0, 0x90);
+    G(uint32_t, 0x464824) = r.chance(80) ? 0 : 1;           // small-memory mode
+    G(int32_t, 0x4604e8) = r.range(0, 4);                   // misc_data_path's rotating buffer (garbage here else)
+    G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback, its procs, no total
+    G(uint32_t, 0x45bd60) = 0;
+    G(uint32_t, 0x45bd64) = 0x41831f;
+    G(uint32_t, 0x45bd68) = 0x418347;
+    G(uint32_t, 0x45bd6c) = 0x418373;
+    // master.ali's loader: no messages (each a "missing" text), the progress bar's window not made yet and
+    // no window system (so it never is), GNW's text height
+    G(int32_t, 0x46024c) = 0;
+    G(uint32_t, 0x460250) = 0;
+    G(int32_t, 0x460555) = r.range(0, 4);
+    G(int32_t, 0x45bcc0) = -1;
+    G(uint32_t, 0x45c468) = 0;
+    G(uint32_t, 0x45c37c) = 0x432114;
+    G(uint32_t, 0x49da90) = 0x49d810;
+    G(int32_t, 0x49d814) = r.range(6, 16);
+    if (r.chance(preload)) {                          // files loaded already: frames and sequences there
+        for (int k = r.range(1, 2); k > 0; k--) {
+            const std::string f = ani_pick(r);
+            if (!ani_serve(r, c, f, ani_path(c, ani_base(f) + ".ani"), false)) continue;
+            fuzz_original_at(0x41d3b5, (uint32_t)db_text(c, ani_base(f)), 0, 0, 0, "ani_load_file");
+        }
+        if (G(int32_t, 0x461b58) > 1)                       // sorted, as ani_load_all leaves them (find needs it)
+            fuzz_original_at(0x452231, G(uint32_t, 0x461b5c), G(uint32_t, 0x461b58), 0x3c, 0x41d669, "qsort");
+    }
+}
+static void make_ani_rle(Rng& r, FuzzCase& c) {           // (src, srclen, dst, dstlen)
+    ani_setup(r, c, 0);
+    const int sn = r.range(0, 200), dn = r.range(0, 300);
+    uint8_t* src = c.buffer((size_t)sn + 1100, "the source", false);   // (a run reads on past srclen)
+    for (int k = 0; k < sn + 1100; k++)
+        src[k] = (uint8_t)(r.chance(5) ? 0xff : r.chance(30) ? 0x80 | r.range(0, 6) : r.chance(40) ? r.range(0, 6) : r.next());
+    c.args = {(uint32_t)src, (uint32_t)sn, (uint32_t)c.buffer((size_t)dn + 300, "the pixels"), (uint32_t)dn, c.stack};
+}
+static void make_ani_state(Rng& r, FuzzCase& c) {         // frame_alloc, seq_alloc, free_all; state_count (n)
+    ani_setup(r, c);
+    if (r.chance(20)) { G(int32_t, 0x461b68) = G(int32_t, 0x461b60); G(int32_t, 0x461b58) = G(int32_t, 0x461b54); }   // full
+    c.args = {(uint32_t)r.range(-2, G(int32_t, 0x461b58) + 2), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ani_frame(Rng& r, FuzzCase& c) {         // alloc_bitmap (frame); crop (frame, key, shrink)
+    ani_setup(r, c, 0);
+    int16_t* f = (int16_t*)c.buffer(12, "the frame");
+    const int w = r.chance(10) ? 40 : r.range(0, 44), h = r.chance(10) ? 36 : r.range(0, 40);
+    f[0] = (int16_t)r.range(-5, 40); f[1] = (int16_t)r.range(-5, 40); f[2] = (int16_t)w; f[3] = (int16_t)h;
+    uint8_t* bm = (uint8_t*)fuzz_original_at(0x4184d0, (uint32_t)(w * h > 0 ? w * h : 1), (uint32_t)db_text(c, "fuzz"), 1, 0, "mem_malloc");
+    const int l = r.range(0, w), rt = r.range(0, w - l), t = r.range(0, h), b = r.range(0, h - t);
+    const uint32_t key = r.chance(70) ? 0 : r.chance(90) ? (uint32_t)r.range(0, 255) : 0x100;
+    for (int y = 0; bm && y < h; y++)
+        for (int x = 0; x < w; x++)
+            bm[y * w + x] = (x < l || x >= w - rt || y < t || y >= h - b || r.chance(20)) ? (uint8_t)key : (uint8_t)r.next();
+    *(uint32_t*)(f + 4) = (uint32_t)bm;
+    c.args = {(uint32_t)f, key, (uint32_t)(r.chance(60) ? 1 : 0), r.next(), c.stack};
+}
+static void ani_open(Rng& r, FuzzCase& c) {               // an .ANI open by the original ani_open_file
+    const std::string f = ani_pick(r);
+    if (ani_serve(r, c, f, "x.ani", true)) fuzz_original_at(0x41d1a7, (uint32_t)db_text(c, "x.ani"), 0, 0, 0, "ani_open_file");
+}
+// the number of a top-level chunk with this tag in the open file (or any chunk, now and then)
+static int ani_chunk_of(Rng& r, const char* tag) {
+    const int32_t n = G(int32_t, 0x461ac4 + 0x6c);
+    const uint8_t* t = (const uint8_t*)G(uint32_t, 0x461ac4 + 0x70);
+    if (!t || n <= 0) return 0;
+    std::vector<int> hits;
+    for (int i = 0; i < n; i++) if (!memcmp(t + i * 0x14, tag, 4) && !*(const uint16_t*)(t + i * 0x14 + 8)) hits.push_back(i);
+    return hits.empty() || r.chance(3) ? r.range(0, n - 1) : hits[r.range(0, (int)hits.size() - 1)];
+}
+static void make_ani_load_frame(Rng& r, FuzzCase& c) {    // (file, FRAM number)
+    ani_setup(r, c);
+    ani_open(r, c);
+    c.args = {0x461ac4, (uint32_t)ani_chunk_of(r, "FRAM"), r.next(), r.next(), c.stack};
+}
+static void make_ani_load_seq(Rng& r, FuzzCase& c) {      // (file, SEQ number): the file's frames loaded first
+    ani_setup(r, c);
+    g_ani_seq_damage_only = true;
+    ani_open(r, c);
+    g_ani_seq_damage_only = false;
+    const int32_t n = G(int32_t, 0x461ac4 + 0x6c);
+    const uint8_t* t = (const uint8_t*)G(uint32_t, 0x461ac4 + 0x70);
+    const bool all = r.chance(95);
+    for (int i = 0; i < n; i++)
+        if (all || r.chance(80)) if (!memcmp(t + i * 0x14, "FRAM", 4) && !*(const uint16_t*)(t + i * 0x14 + 8))
+            fuzz_original_at(0x41c837, 0x461ac4, (uint32_t)i, 0, 0, "ani_load_frame");
+    c.args = {0x461ac4, (uint32_t)ani_chunk_of(r, "SEQ "), r.next(), r.next(), c.stack};
+}
+static void make_ani_file(Rng& r, FuzzCase& c) {          // chunk_alloc, close_file (file)
+    ani_setup(r, c);
+    if (r.chance(80)) ani_open(r, c);
+    if (r.chance(15)) G(int32_t, 0x461ac4 + 0x6c) = G(int32_t, 0x461ac4 + 0x68);   // (the table full)
+    c.args = {0x461ac4, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ani_open(Rng& r, FuzzCase& c) {          // open_file (path)
+    ani_setup(r, c);
+    const bool there = ani_serve(r, c, ani_pick(r), "x.ani", true);
+    c.args = {(uint32_t)db_text(c, there || r.chance(50) ? "x.ani" : "y.ani"), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ani_load_file(Rng& r, FuzzCase& c) {     // load_file (name, with ".ani" or without)
+    ani_setup(r, c);
+    const std::string f = ani_pick(r), name = ani_base(f);
+    ani_serve(r, c, f, ani_path(c, name + ".ani"), true);
+    c.args = {(uint32_t)db_text(c, r.chance(40) ? name + ".ani" : name), r.next(), r.next(), r.next(), c.stack};
+    fuzz_use_rewrite("ani_open_file");                     // (its chunk tables' stack leftovers: none)
+}
+static void make_ani_load_all(Rng& r, FuzzCase& c) {      // master.ali naming one or two real files, and comments
+    ani_setup(r, c, 0);
+    G(uint32_t, 0x464824) = r.chance(50) ? 0 : 1;           // (small-memory mode half the time here)
+    std::string ali = ";\r\n; a list\r\n\r\n";
+    for (int k = r.range(1, 2); k > 0; k--) {
+        static const char* const sm[] = {"CORNER0.ANI", "CORNER1.ANI", "XPLODE1.ANI", "XPLODE2.ANI"};   // (the small-memory skips)
+        const std::string f = r.chance(30) && fuzz_real_file((std::string("DATA") + (char)92 + "ANI" + (char)92 + sm[0]).c_str()) ? sm[r.range(0, 3)] : ani_pick(r);
+        const std::string name = ani_base(f);
+        ani_serve(r, c, f, ani_path(c, name + ".ani"), true);
+        ali += (r.chance(15) ? ";-" : "-") + name + ".ani\r\n" + (r.chance(50) ? "\r\n" : "");
+    }
+    if (r.chance(20)) ali += "-corner5.ani\r\n";             // (skipped in small-memory mode; else no file: fatal)
+    if (r.chance(30)) ali.resize(ali.size() - 2);           // (no newline at the end)
+    uint8_t* d = c.buffer(ali.size() + 1, "master.ali", false);
+    memcpy(d, ali.data(), ali.size());
+    if (r.chance(95)) fuzz_fs_put_ro(2, ani_path(c, "master.ali").c_str(), d, (uint32_t)ali.size());
+    fuzz_use_rewrite("ani_open_file");
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static std::string ani_some_seq(Rng& r) {                 // a loaded sequence's name (in another case now and then)
+    const int32_t n = G(int32_t, 0x461b58);
+    std::string s = n > 0 ? std::string((const char*)(G(uint32_t, 0x461b5c) + 0x3c * (uint32_t)r.range(0, n - 1))) : "";
+    if (r.chance(30)) for (char& ch : s) ch = (char)toupper((uint8_t)ch);
+    return s;
+}
+static void make_ani_list(Rng& r, FuzzCase& c) {          // list_sequences (list, prefix or 0)
+    ani_setup(r, c);
+    uint32_t* l = (uint32_t*)c.buffer(8, "the list");
+    l[0] = l[1] = 0;
+    const std::string s = ani_some_seq(r);
+    c.args = {(uint32_t)l, r.chance(30) ? 0 : (uint32_t)db_text(c, s.substr(0, r.range(0, (int)s.size()))), r.next(), r.next(), c.stack};
+}
+static void make_ani_find(Rng& r, FuzzCase& c) {          // find / state count by name (name): one loaded (a
+    ani_setup(r, c, 100);                                        // missing one loops for ever in the original)
+    c.args = {(uint32_t)db_text(c, ani_some_seq(r)), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ani_compare(Rng& r, FuzzCase& c) {       // seq_compare (a, b)
+    ani_setup(r, c, 0);
+    static const char* const ns[] = {"bomb", "Bomb", "bombs", "flame", "", "a", "BOMB"};
+    uint8_t* a = c.buffer(0x3c, "a", false);
+    uint8_t* b = c.buffer(0x3c, "b", false);
+    strcpy((char*)a, ns[r.range(0, 6)]);
+    strcpy((char*)b, ns[r.range(0, 6)]);
+    c.args = {(uint32_t)a, (uint32_t)b, r.next(), r.next(), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -4173,6 +4609,21 @@ static const FuzzTarget k_targets[] = {
     {"gnw_win_list_select_at", 0, make_dlg_list_select}, {"gnw_win_get_str", 0, make_dlg_get_str},
     {"gnw_win_yes_no", 0, make_dlg_yes_no}, {"gnw_win_msg", 0, make_dlg_yes_no}, {"gnw_win_debug", 0, make_dlg_debug},
     {"gnw_win_debug_close", 0, make_dlg_debug_close}, {"gnw_win_input_str", 0, make_dlg_input_str},
+    {"pcx_read_word", 0, make_pcx_stream}, {"pcx_read_header", 0, make_pcx_header}, {"pcx_read_palette", 0, make_pcx_palette},
+    {"pcx_decode_line", 0, make_pcx_line}, {"pcx_load", 0, make_img_load},
+    {"datafile_default_name_mangler", 0, make_img_misc}, {"datafile_set_name_mangler", 0, make_img_misc},
+    {"datafile_set_loader", 0, make_img_misc}, {"datafile_get_palette", 0, make_img_misc},
+    {"datafile_convert_palette", 0, make_img_convert}, {"datafile_convert_palette_vga", 0, make_img_convert_vga},
+    {"datafile_read_raw", 0, make_img_load}, {"datafile_read", 0, make_img_load}, {"datafile_load_palette", 0, make_img_load},
+    {"datafile_trim", 0, make_img_trim}, {"datafile_load_block", 0, make_img_load},
+    {"ani_rle_decode16", 0, make_ani_rle}, {"ani_frame_alloc", 0, make_ani_state}, {"ani_seq_alloc", 0, make_ani_state},
+    {"ani_free_all", 0, make_ani_state}, {"ani_sequence_state_count", 0, make_ani_state},
+    {"ani_frame_alloc_bitmap", 0, make_ani_frame}, {"ani_frame_crop", 0, make_ani_frame},
+    {"ani_chunk_alloc", 0, make_ani_file}, {"ani_close_file", 0, make_ani_file}, {"ani_open_file", 0, make_ani_open},
+    {"ani_load_frame", 0, make_ani_load_frame}, {"ani_load_sequence", 0, make_ani_load_seq},
+    {"ani_load_file", 0, make_ani_load_file}, {"ani_load_all", 0, make_ani_load_all},
+    {"ani_list_sequences", 0, make_ani_list}, {"ani_find_sequence", 0, make_ani_find},
+    {"ani_sequence_state_count_by_name", 0, make_ani_find}, {"ani_seq_compare", 0, make_ani_compare},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},

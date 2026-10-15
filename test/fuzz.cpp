@@ -21,6 +21,8 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include <map>
+#include <algorithm>
 #include "../hook/port.h"
 #include "fuzz.h"
 
@@ -43,7 +45,8 @@ extern "C" void __cdecl trap_import(int idx) {
 // VirtualAlloc and VirtualFree aren't trapped: both sides get the same answers from a 1 MB arena of
 // 16 KB slots, lowest fit first, zeroed when handed out. The arena and its slot table are a case's
 // regions (fuzz_vm_regions), so they are compared and put back like the rest of its memory.
-static const uint32_t k_vm_slot = 0x4000, k_vm_slots = 64;
+static const uint32_t k_vm_slot = 0x4000, k_vm_max = 1024;
+static uint32_t k_vm_slots = 64;
 static uint8_t* g_vm_arena;
 static FuzzVm g_vm;
 
@@ -54,7 +57,7 @@ static void* __stdcall fake_VirtualAlloc(void* addr, uint32_t size, uint32_t, ui
         uint32_t k = 0;
         while (k < n && !g_vm.owner[i + k]) k++;
         if (k < n) { i += k; continue; }
-        for (k = 0; k < n; k++) g_vm.owner[i + k] = (uint8_t)(i + 1);
+        for (k = 0; k < n; k++) g_vm.owner[i + k] = (uint16_t)(i + 1);
         memset(g_vm_arena + i * k_vm_slot, 0, n * k_vm_slot);
         return g_vm_arena + i * k_vm_slot;
     }
@@ -72,10 +75,11 @@ static int __stdcall fake_VirtualFree(void* addr, uint32_t size, uint32_t type) 
     return 1;
 }
 void fuzz_vm_reset() {
-    if (!g_vm_arena) g_vm_arena = (uint8_t*)VirtualAlloc(0, k_vm_slot * k_vm_slots, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!g_vm_arena) g_vm_arena = (uint8_t*)VirtualAlloc(0, k_vm_slot * k_vm_max, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     memset(&g_vm, 0, sizeof g_vm);
     memset(g_vm_arena, 0xdd, k_vm_slot * k_vm_slots);
 }
+void fuzz_vm_set_slots(uint32_t n) { k_vm_slots = n < 1 ? 1 : n > k_vm_max ? k_vm_max : n; }
 void fuzz_vm_regions(FuzzCase& c) {
     c.regions.push_back({g_vm_arena, k_vm_slot * k_vm_slots});
     c.region_names.push_back("the heap's memory");
@@ -87,6 +91,7 @@ void fuzz_vm_regions(FuzzCase& c) {
 // the three standard handles (character devices: writes vanish, reads get nothing) and a last error of its
 // own (GetLastError reads it). Like the arena, it is a case's region: compared and put back.
 static FuzzFs g_fs;
+static const uint8_t* g_ro_data[6];        // the read-only files' bytes (kept outside: they don't change)
 static const uint32_t k_std_handle[3] = {0x10, 0x14, 0x18};
 static const uint32_t k_fs_handle0 = 0x100;
 
@@ -106,6 +111,7 @@ static int fs_find(const char* name) {
 }
 static void* __stdcall fake_CreateFileA(const char* name, uint32_t access, uint32_t, void*, uint32_t disp, uint32_t, void*) {
     fs_note(1, access, disp);
+    if (getenv("FS_DEBUG")) fprintf(stderr, "  CreateFileA(%s)\n", name);
     int f = fs_find(name);
     if (disp < 1 || disp > 5) { g_fs.last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE; }
     if (f < 0 && (disp == OPEN_EXISTING || disp == TRUNCATE_EXISTING)) { g_fs.last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE; }
@@ -148,7 +154,7 @@ static int __stdcall fake_ReadFile(uint32_t h, uint8_t* buf, uint32_t n, uint32_
     if (!(hd.access & 2)) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }
     FuzzFs::File& f = g_fs.files[hd.file];
     uint32_t c = hd.pos >= f.size ? 0 : f.size - hd.pos < n ? f.size - hd.pos : n;
-    memcpy(buf, f.data + hd.pos, c);
+    memcpy(buf, (f.ro ? g_ro_data[hd.file] : f.data) + hd.pos, c);
     hd.pos += c;
     if (got) *got = c;
     return 1;
@@ -162,6 +168,7 @@ static int __stdcall fake_WriteFile(uint32_t h, const uint8_t* buf, uint32_t n, 
     FuzzFs::Handle& hd = g_fs.handles[k];
     if (!(hd.access & 1)) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }
     FuzzFs::File& f = g_fs.files[hd.file];
+    if (f.ro) { g_fs.last_error = ERROR_ACCESS_DENIED; return 0; }   // (the game never writes its data files)
     const uint32_t cap = sizeof f.data;
     if (hd.pos > f.size && hd.pos < cap) memset(f.data + f.size, 0, hd.pos - f.size);
     uint32_t c = hd.pos >= cap ? 0 : cap - hd.pos < n ? cap - hd.pos : n;
@@ -333,6 +340,50 @@ void fuzz_fs_reset(Rng& r) {
         }
     }
 }
+void fuzz_fs_put_ro(int slot, const char* name, const uint8_t* data, uint32_t size) {
+    FuzzFs::File& f = g_fs.files[slot];
+    memset(&f, 0, sizeof f - sizeof f.data);
+    f.used = 1;
+    strncpy(f.name, name, sizeof f.name - 1);
+    f.size = size;
+    f.attrs = 0x21;
+    f.ro = 1;
+    g_ro_data[slot] = data;
+}
+static std::string real_path(const char* rel) {
+    char dir[MAX_PATH];
+    if (!GetEnvironmentVariableA("BMPORT_GAME_DIR", dir, sizeof dir)) strcpy(dir, "..\\atomic-bomberman\\installs\\stock");
+    return std::string(dir) + "\\" + rel;
+}
+const std::vector<uint8_t>* fuzz_real_file(const char* rel) {
+    static std::map<std::string, std::vector<uint8_t>> cache;
+    auto it = cache.find(rel);
+    if (it != cache.end()) return it->second.empty() ? nullptr : &it->second;
+    std::vector<uint8_t>& v = cache[rel];
+    FILE* f = fopen(real_path(rel).c_str(), "rb");
+    if (!f) return nullptr;
+    fseek(f, 0, SEEK_END);
+    v.resize((size_t)ftell(f));
+    fseek(f, 0, SEEK_SET);
+    if (!v.empty() && fread(v.data(), 1, v.size(), f) != v.size()) v.clear();
+    fclose(f);
+    return v.empty() ? nullptr : &v;
+}
+const std::vector<std::string>& fuzz_real_list(const char* pattern) {
+    static std::map<std::string, std::vector<std::string>> cache;
+    auto it = cache.find(pattern);
+    if (it != cache.end()) return it->second;
+    std::vector<std::string>& v = cache[pattern];
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(real_path(pattern).c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) v.push_back(fd.cFileName);
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+}
 void fuzz_fs_regions(FuzzCase& c) {
     c.regions.push_back({&g_fs, sizeof g_fs});
     c.region_names.push_back("the files");
@@ -487,8 +538,16 @@ static uint8_t* ref_page(uint32_t page) { return g_ref.data() + (page - k_watch_
 // Both sides run under one handler: a trapped import or a fault ends the run, named in g_trap_name.
 static int caught(EXCEPTION_POINTERS* e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
-    if (code != k_trap_code)
+    if (code != k_trap_code) {
         sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
+        static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
+        if (trace) {                                         // (the code addresses on the stack: who got there)
+            const uint32_t* sp = (const uint32_t*)e->ContextRecord->Esp;
+            fprintf(stderr, "\n  fault stack:");
+            for (int k = 0; k < 64; k++) if (sp[k] >= 0x401000 && sp[k] < 0x458000) fprintf(stderr, " %x", sp[k]);
+            fprintf(stderr, "\n");
+        }
+    }
     return EXCEPTION_EXECUTE_HANDLER;
 }
 static uint32_t call_original_raw(PortFn* f, const WatcomArgs& a) {
@@ -535,6 +594,23 @@ static std::string x87_differs(const X87Io& n, const X87Io& o) {
     return "";
 }
 
+// Code patches a case asked for (fuzz_use_rewrite): the code isn't in the restored static data, so each is
+// undone before the next case
+static std::vector<std::pair<uint32_t, uint64_t>> g_code_patches;
+static void undo_code_patches() {
+    for (auto it = g_code_patches.rbegin(); it != g_code_patches.rend(); ++it) memcpy((void*)it->first, &it->second, 5);
+    g_code_patches.clear();
+}
+void fuzz_use_rewrite(const char* name) {
+    PortFn* f = find(name);
+    if (!f) { fprintf(stderr, "fuzz_use_rewrite: no rewrite named %s\n", name); ExitProcess(3); }
+    uint64_t was = 0;
+    memcpy(&was, (void*)f->addr, 5);
+    g_code_patches.push_back({f->addr, was});
+    *(uint8_t*)f->addr = 0xe9;                                // jmp thunk_new
+    *(int32_t*)(f->addr + 1) = (int32_t)((uint32_t)f->thunk_new - (f->addr + 5));
+}
+
 static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) {
     // "name@variant": another generator for the same function
     std::string base = t.name;
@@ -545,6 +621,7 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
     uint64_t bad = 0, shown = 0, impure = 0;
     for (uint64_t it = 0; it < iterations; it++) {
         FuzzCase c;
+        undo_code_patches();
         t.make(rng, c);
         static bool trace = GetEnvironmentVariableA("FUZZ_TRACE", 0, 0) != 0;   // each case, before it runs
         if (trace) fprintf(stderr, "%s %llu: %s\n", t.name, it, c.describe.c_str());
@@ -613,6 +690,16 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
                 sprintf(m, "%s differs at +%zu: 0x%02x, the original 0x%02x", c.region_names[i].c_str(), k,
                         ((uint8_t*)c.regions[i].p)[k], rorig[i][k]);
                 why = m;
+                static bool dump = GetEnvironmentVariableA("FUZZ_DUMP_DIFF", 0, 0) != 0;
+                if (dump) {                                  // the bytes around it, both sides
+                    const size_t from = k < 48 ? 0 : (k - 48) & ~(size_t)15;
+                    for (int side = 0; side < 2; side++) {
+                        const uint8_t* p = side ? rorig[i].data() : (const uint8_t*)c.regions[i].p;
+                        fprintf(stderr, "%s", side ? "  orig:" : "  ours:");
+                        for (size_t j = from; j < from + 96 && j < c.regions[i].n; j++) fprintf(stderr, "%s%02x", j % 16 ? " " : "\n   ", p[j]);
+                        fprintf(stderr, "\n");
+                    }
+                }
                 // text output: both sides, so a formatting difference reads at a glance
                 if (c.region_names[i] == "the output") {
                     auto shown = [](const uint8_t* p, size_t n) {
@@ -633,6 +720,7 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         for (uint32_t pg : pages) memcpy((void*)pg, ref_page(pg), k_page);   // back to the case's start
         dirty_pages();
     }
+    undo_code_patches();
     printf("%-22s %llu cases: %s\n", t.name, iterations,
            bad ? (std::to_string(bad) + " DIFFERENT").c_str() : "all IDENTICAL");
     if (impure) printf("%-22s (%llu cases where the original reached an import or faulted were skipped)\n", t.name, impure);

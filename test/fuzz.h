@@ -60,12 +60,16 @@ struct FuzzTarget {
 const FuzzTarget* fuzz_targets();   // ends with {0}
 
 // the made-up OS memory (fuzz.cpp): VirtualAlloc/VirtualFree for both sides, from one arena
-struct FuzzVm { uint8_t owner[64]; };
+struct FuzzVm { uint16_t owner[1024]; };
 void fuzz_vm_reset();
+// the arena's size for the cases that follow, in 16 KB slots (64 = 1 MB, the default; up to 1024): a bigger
+// arena is compared and put back each case too, so only the targets that need it take one
+void fuzz_vm_set_slots(uint32_t n);
 void fuzz_vm_regions(FuzzCase& c);
 // the made-up files (fuzz.cpp): the file imports for both sides, from a few files in memory
 struct FuzzFs {
-    struct File { uint8_t used; char name[39]; uint32_t size, attrs; uint8_t data[12288]; } files[6];
+    // `ro`: the data is outside (a real file, or a case's copy of one), read-only, `size` bytes
+    struct File { uint8_t used; char name[39]; uint32_t size, attrs, ro; uint8_t data[12288]; } files[6];
     struct Find { uint8_t used, next; char pattern[38]; } finds[4];   // FindFirstFileA's handles
     struct Handle { uint8_t used, file, access; uint32_t pos; } handles[12];   // access: 2 read, 1 write
     uint32_t last_error;
@@ -77,6 +81,13 @@ struct FuzzFs {
     uint8_t tzi[0xac];
 };
 void fuzz_fs_reset(Rng& r);
+// a read-only file in slot 0-5 whose bytes are elsewhere (kept by the caller for the case)
+void fuzz_fs_put_ro(int slot, const char* name, const uint8_t* data, uint32_t size);
+// one of the game's own files from the user's install (BMPORT_GAME_DIR, else ..\atomic-bomberman\installs\stock),
+// read once and kept; `rel` like "DATA\ANI\BOMBS.ANI". Null when it isn't there.
+const std::vector<uint8_t>* fuzz_real_file(const char* rel);
+// the names of the install's files matching a pattern (like "DATA\ANI\*.ANI"), read once
+const std::vector<std::string>& fuzz_real_list(const char* pattern);
 void fuzz_fs_time(Rng& r);
 void fuzz_fs_regions(FuzzCase& c);
 uint32_t fuzz_fs_std_handle(int n);
@@ -85,6 +96,9 @@ uint32_t fuzz_original(const char* name, uint32_t eax = 0, uint32_t edx = 0, uin
 // memory at a fixed address (the game's DOS text screens at 0xb0000): 0 when it can't be had
 void* fuzz_map_fixed(uint32_t addr, uint32_t n);
 uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
+// for this case only, calls to an original go to its rewrite, on both sides (a callee whose stack leftovers
+// would differ by the caller's frame: the caller is compared with the callee's checked rewrite under it)
+void fuzz_use_rewrite(const char* name);
 // a setup call to an original by address (one with no rewrite yet)
 uint32_t fuzz_original_at(uint32_t addr, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0, const char* name = "(by address)");
 
