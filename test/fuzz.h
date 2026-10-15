@@ -87,6 +87,10 @@ void fuzz_fs_put_ro(int slot, const char* name, const uint8_t* data, uint32_t si
 typedef const uint8_t* (*FuzzFsFallback)(const char* name, uint32_t* size);
 void fuzz_fs_fallback(FuzzFsFallback f);
 void fuzz_fs_drop(int slot);
+// the game mid-game (session snapshots, stage 2.5): how many there are, and the k-th loaded for this case (its
+// static data in the image, its heap at its own address and compared); its path, or null
+int fuzz_snapshot_count();
+const char* fuzz_snapshot_load(int k, FuzzCase& c);
 // one of the game's own files from the user's install (BMPORT_GAME_DIR, else ..\atomic-bomberman\installs\stock),
 // read once and kept; `rel` like "DATA\ANI\BOMBS.ANI". Null when it isn't there.
 const std::vector<uint8_t>* fuzz_real_file(const char* rel);

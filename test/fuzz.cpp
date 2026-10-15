@@ -777,6 +777,67 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
 }
 
 // Start this program again, suspended, with 0x400000-0x500000 reserved before Windows sets the process up.
+// ---- snapshots (stage 2.5): the game's state mid-game, from a session replay ---------------------------------
+// A .snap file (session.cpp's [session] snapshot=<n>): a header {magic, version, frame, static address, static size,
+// heap address, heap size, 0}, the static data, the heap block. Loading one puts the static data in the image and
+// the heap block at its address (reserved at start-up), and adds the heap block to the case's compared regions.
+// The files are found under BMPORT_SNAPSHOTS, else ..\atomic-bomberman\installs\port\sessions\*\snap; a few
+// are kept in memory at a time.
+struct SnapFile { std::string path; std::vector<uint8_t> bytes; };
+static std::vector<std::string> g_snap_paths;
+static std::vector<SnapFile> g_snap_cache;
+static uint32_t g_snap_committed;
+static void snap_list() {
+    if (!g_snap_paths.empty()) return;
+    char root[MAX_PATH];
+    if (!GetEnvironmentVariableA("BMPORT_SNAPSHOTS", root, MAX_PATH)) strcpy(root, "..\\atomic-bomberman\\installs\\port\\sessions");
+    WIN32_FIND_DATAA d, e;
+    HANDLE h = FindFirstFileA((std::string(root) + "\\*").c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == '.') continue;
+        const std::string dir = std::string(root) + "\\" + d.cFileName + "\\snap\\";
+        HANDLE g = FindFirstFileA((dir + "*.snap").c_str(), &e);
+        if (g == INVALID_HANDLE_VALUE) continue;
+        do g_snap_paths.push_back(dir + e.cFileName); while (FindNextFileA(g, &e));
+        FindClose(g);
+    } while (FindNextFileA(h, &d));
+    FindClose(h);
+    std::sort(g_snap_paths.begin(), g_snap_paths.end());
+}
+int fuzz_snapshot_count() { snap_list(); return (int)g_snap_paths.size(); }
+const char* fuzz_snapshot_load(int k, FuzzCase& c) {
+    snap_list();
+    if (g_snap_paths.empty()) return nullptr;
+    const std::string& path = g_snap_paths[(size_t)k % g_snap_paths.size()];
+    SnapFile* sf = nullptr;
+    for (SnapFile& s : g_snap_cache) if (s.path == path) sf = &s;
+    if (!sf) {
+        if (g_snap_cache.size() >= 6) g_snap_cache.erase(g_snap_cache.begin());
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return nullptr;
+        fseek(f, 0, SEEK_END);
+        const long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        SnapFile s{path, std::vector<uint8_t>((size_t)(n > 0 ? n : 0))};
+        if (n <= 32 || fread(s.bytes.data(), 1, (size_t)n, f) != (size_t)n) { fclose(f); return nullptr; }
+        fclose(f);
+        g_snap_cache.push_back(std::move(s));
+        sf = &g_snap_cache.back();
+    }
+    const uint32_t* h = (const uint32_t*)sf->bytes.data();
+    if (h[0] != 0x50414e53 || h[1] != 1 || 32 + (size_t)h[4] + h[6] > sf->bytes.size()) return nullptr;
+    memcpy((void*)(uintptr_t)h[3], sf->bytes.data() + 32, h[4]);
+    if (h[6] > g_snap_committed) {
+        if (!VirtualAlloc((void*)(uintptr_t)h[5], h[6], MEM_COMMIT, PAGE_EXECUTE_READWRITE)) return nullptr;
+        g_snap_committed = h[6];
+    }
+    memcpy((void*)(uintptr_t)h[5], sf->bytes.data() + 32 + h[4], h[6]);
+    c.regions.push_back({(void*)(uintptr_t)h[5], h[6]});
+    c.region_names.push_back("the game's heap (the snapshot's)");
+    return path.c_str();
+}
+
 static int relaunch() {
     char cmd[32768];
     lstrcpynA(cmd, GetCommandLineA(), sizeof cmd);
@@ -794,6 +855,8 @@ static int relaunch() {
     }
     // and the DOS text screens' 0xb0000 (GNW's debug output writes there), if it's free
     VirtualAllocEx(pi.hProcess, (void*)0xb0000, 0x10000, MEM_RESERVE, PAGE_READWRITE);
+    // and the snapshots' heap block (the game's heap where a snapshot replay put it: session.cpp)
+    VirtualAllocEx(pi.hProcess, (void*)0x50000000, 0x10000000, MEM_RESERVE, PAGE_READWRITE);
     ResumeThread(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD rc = 2;

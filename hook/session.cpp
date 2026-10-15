@@ -25,6 +25,7 @@
 //   rebase=1      with play= and [port] default=original: this replay's screens become the recording's (the
 //                 recording is kept as session.recorded.bin), for one whose screens the original can't reproduce
 //   shot=<frame>  with play=: that frame's screen to shot-<frame>.bmp
+//   snapshot=<n>  with play=: the game's state every n frames to snap\\ (the fuzz's worlds; see snap_init)
 //
 // Each frame (one pass through get_input) records a hash of the 8-bit screen and its palette, and of the
 // screen in a 4 x 4 grid of tiles (160 x 120 each) so a difference can be placed.
@@ -146,10 +147,62 @@ static void shot(uint64_t frame) {
     logf("session: frame %llu saved to %s", frame, name);
 }
 
+// ---- snapshots (stage 2.5's fuzz worlds) ------------------------------------------------------------------------
+// [session] snapshot=<n> with play=: the game's heap is given a home at a fixed address (its VirtualAlloc'd
+// regions taken from one reserved block at k_snap_base, in order), and every n frames the game's state -- the
+// static data (0x458000-0x4a6200) and the heap block up to its high-water mark -- is written to
+// snap\<frame>.snap in the session's folder. The fuzz maps the same block at the same address and loads one,
+// so every pointer in it still points where it did: real mid-game worlds to call a function in.
+static const uint32_t k_snap_base = 0x50000000, k_snap_size = 0x10000000;
+static uint32_t g_snap_every, g_snap_used;
+typedef LPVOID(WINAPI* VirtualAlloc_t)(LPVOID, SIZE_T, DWORD, DWORD);
+typedef BOOL(WINAPI* VirtualFree_t)(LPVOID, SIZE_T, DWORD);
+static VirtualAlloc_t real_VirtualAlloc;
+static VirtualFree_t real_VirtualFree;
+static LPVOID WINAPI snap_VirtualAlloc(LPVOID at, SIZE_T n, DWORD type, DWORD protect) {
+    if (at) return real_VirtualAlloc(at, n, type, protect);    // (a commit inside one already there)
+    const uint32_t size = ((uint32_t)n + 0xffff) & ~0xffffu;
+    if (g_snap_used + size > k_snap_size) return 0;
+    uint8_t* p = (uint8_t*)(k_snap_base + g_snap_used);
+    g_snap_used += size;
+    // (committed whole now, read-write: a snapshot reads the block straight through)
+    return VirtualAlloc(p, size, MEM_COMMIT, protect) ? p : 0;
+}
+static BOOL WINAPI snap_VirtualFree(LPVOID at, SIZE_T n, DWORD type) {
+    const uint32_t a = (uint32_t)at;
+    if (a >= k_snap_base && a < k_snap_base + k_snap_size) return TRUE;   // (left as it is: never reused)
+    return real_VirtualFree(at, n, type);
+}
+static void snap_init() {
+    g_snap_every = (uint32_t)ini_int("session", "snapshot", 0);
+    if (!g_snap_every) return;
+    if (!VirtualAlloc((void*)k_snap_base, k_snap_size, MEM_RESERVE, PAGE_READWRITE)) {
+        logf("session: can't reserve 0x%x for snapshots: none taken", k_snap_base);
+        g_snap_every = 0;
+        return;
+    }
+    real_VirtualAlloc = (VirtualAlloc_t)iat_patch("kernel32.dll", "VirtualAlloc", (void*)snap_VirtualAlloc);
+    real_VirtualFree = (VirtualFree_t)iat_patch("kernel32.dll", "VirtualFree", (void*)snap_VirtualFree);
+    CreateDirectoryA((g_dir + "snap").c_str(), 0);
+    logf("session: snapshots every %u frames, the heap at 0x%x", g_snap_every, k_snap_base);
+}
+static void snap_take(uint64_t frame) {
+    char name[64];
+    sprintf(name, "snap\\%06llu.snap", frame);
+    FILE* f = fopen((g_dir + name).c_str(), "wb");
+    if (!f) return;
+    const uint32_t hdr[8] = {0x50414e53, 1, (uint32_t)frame, 0x458000, 0x4a6200 - 0x458000, k_snap_base, g_snap_used, 0};
+    fwrite(hdr, 4, 8, f);
+    fwrite((void*)0x458000, 1, 0x4a6200 - 0x458000, f);
+    fwrite((void*)k_snap_base, 1, g_snap_used, f);
+    fclose(f);
+}
+
 static bool g_last_bad;
 void session_frame() {
     if (!g_mode || g_diverged) return;
     if (g_frames == g_shot) shot(g_frames);
+    if (g_snap_every && g_mode == 2 && g_frames && g_frames % g_snap_every == 0) snap_take(g_frames);
     FrameRec now = frame_hash();
     FrameRec rec = now;
     bool replayed = session_io(K_FRAME, &rec, sizeof rec);
@@ -405,6 +458,7 @@ void session_init(const char* game_dir) {
     real_FindFirstFileA = (FindFirstFileA_t)iat_patch("kernel32.dll", "FindFirstFileA", (void*)my_FindFirstFileA);
     real_GetFileAttributesA = (GetFileAttributesA_t)iat_patch("kernel32.dll", "GetFileAttributesA", (void*)my_GetFileAttributesA);
     real_DeleteFileA = (DeleteFileA_t)iat_patch("kernel32.dll", "DeleteFileA", (void*)my_DeleteFileA);
+    if (g_mode == 2) snap_init();
     if (!real_timeGetTime || !real_GetTickCount || !real_GetLocalTime || !real_PeekMessageA || !real_DispatchMessageA ||
         !real_GetKeyState ||
         !real_CreateFileA || !real_FindFirstFileA || !real_GetFileAttributesA || !real_DeleteFileA)

@@ -5780,6 +5780,33 @@ static void make_graf_fill(Rng& r, FuzzCase& c) {         // window_fill_frame (
     c.args.eax = r.chance(90) ? (uint32_t)G(int32_t, 0x464ae4) : some_win_id(r);
 }
 
+// ---- 2.5: the game mid-game (session snapshots) ----------------------------------------------------------------
+// The fuzz's own world for the things a snapshot can't carry (the made-up files and OS memory, the fake joysticks,
+// GNW's platform layer stubbed), then a snapshot over it: the static data and the heap as the game had them at
+// some frame of a recorded session. Sound off (its DirectSound objects were the game's), the timer never fires.
+static int g_snap_k = -1;
+static void snap_setup(Rng& r, FuzzCase& c) {
+    game_setup(r, c, 64);
+    gnw_stub_platform();
+    fuzz_joy_reset(r, c);
+    const int n = fuzz_snapshot_count();
+    g_snap_k = n ? r.range(0, n - 1) : -1;
+    const char* path = n ? fuzz_snapshot_load(g_snap_k, c) : nullptr;
+    if (!path) { c.describe += " (no snapshot)"; return; }
+    const char* base = path;
+    for (const char* p = path; *p; p++) if (*p == '\\') base = p + 1;
+    c.describe += std::string(" snapshot ") + base;
+    G(uint32_t, 0x4617b8) = 0;                              // the sound library not initialised, tunes' sound off
+    G(uint32_t, 0x463098) = 0;
+    G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback (it prints: an import)
+    G(uint32_t, 0x4a3c08) = (uint32_t)blit_plain;           // GNW's screen blits: the fuzz's (the snapshot's were DirectDraw's)
+    G(uint32_t, 0x49d7fc) = (uint32_t)blit_plain;
+}
+static void make_snap(Rng& r, FuzzCase& c) {              // anything: in a snapshot, arguments a number each
+    snap_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -6073,6 +6100,7 @@ static const FuzzTarget k_targets[] = {
     {"graf_print_centered_v", 0, make_graf_centered},
     {"graf_blit_nine_slice", 0, make_graf_nine},
     {"graf_window_fill_frame", 0, make_graf_fill},
+    {"graf_flush_queue@snap", 0, make_snap}, {"graf_present@snap", 0, make_snap}, {"graf_restore_background@snap", 0, make_snap}, {"misc_get_message@snap", 0, make_snap},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},
