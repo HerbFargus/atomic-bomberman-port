@@ -4287,10 +4287,14 @@ static void game_setup(Rng& r, FuzzCase& c, uint32_t slots = 64) {
     G(int32_t, 0x460555) = r.range(0, 4);
     G(int32_t, 0x45bcc0) = -1;
     G(uint32_t, 0x45c468) = 0;
-    G(uint32_t, 0x45c37c) = 0x432114;
+    // GNW's text manager, as text_init installs it (to_buf, height, width, char width, mono width, spacing, size, max)
+    { static const uint32_t m[] = {0x431f70, 0x432114, 0x432120, 0x432164, 0x432178, 0x432198, 0x4321a4, 0x4321b8};
+      for (int k = 0; k < 8; k++) G(uint32_t, 0x45c378 + 4 * k) = m[k]; }
     G(uint32_t, 0x49da90) = 0x49d810;
     G(int32_t, 0x49d814) = r.range(6, 16);
     for (uint32_t a = 0x46024c; a <= 0x460258; a += 4) G(uint32_t, a) = 0;   // no messages, no values loaded
+    G(int32_t, 0x460240) = 0;                               // no deinits registered yet
+    G(uint32_t, 0x45bcd4) = 0;                              // misc_debug_init's one-shot: done
 }
 
 // ---- 2.3a: .ANI sprite files (ani.c) ----------------------------------------------------------------------------
@@ -4877,6 +4881,263 @@ static void make_register_deinit(Rng& r, FuzzCase& c) {   // (fn)
     c.args = {r.chance(70) ? 0x413d01u : r.next(), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.3c: level data (scheme.c, extra.c, campaign.c) ----------------------------------------------------------
+// extra.c's table (100 records of 0x98 at 0x45e0a8, made by the original extra_init), the arena's size, the
+// network mode (never a client: a client waits for the host for ever), the current field; sometimes a level's
+// extras already loaded by the original from the install's EXTRA<n>.RES (slot 4)
+static const int k_extra_fields[] = {2, 3, 4, 9, 10};
+static uint32_t extra_serve(Rng& r, FuzzCase& c, int field, int change_pct) {
+    char name[16];
+    sprintf(name, "extra%d.res", field);
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, name), 0, 0, 0, "misc_data_path");
+    char rel[32];
+    sprintf(rel, "DATA%cRES%cEXTRA%d.RES", 92, 92, field);
+    text_serve(r, c, 4, (const char*)p, rel, change_pct);
+    return p;
+}
+static void extra_setup(Rng& r, FuzzCase& c, bool loaded) {
+    game_setup(r, c, 128);
+    G(int32_t, 0x4648ac) = r.chance(85) ? 15 : r.range(1, 20);    // the arena's width and height
+    G(int32_t, 0x4648b4) = r.chance(85) ? 11 : r.range(1, 20);
+    G(int32_t, 0x460058) = r.chance(80) ? 0 : 2;            // net1_get_mode: alone, or the host
+    G(int32_t, 0x46499c) = k_extra_fields[r.range(0, 4)];   // the current field
+    G(uint32_t, 0x45e0a8) = 0;
+    G(int32_t, 0x45e0ac) = r.range(0, 1);
+    G(int32_t, 0x45e0b0) = 0;
+    fuzz_original_at(0x404d16, 0, 0, 0, 0, "extra_init");
+    if (loaded && r.chance(80)) {
+        extra_serve(r, c, G(int32_t, 0x46499c), 0);
+        fuzz_original_at(0x404e99, 0, 0, 0, 0, "extra_load_res");
+    }
+    if (r.chance(15)) G(int32_t, 0x45e0b0) = r.range(95, 100);    // (nearly full)
+    uint8_t* t = (uint8_t*)G(uint32_t, 0x45e0a8);
+    if (t && r.chance(25))                                  // (records awaited from the host: active -1)
+        for (int k = 0; k < 100; k++) if (r.chance(10)) *(int32_t*)(t + 0x98 * k) = -1;
+}
+static uint8_t* extra_rec(Rng& r) {                       // a record of the table (a used one, mostly)
+    uint8_t* t = (uint8_t*)G(uint32_t, 0x45e0a8);
+    const int32_t n = G(int32_t, 0x45e0b0);
+    return t + 0x98 * (n > 0 && r.chance(85) ? r.range(0, n - 1) : r.range(0, 99));
+}
+static void make_extra(Rng& r, FuzzCase& c) {             // shutdown, clear_all, alloc, clear_loaded, remove_warps; at_cell (x, y)
+    extra_setup(r, c, true);
+    int32_t x = r.range(-1, 16), y = r.range(-1, 12);
+    if (r.chance(60) && G(int32_t, 0x45e0b0) > 0) { const uint8_t* e = extra_rec(r); x = *(const int32_t*)(e + 0x1c); y = *(const int32_t*)(e + 0x20); }
+    c.args = {(uint32_t)x, (uint32_t)y, r.next(), r.next(), c.stack};
+}
+static void make_extra_parse_dir(Rng& r, FuzzCase& c) {   // (s)
+    extra_setup(r, c, false);
+    static const char* const s[] = {"N", "e", "South", "w", "x", "", " n", "E,1"};
+    c.args = {(uint32_t)db_text(c, s[r.range(0, 7)]), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_extra_warp(Rng& r, FuzzCase& c) {        // warp_target (rec, &x, &y)
+    extra_setup(r, c, true);
+    uint8_t* e = extra_rec(r);
+    if (r.chance(30)) *(uint16_t*)(e + 0x2e) = *(uint16_t*)(extra_rec(r) + 0x2c);   // (linked to another's id)
+    if (r.chance(20)) { *(int32_t*)(e + 4) = 1; *(uint16_t*)(e + 0x2e) = *(uint16_t*)(e + 0x2c); }   // (a warp linked to itself)
+    c.args = {(uint32_t)e, r.chance(80) ? (uint32_t)c.buffer(4, "x") : 0, r.chance(80) ? (uint32_t)c.buffer(4, "y") : 0, r.next(), c.stack};
+}
+static void make_extra_set(Rng& r, FuzzCase& c) {         // (idx, x, y, active; type, +0x2c, +0x2e, +0x34)
+    extra_setup(r, c, r.chance(50));
+    c.stack[0] = (uint32_t)r.range(0, 3);
+    c.stack[1] = r.next() & 0xffff;
+    c.stack[2] = r.next() & 0xffff;
+    c.stack[3] = r.next();
+    static const int32_t edges[] = {-1, 0, 99, 100, 101};
+    c.args = {(uint32_t)(r.chance(80) ? r.range(0, 99) : edges[r.range(0, 4)]), (uint32_t)r.range(-2, 16), (uint32_t)r.range(-2, 12), (uint32_t)r.range(-1, 1), c.stack};
+}
+static std::string extra_made(Rng& r) {                   // an EXTRA<n>.RES of every kind of line, and wrong ones now and then
+    std::string s = "; made\r\n";
+    static const char* const dirs[] = {"N", "e", "S", "w", "x"};
+    for (int k = r.range(0, 30); k > 0; k--) {
+        const int kind = r.range(0, 8) + (k == 1 && r.chance(25));   // (a fatal line: only last, in a quarter)
+        auto num = [&]() { return std::to_string(r.chance(80) ? r.range(-16, 16) : r.range(-100, 100)); };
+        if (kind < 3) s += std::string("-A,") + dirs[r.chance(99) ? r.range(0, 3) : 4] + "," + num() + "," + num();
+        else if (kind < 5) s += std::string("-C,") + dirs[r.chance(99) ? r.range(0, 3) : 4] + "," + num() + "," + num();
+        else if (kind < 7) s += "-W," + std::to_string(r.range(0, 3)) + "," + std::to_string(r.range(0, 5)) + "," + num() + "," + num() + "," + std::to_string(r.range(0, 5));
+        else if (kind < 9) s += r.chance(50) ? std::string("-T,H,H") : "-T," + num() + "," + num();
+        else s += r.chance(50) ? std::string("-Z,1,2") : std::string("-A,N,1");      // (fatal)
+        s += r.chance(30) ? "\n" : "\r\n";
+    }
+    return s;
+}
+static void make_extra_load(Rng& r, FuzzCase& c) {        // load_res; setup_level: a real file changed, or made, or none
+    extra_setup(r, c, false);
+    if (r.chance(45)) extra_serve(r, c, G(int32_t, 0x46499c), 30);
+    else if (r.chance(90)) {
+        char name[16];
+        sprintf(name, "extra%d.res", G(int32_t, 0x46499c));
+        const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, name), 0, 0, 0, "misc_data_path");
+        std::string s = extra_made(r);
+        uint8_t* d = c.buffer(s.size() + 1, "EXTRA.RES", false);
+        memcpy(d, s.data(), s.size());
+        fuzz_fs_put_ro(4, (const char*)p, d, (uint32_t)s.size());
+        c.describe += " made extras (" + std::to_string(s.size()) + " bytes)";
+    }
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+// campaign.c: a .CAM (the install's, changed, or made) in slot 3, its table (0x45e010, count 0x45e014)
+static std::string campaign_made(Rng& r) {
+    std::string s = ";c\r\n";
+    for (int k = r.range(0, 12); k > 0; k--) {
+        s += r.chance(90) ? "-C," : r.chance(50) ? "-c," : "-X,";
+        s += std::string((size_t)r.range(0, 60), 'n');
+        for (int f = r.chance(90) ? 8 : r.range(5, 11); f > 0; f--) s += "," + (r.chance(15) ? std::string((size_t)r.range(0, 40), 's') : std::to_string(r.range(-5, 600)));
+        s += "\r\n";
+    }
+    return s;
+}
+static void campaign_setup(Rng& r, FuzzCase& c, bool loaded) {
+    game_setup(r, c, 64);
+    G(uint32_t, 0x45e010) = 0;
+    G(int32_t, 0x45e014) = r.range(0, 5);
+    G(int32_t, 0x45e018) = r.range(0, 1);
+    static const char* const cams[] = {"DATA\\RES\\SIMPLE.CAM", "DATA\\RES\\GHOSTS.CAM", "DATA\\RES\\CROUTON.CAM"};
+    if (r.chance(70)) text_serve(r, c, 3, "c.cam", cams[r.range(0, 2)], loaded ? 0 : 50);
+    else {
+        std::string s = campaign_made(r);
+        uint8_t* d = c.buffer(s.size() + 1, "c.cam", false);
+        memcpy(d, s.data(), s.size());
+        fuzz_fs_put_ro(3, "c.cam", d, (uint32_t)s.size());
+        c.describe += " made campaign (" + std::to_string(s.size()) + " bytes)";
+    }
+    if (loaded && r.chance(85)) fuzz_original_at(0x401085, (uint32_t)db_text(c, "c.cam"), 0, 0, 0, "campaign_load");
+}
+static void make_campaign(Rng& r, FuzzCase& c) {          // free_list, shutdown, init
+    campaign_setup(r, c, true);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_campaign_load(Rng& r, FuzzCase& c) {     // load (name)
+    campaign_setup(r, c, r.chance(30));
+    c.args = {(uint32_t)db_text(c, r.chance(95) ? "c.cam" : "none.cam"), r.next(), r.next(), r.next(), c.stack};
+}
+
+// misc_message_box (text, caption, colours) stubbed on both sides: each box logged (its arguments, the first
+// characters of its text), so a box shown or not -- what a player would see -- is compared
+// (the texts, not their addresses: one is formatted into the caller's stack, whose address differs)
+static uint32_t g_boxes[1 + 8 * 34];
+static void __cdecl box_note(uint32_t text, uint32_t caption, uint32_t c1, uint32_t c2) {
+    if (g_boxes[0] >= 8) return;
+    uint32_t* e = g_boxes + 1 + 34 * g_boxes[0]++;
+    e[0] = c1 & 0xff;
+    e[1] = c2 & 0xff;
+    if (text) strncpy((char*)(e + 2), (const char*)text, 63);
+    if (caption) strncpy((char*)(e + 18), (const char*)caption, 63);
+}
+static __declspec(naked) void box_stub() {
+    __asm push ecx
+    __asm push edx
+    __asm push ebx
+    __asm push ecx
+    __asm push ebx
+    __asm push edx
+    __asm push eax
+    __asm call box_note
+    __asm add esp, 16
+    __asm pop ebx
+    __asm pop edx
+    __asm pop ecx
+    __asm xor eax, eax
+    __asm ret
+}
+static void boxes_log(FuzzCase& c) {
+    memset(g_boxes, 0, sizeof g_boxes);
+    c.regions.push_back({g_boxes, sizeof g_boxes});
+    c.region_names.push_back("the message boxes");
+    fuzz_patch_jmp(0x414340, (const void*)box_stub);        // misc_message_box
+}
+// scheme.c: the grid (rows at 0x45e040, width 0x4648ac, height 0x4648b4), the starts and the power-up settings,
+// made by the original scheme_init/set_default; .SCH files from the install's DATA\SCHEMES (changed, or made)
+static std::string scheme_pick(Rng& r) {
+    const std::vector<std::string>& v = fuzz_real_list("DATA\\SCHEMES\\*.SCH");
+    return v.empty() ? std::string("BASIC.SCH") : v[r.range(0, (int)v.size() - 1)];
+}
+static std::string scheme_made(Rng& r) {                  // a .SCH of every kind of line, some wrong
+    std::string s = ";made\r\n";
+    if (r.chance(90)) s += r.chance(90) ? "-V,2\r\n" : "-V,3\r\n";
+    if (r.chance(80)) s += "-N," + std::string((size_t)r.range(0, 40), 'N') + "\r\n";
+    if (r.chance(80)) s += "-B," + std::to_string(r.range(-5, 110)) + "\r\n";
+    for (int y = 0; y < 11; y++) {
+        if (r.chance(10)) continue;
+        std::string row;
+        const int w = r.chance(90) ? 15 : r.range(13, 17);
+        for (int x = 0; x < w; x++) row += ":#. "[r.range(0, 3)];
+        s += "-R," + std::to_string(r.chance(95) ? y : r.range(-2, 14)) + "," + row + "\r\n";
+    }
+    for (int k = r.range(0, 12); k > 0; k--) {
+        s += "-S," + std::to_string(r.range(-1, 10)) + "," + std::to_string(r.range(-16, 16)) + "," + std::to_string(r.range(-12, 12));
+        if (r.chance(60)) s += "," + std::to_string(r.range(-2, 2));
+        s += "\r\n";
+    }
+    for (int k = r.range(0, 15); k > 0; k--) {
+        s += "-P," + std::to_string(r.range(-1, 13));
+        for (int f = r.chance(90) ? 4 : r.range(2, 6); f > 0; f--) s += "," + std::to_string(r.range(-3, 12));
+        s += r.chance(50) ? ",comment\r\n" : "\r\n";
+    }
+    if (r.chance(5)) s += "-Q,1\r\n";                       // (an unknown letter: a box)
+    return s;
+}
+// a .SCH served at misc_data_path(name) in slot 3: the install's (changed sometimes) or made
+static void scheme_serve(Rng& r, FuzzCase& c, const std::string& name, int change_pct) {
+    const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, name), 0, 0, 0, "misc_data_path");
+    if (r.chance(75)) {
+        const std::string rel = std::string("DATA") + (char)92 + "SCHEMES" + (char)92 + scheme_pick(r);
+        text_serve(r, c, 3, (const char*)p, rel.c_str(), change_pct);
+    } else {
+        std::string s = scheme_made(r);
+        if (r.chance(change_pct)) text_mutate(r, s, r.range(1, 3));
+        uint8_t* d = c.buffer(s.size() + 1, "a .SCH", false);
+        memcpy(d, s.data(), s.size());
+        fuzz_fs_put_ro(3, (const char*)p, d, (uint32_t)s.size());
+        c.describe += " made scheme (" + std::to_string(s.size()) + " bytes)";
+    }
+}
+static void scheme_setup(Rng& r, FuzzCase& c) {
+    game_setup(r, c, 128);
+    values_load(r, c);
+    messages_load(r, c);
+    G(int32_t, 0x4648ac) = r.chance(90) ? 15 : r.range(1, 17);  // the grid's width and height
+    G(int32_t, 0x4648b4) = r.chance(90) ? 11 : r.range(1, 13);
+    G(uint32_t, 0x45e040) = 0;
+    G(uint32_t, 0x46481c) = 0;
+    fuzz_original_at(0x403b73, 0, 0, 0, 0, "scheme_init");
+    fuzz_original_at(0x4049c0, 0, 0, 0, 0, "scheme_set_default");
+    strcpy((char*)0x4648c4, "BASIC.SCH");                   // options' scheme name
+    // the power-up settings past the 13 the files set (set_default clears 15)
+    for (uint32_t a : {0x4647a4u, 0x464764u, 0x4646c4u, 0x4647e0u})
+        for (int k = 13; k < 15; k++) G(int32_t, a + 4 * k) = r.chance(50) ? 0 : r.range(-3, 9);
+    boxes_log(c);
+}
+static void make_scheme(Rng& r, FuzzCase& c) {            // shutdown, init, set_default, set_all_clear, fix_filename, load_current
+    scheme_setup(r, c);
+    static const char* const n[] = {"BASIC.SCH", "basic", "x.y.z", "NOEXT", "LONG_SCHEME_NAME_THAT_IS_LONG.SCH"};
+    strcpy((char*)0x4648c4, n[r.range(0, 4)]);
+    scheme_serve(r, c, "BASIC.sch", 40);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_scheme_cell(Rng& r, FuzzCase& c) {       // get_cell (x, y); set_cell (x, y, type)
+    scheme_setup(r, c);
+    c.args = {(uint32_t)r.range(-2, G(int32_t, 0x4648ac) + 1), (uint32_t)r.range(-2, G(int32_t, 0x4648b4) + 1),
+              r.chance(80) ? (uint32_t)r.range(0, 3) : r.next(), r.next(), c.stack};
+}
+static void make_scheme_load(Rng& r, FuzzCase& c) {       // load / read_title (name)
+    scheme_setup(r, c);
+    std::string name = scheme_pick(r);
+    if (r.chance(20)) for (char& ch : name) ch = (char)tolower((uint8_t)ch);
+    const std::string as = r.chance(50) ? name : name.substr(0, name.find('.')) + ".sch";   // (load swaps the extension)
+    if (r.chance(95)) scheme_serve(r, c, as, 50);
+    c.args = {(uint32_t)db_text(c, name), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_scheme_save(Rng& r, FuzzCase& c) {       // save (name): after a load, or the defaults
+    scheme_setup(r, c);
+    if (r.chance(60)) {                                     // (a whole real scheme: a box in a setup ends the run)
+        const uint32_t p = fuzz_original_at(0x411d17, (uint32_t)db_text(c, "BASIC.sch"), 0, 0, 0, "misc_data_path");
+        text_serve(r, c, 3, (const char*)p, (std::string("DATA") + (char)92 + "SCHEMES" + (char)92 + scheme_pick(r)).c_str(), 0);
+        fuzz_original_at(0x403eee, (uint32_t)db_text(c, "BASIC.SCH"), 0, 0, 0, "scheme_load");
+    }
+    c.args = {(uint32_t)db_text(c, r.chance(90) ? "out.sch" : "OUT"), r.next(), r.next(), r.next(), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -4981,6 +5242,16 @@ static const FuzzTarget k_targets[] = {
     {"misc_set_path_case", 0, make_misc_small}, {"misc_point_in_rect", 0, make_point_in_rect}, {"misc_dir_name", 0, make_misc_small},
     {"misc_get_kwd", 0, make_misc_small}, {"misc_set_kwd", 0, make_misc_small},
     {"misc_list_files", 0, make_list_files}, {"misc_free_list", 0, make_free_list}, {"misc_register_deinit", 0, make_register_deinit},
+    {"extra_shutdown", 0, make_extra}, {"extra_init", 0, make_extra}, {"extra_clear_all", 0, make_extra},
+    {"extra_parse_dir", 0, make_extra_parse_dir}, {"extra_alloc", 0, make_extra}, {"extra_load_res", 0, make_extra_load},
+    {"extra_setup_level", 0, make_extra_load}, {"extra_at_cell", 0, make_extra}, {"extra_warp_target", 0, make_extra_warp},
+    {"extra_set", 0, make_extra_set}, {"extra_clear_loaded", 0, make_extra}, {"extra_remove_warps_trampolines", 0, make_extra},
+    {"campaign_free_list", 0, make_campaign}, {"campaign_shutdown", 0, make_campaign}, {"campaign_init", 0, make_campaign},
+    {"campaign_load", 0, make_campaign_load},
+    {"scheme_shutdown", 0, make_scheme}, {"scheme_init", 0, make_scheme}, {"scheme_save", 0, make_scheme_save},
+    {"scheme_load", 0, make_scheme_load}, {"scheme_load_current", 0, make_scheme}, {"scheme_get_cell", 0, make_scheme_cell},
+    {"scheme_set_cell", 0, make_scheme_cell}, {"scheme_fix_filename", 0, make_scheme}, {"scheme_set_default", 0, make_scheme},
+    {"scheme_set_all_clear", 0, make_scheme}, {"scheme_read_title", 0, make_scheme_load},
     {"gnw_kb_buffer_peek", 0, make_kb_peek}, {"gnw_keyboard_event", 0, make_kb_event},
     {"gnw_db_fgetc", 0, make_db_stream}, {"gnw_db_ftell", 0, make_db_stream}, {"gnw_db_rewind", 0, make_db_stream},
     {"gnw_db_fclose", 0, make_db_stream}, {"gnw_db_filelength", 0, make_db_stream}, {"gnw_db_preload_buffer", 0, make_db_stream},

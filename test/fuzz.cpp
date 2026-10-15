@@ -601,14 +601,17 @@ static void undo_code_patches() {
     for (auto it = g_code_patches.rbegin(); it != g_code_patches.rend(); ++it) memcpy((void*)it->first, &it->second, 5);
     g_code_patches.clear();
 }
+void fuzz_patch_jmp(uint32_t addr, const void* to) {
+    uint64_t was = 0;
+    memcpy(&was, (void*)addr, 5);
+    g_code_patches.push_back({addr, was});
+    *(uint8_t*)addr = 0xe9;                                   // jmp to
+    *(int32_t*)(addr + 1) = (int32_t)((uint32_t)to - (addr + 5));
+}
 void fuzz_use_rewrite(const char* name) {
     PortFn* f = find(name);
     if (!f) { fprintf(stderr, "fuzz_use_rewrite: no rewrite named %s\n", name); ExitProcess(3); }
-    uint64_t was = 0;
-    memcpy(&was, (void*)f->addr, 5);
-    g_code_patches.push_back({f->addr, was});
-    *(uint8_t*)f->addr = 0xe9;                                // jmp thunk_new
-    *(int32_t*)(f->addr + 1) = (int32_t)((uint32_t)f->thunk_new - (f->addr + 5));
+    fuzz_patch_jmp(f->addr, f->thunk_new);
 }
 
 static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) {

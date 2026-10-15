@@ -99,6 +99,8 @@ uint32_t fuzz_original_cdecl(const char* name, int n, const uint32_t* args);
 // for this case only, calls to an original go to its rewrite, on both sides (a callee whose stack leftovers
 // would differ by the caller's frame: the caller is compared with the callee's checked rewrite under it)
 void fuzz_use_rewrite(const char* name);
+// for this case only, an original's entry jumps to `to` (a stub of the generator's), on both sides
+void fuzz_patch_jmp(uint32_t addr, const void* to);
 // a setup call to an original by address (one with no rewrite yet)
 uint32_t fuzz_original_at(uint32_t addr, uint32_t eax = 0, uint32_t edx = 0, uint32_t ebx = 0, uint32_t ecx = 0, const char* name = "(by address)");
 
