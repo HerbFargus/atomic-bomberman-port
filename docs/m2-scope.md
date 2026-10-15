@@ -184,6 +184,26 @@ table): the ANI setup sets them.
 
 2.3c kept: a .SCH start's x or y equal to the width/height is kept (`>` not `>=`), and a negative one wraps by adding the size (for ever with a size of 0); `-V` without a comma passes NULL to atoi; a wrong version only shows a box and every row repeats it; `read_title` cuts its line after finding the comma, so a comma past the cut overruns the title into the next globals; `set_default` clears 15 power-up entries of the 13 used and copies `width` bytes from 15-character patterns; an EXTRA line of 56 or more fields overwrites the parser's own pointers (emulated) and is always fatal; `T,H` picks a random free cell of mixed parity and after 100 tries takes the last; trampolines are skipped in network games; the extras' set-up as a network client waits for the host for ever (Escape ends it); a .CAM line needs exactly 9 commas and its names are not terminated at full length. The third session (20261015-071122, 5262 frames: options, another scheme with its extras) replays IDENTICAL on the original and on all 613 rewrites, and the 2.3 set shadows with 0 differences over it; it never reached `campaign_load`, `scheme_save` or `scheme_read_title`. A fourth session (20261015-072800, 4741 frames: the scheme editor -- Ctrl+E six times on the main menu -- with a save, then a campaign -- C five times on player setup) reaches `campaign_load`, `scheme_save`, `scheme_read_title` and the cell edits, all shadowed with 0 differences. The recorder now snapshots DATA\SCHEMES (the editor saves there) and replays on a copy. Frames 440-561 of it (the editor's first seconds) differ from the recording on the original code too: input the recorder misses, left for 2.6, which rewrites the editor; the session is rebased (`rebase=1`: the original code's replay becomes its reference, the recording kept as session.recorded.bin). One heavy shadow replay of it diverged (at frame 1471, then 741 for a subset) where the same settings then passed three times: something real-time the recorder doesn't hold (focus, most likely), not a rewrite. Fuzz tooling: `fuzz_patch_jmp` (a stub for one case), the message-box log, GNW's text manager in `game_setup`.
 
+### 2.4 Graphics + sound: the plan (the user, 2026-10-15)
+
+Everything in these modules is reachable (`tools/reach.py`): about 178 functions, ~31 KB.
+
+- **The whole sound library now.** sound.c (79 functions, 13 KB: the DirectSound wrapper -- buffers, streaming,
+  volume/pan, fades, its timer) is rewritten in full; the 17 that call DirectSound keep calling it through the
+  same COM interfaces. The fuzz gets a fake DirectSound (and buffer) object that logs every call, so call
+  sequences and arguments are compared exactly. Those 17 can't be shadowed (a sound would play twice): the
+  sessions check them, which record DirectSound's status and play position. In 2.8 the fake becomes the SDL
+  audio backend.
+- **joy in 2.4, install/cfg in 2.6.** Joystick polling (10 functions, winmm, recorded by the sessions) comes
+  here; the text-console installer and `cfg_get_info` are menu flow and go with 2.6.
+- graf.c makes no Windows calls (it draws through GNW): fuzz on GNW buffers, shadow, frame hashes.
+
+| Sub-stage | What |
+|---|---|
+| 2.4a sound library | the fake DirectSound for the fuzz; sound.c's 79 functions (memory/file hooks, buffers, streaming and refill, play/stop/pause, volume/pan/position, fades, the timer, `soundInit`) |
+| 2.4b tunes | the rest of tunes.c (29): music, effects, the cache and its staging, preload, `tunes_init` |
+| 2.4c graf + joy | graf.c (59: pictures, frames and the draw queue, remaps and the debug remap window, player colours, text, nine-slice boxes, clipping) and joy (10) |
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
