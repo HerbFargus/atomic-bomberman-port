@@ -248,6 +248,23 @@ option screens stay in 2.6, network sync in 2.7.
 | 2.5d AI | `ai_*`, `search_*`, `aliens_*` (the behaviours, pathfinding, campaign aliens) |
 | 2.5e the frame and flow | `arena_*` (the frame, the enclosure, regrowth), `match_start`, the campaign stage flow, `roulette_*`, `stats_*`, `debug_*` |
 
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.5a world (2026-10-15) | `hook/world_lib.h` (the flame / power-up / extra / sparkle records, the clock, the map geometry, the globals), `hook/rw_map.cpp` (cells, tiles and their redraw, crosses, `map_generate` with its client wait, `map_init`/`map_free`, the pixel helpers, the two ANI sequence helpers), `hook/rw_power.cpp` (power.c: the grid, its per-frame draw, reveal, place / take / remove, random respawns, `power_distribute`), `hook/rw_world_misc.cpp` (flame.c, the clock, `effect_anim_update`, `extra_update_draw`) -- 59 functions, header and files by four subagents | 1k fuzz cases per function in session snapshots, mutated (planted cells, flame / power-up / extra / sparkle records in every state, the clock either side of no limit, network client or alone), plus focused worlds for a flame's age on its life, a warp among bricks and the brick density; planted bugs all caught; all six sessions IDENTICAL; the 53 shadowable ones shadowed with 0 differences |
+
+2.5a kept: `extra_update_draw` returns the last record's address (its loop step loads the pointer before advancing
+it); flame ages are read sign-extended and compared unsigned, a burnt-out brick is drawn once more as state -1, and
+the animation timer loops for ever if the nominal frame time is 0; `map_set_cell` off the grid reads SOLID and so
+redraws (to no effect) for any other value; `map_px_to_col` subtracts the origin twice left of it;
+`map_generate` and `power_distribute` keep the network client's modal wait (a coin flip per pass asks the host for the
+first missing cell); a client's clock draws the host's value unclamped. Fuzz tooling: the snapshot loader keeps the
+fuzz world's C runtime thread data (a snapshot's points into the recording process, and `rand` keeps its state there).
+Shadow tooling: a check saved and compared only the first 256 heap regions, and a long session reaches more (the
+flame grid fell past them, so it wasn't restored between the original's run and the rewrite's); the cap is now
+4096 and reaching it is logged.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

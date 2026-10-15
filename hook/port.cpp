@@ -31,7 +31,7 @@ static uint8_t* g_before;              // the static data before the call
 static uint8_t* g_after;               // after the original
 static int g_depth;
 static PortFn* volatile g_current;            // the function a shadow check is running, for crash reports
-static const int k_max_regions = 256;
+static const int k_max_regions = 4096;    // (the game reaches 256+ mini heaps in a long session)
 static const uint32_t k_region_pool = 96u << 20;     // bytes of footprint a shadow check can save
                                                      // (the whole heap: ~20 MB in a match)
 
@@ -81,8 +81,12 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
 
     // the footprint: the function's own, and the random generator's state (the runtime keeps it in
     // thread data, outside the static data)
-    PortRegion regions[k_max_regions + 1];
+    static PortRegion regions[k_max_regions + 1];      // (static: checks don't nest)
     int nr = f->footprint ? f->footprint(a, regions, k_max_regions) : 0;
+    if (nr >= k_max_regions) {
+        static bool told;
+        if (!told) { told = true; logf("port: %s: a footprint of %d+ regions: the rest are neither restored nor compared", f->name, nr); }
+    }
     // (before the runtime has set up the thread data it's an offset from a null pointer)
     uint32_t rs = watcall(game::__get_rand_state_addr);
     regions[nr].p = rs >= 0x10000 ? (void*)rs : 0;
@@ -92,8 +96,8 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     // the original already half sorted). Checks don't nest (g_depth), so two static pools do.
     static uint8_t* pool_before = (uint8_t*)VirtualAlloc(0, k_region_pool, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     static uint8_t* pool_after = (uint8_t*)VirtualAlloc(0, k_region_pool, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    uint8_t* region_before[k_max_regions + 1];
-    uint8_t* region_after[k_max_regions + 1];
+    static uint8_t* region_before[k_max_regions + 1];
+    static uint8_t* region_after[k_max_regions + 1];
     uint32_t used = 0;
     for (int i = 0; i < nr; i++) {
         if (!regions[i].p) regions[i].n = 0;

@@ -5791,7 +5791,9 @@ static void snap_setup(Rng& r, FuzzCase& c) {
     fuzz_joy_reset(r, c);
     const int n = fuzz_snapshot_count();
     g_snap_k = n ? r.range(0, n - 1) : -1;
+    const uint32_t thread_data = G(uint32_t, 0x4a5e28);    // (the C runtime's thread data: rand's state is in it)
     const char* path = n ? fuzz_snapshot_load(g_snap_k, c) : nullptr;
+    G(uint32_t, 0x4a5e28) = thread_data;                    // (the snapshot's points into the recording process)
     if (!path) { c.describe += " (no snapshot)"; return; }
     const char* base = path;
     for (const char* p = path; *p; p++) if (*p == '\\') base = p + 1;
@@ -5805,6 +5807,174 @@ static void snap_setup(Rng& r, FuzzCase& c) {
 static void make_snap(Rng& r, FuzzCase& c) {              // anything: in a snapshot, arguments a number each
     snap_setup(r, c);
     c.args = {(uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), (uint32_t)r.range(0, 20), c.stack};
+}
+
+// ---- 2.5a: the world (map, flames, power-ups, the clock, effects, extras) in a snapshot ------------------------
+// A snapshot mid-game, then mutations of what the world functions read: cells planted (blank, solid, brick, odd
+// values), flame / power-up / extra / sparkle records set to every state (ages and types at their edges), the clock
+// running or not with limits either side of "infinite"; arguments a cell (on, at the edge of, or off the grid) or a
+// pixel. Alone (net mode 0) unless the generator says a client (mode 1: no sends, the host's clock).
+static int32_t world_w() { return G(int32_t, 0x4648ac); }
+static int32_t world_h() { return G(int32_t, 0x4648b4); }
+static void world_mutate(Rng& r) {
+    const int32_t w = world_w(), h = world_h();
+    int32_t* cells = (int32_t*)G(uint32_t, 0x46222c);
+    if (cells && w > 0 && h > 0 && w * h <= 400)
+        for (int k = r.chance(50) ? r.range(1, 12) : 0; k > 0; k--) {
+            static const int32_t v[] = {0, 1, 2, 3, -1, 7};
+            cells[r.range(0, w * h - 1)] = v[r.chance(85) ? r.range(0, 2) : r.range(3, 5)];
+        }
+    const int32_t ms = G(int32_t, 0x46494c) > 0 ? G(int32_t, 0x46494c) : 1;
+    uint8_t* flames = (uint8_t*)G(uint32_t, 0x46224c);
+    const int32_t nf = G(int32_t, 0x462248);
+    if (flames && nf > 0 && nf <= 400)
+        for (int k = r.chance(50) ? r.range(1, 8) : 0; k > 0; k--) {
+            uint8_t* f = flames + 0x98 * r.range(0, nf - 1);
+            *(int32_t*)f = r.range(-1, 1);
+            *(int32_t*)(f + 4) = r.range(0, 9);
+            const int32_t edge = r.range(0, 40) * ms;
+            *(int16_t*)(f + 0x44) = (int16_t)(r.chance(60) ? edge + r.range(-2, 2) : r.chance(50) ? r.range(0, 30) : r.range(0x7ff0, 0x8010));
+            *(uint16_t*)(f + 0x30) = (uint16_t)r.range(0, 9);
+            *(int16_t*)(f + 0x32) = (int16_t)r.range(-40, 40);
+        }
+    uint8_t* powers = (uint8_t*)G(uint32_t, 0x462214);
+    const int32_t np = G(int32_t, 0x462218);
+    if (powers && np > 0 && np <= 400)
+        for (int k = r.chance(50) ? r.range(1, 8) : 0; k > 0; k--) {
+            uint8_t* p = powers + 0x98 * r.range(0, np - 1);
+            *(int32_t*)p = r.range(-1, 2);
+            *(int32_t*)(p + 4) = r.range(0, 13);
+            *(int32_t*)(p + 8) = r.chance(70) ? 0 : 1;
+            *(int16_t*)(p + 0x44) = (int16_t)(r.chance(30) ? r.range(3, 4) : r.range(0, 10));
+        }
+    uint8_t* extras = (uint8_t*)G(uint32_t, 0x45e0a8);
+    if (extras && w > 0 && h > 0)
+        for (int k = r.chance(30) ? r.range(1, 4) : 0; k > 0; k--) {
+            uint8_t* e = extras + 0x98 * r.range(0, 99);
+            *(int32_t*)e = r.chance(80) ? 1 : r.chance(50) ? -1 : 0;
+            *(int32_t*)(e + 4) = r.chance(90) ? r.range(0, 3) : r.chance(50) ? 4 : -1;
+            *(int32_t*)(e + 0x1c) = r.range(0, w - 1);
+            *(int32_t*)(e + 0x20) = r.range(0, h - 1);
+            *(int16_t*)(e + 0x2c) = (int16_t)r.range(0, 3);
+            *(uint16_t*)(e + 0x30) = (uint16_t)r.range(0, 12);
+            *(uint16_t*)(e + 0x34) = (uint16_t)(r.chance(30) ? 0 : 1);
+            *(uint8_t*)(e + 0x92) = (uint8_t)(r.chance(30) ? 0 : 1);
+        }
+    uint8_t* sparkles = (uint8_t*)G(uint32_t, 0x4621cc);
+    if (sparkles)
+        for (int k = r.chance(40) ? r.range(1, 6) : 0; k > 0; k--) {
+            int32_t* s = (int32_t*)(sparkles + 0x10 * r.range(0, 99));
+            s[0] = r.chance(80) ? 1 : 0;
+            s[1] = r.range(0, 639);
+            s[2] = r.range(0, 479);
+            s[3] = r.range(0, 12);
+        }
+    if (r.chance(20)) G(int32_t, 0x4621ec) = 0;             // (the goldman state count looked up again)
+    if (r.chance(30)) {                                     // the clock
+        int32_t* clk = (int32_t*)0x4601a0;
+        clk[1] = r.range(-2, 300);
+        clk[2] = r.chance(20) ? 1001 : r.range(0, 600);
+        if (r.chance(70)) clk[3] = clk[2] * 1000;
+        clk[4] = r.chance(70) ? r.range(-5, 300) : r.range(-200, 0);
+        clk[5] = r.range(0, 1);
+        clk[6] = r.chance(50) ? r.range(0, 2000) : clk[3] + r.range(-1000, 1000);
+    }
+    if (r.chance(20)) G(int32_t, 0x4621f0) = G(int32_t, 0x464994);   // (the sparkles' frame: this one, or not)
+}
+static void world_setup(Rng& r, FuzzCase& c, int mode = 0) {
+    snap_setup(r, c);
+    G(int32_t, 0x460058) = mode;
+    world_mutate(r);
+}
+static int32_t world_col(Rng& r) { const int32_t w = world_w(); return r.chance(85) ? r.range(0, w > 0 ? w - 1 : 0) : r.chance(50) ? r.range(-2, -1) : w + r.range(0, 2); }
+static int32_t world_row(Rng& r) { const int32_t h = world_h(); return r.chance(85) ? r.range(0, h > 0 ? h - 1 : 0) : r.chance(50) ? r.range(-2, -1) : h + r.range(0, 2); }
+static void make_world(Rng& r, FuzzCase& c) {             // (col, row, a type/value, a number; a stack number)
+    world_setup(r, c);
+    static const uint32_t v[] = {0, 1, 2, 3, 4, 5, 8, 9, 12, 0xffffffff};
+    c.stack[0] = (uint32_t)r.range(0, 9);
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), v[r.range(0, 9)], (uint32_t)r.range(0, 9), c.stack};
+}
+static void make_world_client(Rng& r, FuzzCase& c) {      // no arguments, a network client (mode 1)
+    world_setup(r, c, r.chance(50) ? 1 : 0);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_px(Rng& r, FuzzCase& c) {          // pixel conversions (x or y in pixels; or a cell)
+    world_setup(r, c);
+    const uint32_t a = r.chance(30) ? (uint32_t)world_col(r) : (uint32_t)r.range(-60, 700);
+    c.args = {a, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_seq(Rng& r, FuzzCase& c) {         // ani_seqno_to_frameno (seq, state); stateno_get_offsets (seq, state, &x, &y)
+    world_setup(r, c);
+    const int32_t n = G(int32_t, 0x461b58);
+    c.args = {(uint32_t)(n > 0 ? r.range(0, n - 1) : 0), (uint32_t)r.range(0, 12),
+              r.chance(80) ? (uint32_t)c.buffer(4, "x") : 0u, r.chance(80) ? (uint32_t)c.buffer(4, "y") : 0u, c.stack};
+}
+static void make_world_name(Rng& r, FuzzCase& c) {        // power_type_name (type) and the like: a power-up type
+    world_setup(r, c);
+    const uint32_t t = (uint32_t)r.range(0, 13);
+    c.args = {t, t, r.next(), r.next(), c.stack};
+}
+static void make_world_num(Rng& r, FuzzCase& c) {         // clock_set_limit / clock_set_remaining (seconds)
+    world_setup(r, c);
+    c.args = {(uint32_t)(r.chance(20) ? 1001 : r.range(-3, 600)), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_power_rec(Rng& r, FuzzCase& c) {   // power_mark_taken / power_remove (a record)
+    world_setup(r, c);
+    const int32_t np = G(int32_t, 0x462218);
+    const uint32_t g = G(uint32_t, 0x462214);
+    G(int32_t, 0x45be98) = r.chance(70) ? 0 : 1;            // (power_net_notify: the remove sent or not)
+    c.args = {g + 0x98 * (uint32_t)(np > 0 ? r.range(0, np - 1) : 0), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_flame_rec(Rng& r, FuzzCase& c) {   // flame_remove (a record)
+    world_setup(r, c);
+    const int32_t nf = G(int32_t, 0x462248);
+    const uint32_t g = G(uint32_t, 0x46224c);
+    c.args = {g + 0x98 * (uint32_t)(nf > 0 ? r.range(0, nf - 1) : 0), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_flame_edge(Rng& r, FuzzCase& c) {  // flame_update_draw: flames whose age lands on their life
+    world_setup(r, c);
+    const int32_t ms = G(int32_t, 0x46494c), fm = G(int32_t, 0x464958);
+    const int32_t life_flame = (int32_t)fuzz_original_at(0x412135, 0x0a, 0, 0, 0, "value_get");
+    const int32_t life_brick = (int32_t)fuzz_original_at(0x412135, 0x14, 0, 0, 0, "value_get");
+    uint8_t* flames = (uint8_t*)G(uint32_t, 0x46224c);
+    const int32_t nf = G(int32_t, 0x462248);
+    if (flames && nf > 0 && nf <= 400)
+        for (int k = r.range(1, 6); k > 0; k--) {
+            uint8_t* f = flames + 0x98 * r.range(0, nf - 1);
+            const int32_t type = r.chance(50) ? 9 : r.range(0, 8);
+            *(int32_t*)f = 1;
+            *(int32_t*)(f + 4) = type;
+            *(int16_t*)(f + 0x44) = (int16_t)((type == 9 ? life_brick : life_flame) * ms - fm + r.range(-1, 1));
+        }
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_warp(Rng& r, FuzzCase& c) {        // extra_update_draw: a warp's first update, among bricks
+    world_setup(r, c);
+    const int32_t w = world_w(), h = world_h();
+    int32_t* cells = (int32_t*)G(uint32_t, 0x46222c);
+    uint8_t* extras = (uint8_t*)G(uint32_t, 0x45e0a8);
+    if (extras && cells && w > 1 && h > 1)
+        for (int k = r.range(1, 3); k > 0; k--) {
+            uint8_t* e = extras + 0x98 * r.range(0, 99);
+            const int32_t x = r.chance(70) ? r.range(0, w - 1) : (r.chance(50) ? 0 : w - 1);
+            const int32_t y = r.chance(70) ? r.range(0, h - 1) : (r.chance(50) ? 0 : h - 1);
+            *(int32_t*)e = 1;
+            *(int32_t*)(e + 4) = 1;
+            *(int32_t*)(e + 0x1c) = x;
+            *(int32_t*)(e + 0x20) = y;
+            *(uint16_t*)(e + 0x34) = (uint16_t)(r.chance(50) ? 0 : 1);
+            *(uint8_t*)(e + 0x92) = 0;
+            static const int dx[] = {0, 1, 0, -1, 0}, dy[] = {0, 0, 1, 0, -1};
+            for (int d = 0; d < 5; d++)
+                if (x + dx[d] >= 0 && x + dx[d] < w && y + dy[d] >= 0 && y + dy[d] < h)
+                    cells[(y + dy[d]) * w + x + dx[d]] = r.chance(80) ? 2 : 1;
+        }
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_world_generate(Rng& r, FuzzCase& c) {    // map_generate: the brick density 0..100
+    world_setup(r, c);
+    G(int32_t, 0x4647a0) = r.chance(20) ? (r.chance(50) ? 0 : 100) : r.range(0, 100);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
 }
 
 static const FuzzTarget k_targets[] = {
@@ -6265,6 +6435,67 @@ static const FuzzTarget k_targets[] = {
     {"rand", 0, make_rand}, {"srand", 0, make_rand},
     {"qsort", 200000, make_qsort},
     {"map_cell", 0, make_map_cell},
+    {"power_reveal", 0, make_world},
+    {"power_place", 0, make_world},
+    {"power_at", 0, make_world},
+    {"power_net_take", 0, make_world},
+    {"power_net_set", 0, make_world},
+    {"power_move_hidden", 0, make_world},
+    {"power_scatter_cross", 0, make_world},
+    {"power_draw_icon", 0, make_world},
+    {"flame_add", 0, make_world},
+    {"flame_at", 0, make_world},
+    {"map_walkable", 0, make_world},
+    {"map_draw_tile", 0, make_world},
+    {"map_set_cell_raw", 0, make_world},
+    {"map_set_cell_redraw", 0, make_world},
+    {"map_draw_tile_as", 0, make_world},
+    {"map_set_cell", 0, make_world},
+    {"map_set_cross", 0, make_world},
+    {"map_set_cross_redraw", 0, make_world},
+    {"map_cell@world", 0, make_world},
+    {"power_free", 0, make_world},
+    {"power_clear", 0, make_world},
+    {"power_update_draw", 0, make_world},
+    {"power_init", 0, make_world},
+    {"power_distribute", 0, make_world},
+    {"flame_free", 0, make_world},
+    {"flame_clear", 0, make_world},
+    {"flame_update_draw", 0, make_world},
+    {"flame_init", 0, make_world},
+    {"map_draw_all", 0, make_world},
+    {"map_blit_dirty", 0, make_world},
+    {"map_free", 0, make_world},
+    {"map_init", 0, make_world},
+    {"map_generate", 0, make_world},
+    {"clock_init", 0, make_world},
+    {"clock_reset", 0, make_world},
+    {"clock_start", 0, make_world},
+    {"clock_stop", 0, make_world},
+    {"clock_get_remaining", 0, make_world},
+    {"clock_get_elapsed", 0, make_world},
+    {"effect_anim_update", 0, make_world},
+    {"clock_update_draw", 0, make_world_client},
+    {"clock_expired", 0, make_world_client},
+    {"extra_update_draw", 0, make_world_client},
+    {"map_col_to_px", 0, make_world_px},
+    {"map_row_to_px", 0, make_world_px},
+    {"map_px_offset_x", 0, make_world_px},
+    {"map_px_offset_y", 0, make_world_px},
+    {"map_px_to_col", 0, make_world_px},
+    {"map_px_to_row", 0, make_world_px},
+    {"ani_seqno_to_frameno", 0, make_world_seq},
+    {"ani_seqno_stateno_get_offsets", 0, make_world_seq},
+    {"power_type_name", 0, make_world_name},
+    {"power_is_exclusive", 0, make_world_name},
+    {"power_spawn_random", 0, make_world_name},
+    {"power_drop", 0, make_world_name},
+    {"clock_set_limit", 0, make_world_num},
+    {"clock_set_remaining", 0, make_world_num},
+    {"power_mark_taken", 0, make_world_power_rec},
+    {"power_remove", 0, make_world_power_rec},
+    {"flame_remove", 0, make_world_flame_rec},
+    {"flame_update_draw@edge", 0, make_world_flame_edge}, {"extra_update_draw@warp", 0, make_world_warp}, {"map_generate@density", 0, make_world_generate},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };
