@@ -27,3 +27,11 @@ range 41a454 41a50d
 entry 41a454 sound_volume_to_directsound
 range 41a614 41a729
 entry 41a614 sound_get_volume
+
+# a bomb's per-frame update (stage 2.5b): timers in nominal frames scaled by the frame's milliseconds, the
+# kick / punch flight and the blast, with x87 sums along the way -- whole; its switch on the bomb's motion
+# (+0x2e, 0..3) is a jump table inline in the code
+range 42331c 42459a
+entry 42331c bomb_update
+data 423491 4234a1
+table 423491 4

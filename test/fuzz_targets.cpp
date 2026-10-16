@@ -5801,6 +5801,11 @@ static void snap_setup(Rng& r, FuzzCase& c) {
     G(uint32_t, 0x4617b8) = 0;                              // the sound library not initialised, tunes' sound off
     G(uint32_t, 0x463098) = 0;
     G(uint32_t, 0x45bd5c) = 0;                              // memory.c: no print callback (it prints: an import)
+    G(uint32_t, 0x4617bc) = 0;                              // no sounds (theirs hold the recording's DirectSound buffers),
+    G(uint32_t, 0x45bd70) = 0;                              // no fades, nobody playing, no DirectSound
+    G(int32_t, 0x46179c) = 0;
+    G(uint32_t, 0x4617ac) = 0;
+    G(uint32_t, 0x4617c0) = 0;
     G(uint32_t, 0x4a3c08) = (uint32_t)blit_plain;           // GNW's screen blits: the fuzz's (the snapshot's were DirectDraw's)
     G(uint32_t, 0x49d7fc) = (uint32_t)blit_plain;
 }
@@ -5975,6 +5980,160 @@ static void make_world_generate(Rng& r, FuzzCase& c) {    // map_generate: the b
     world_setup(r, c);
     G(int32_t, 0x4647a0) = r.chance(20) ? (r.chance(50) ? 0 : 100) : r.range(0, 100);
     c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// ---- 2.5b: bombs in a snapshot ---------------------------------------------------------------------------------
+// The world's mutations, then bombs planted in every state / type / motion (owners shared, ids repeated, positions
+// on and off cell centres and off the grid, ages around the fuse), the explode queue's length at its edges, the
+// pending net explodes around their age limit; a made-up player (a compared buffer) for holders. The dud clock is
+// set to "never" unless a generator rolls duds (bomb_place reads the wall clock).
+static uint8_t* g_bomb_player;
+static void bomb_mutate(Rng& r, FuzzCase& c) {
+    g_bomb_player = c.buffer(0x98, "a player");
+    for (int i = 0; i < 0x98; i++) g_bomb_player[i] = (uint8_t)r.next();
+    *(int32_t*)(g_bomb_player + 0x1c) = r.range(0, 639);
+    *(int32_t*)(g_bomb_player + 0x20) = r.range(0, 479);
+    *(int16_t*)(g_bomb_player + 0x2c) = (int16_t)r.range(0, 3);
+    *(int16_t*)(g_bomb_player + 0x3e) = (int16_t)r.range(0, 7);
+    *(int16_t*)(g_bomb_player + 0x50) = (int16_t)r.range(-1, 5);
+    *(uint32_t*)(g_bomb_player + 0x94) = 0;
+    const int32_t w = world_w(), h = world_h();
+    const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+    uint8_t* bombs = (uint8_t*)G(uint32_t, 0x46220c);
+    const int32_t mspf = G(int32_t, 0x46494c) > 0 ? G(int32_t, 0x46494c) : 1;
+    if (bombs && w > 0 && h > 0)
+        for (int k = r.chance(70) ? r.range(1, 10) : 0; k > 0; k--) {
+            uint8_t* b = bombs + 0x98 * r.range(0, 99);
+            *(int32_t*)b = r.chance(80) ? 1 : r.chance(50) ? 2 : r.chance(50) ? 0 : 7;
+            *(int32_t*)(b + 4) = r.range(0, 2);
+            *(int32_t*)(b + 0xc) = r.chance(50) ? 0 : r.range(0, 199);
+            *(uint8_t*)(b + 0x10) = r.chance(80) ? 9 : 4;
+            const int32_t col = world_col(r), row = world_row(r);
+            *(int32_t*)(b + 0x1c) = G(int32_t, 0x464898) + cw / 2 + col * cw + (r.chance(70) ? 0 : r.range(-8, 8));
+            *(int32_t*)(b + 0x20) = G(int32_t, 0x4648a8) + ch - 1 + row * ch + (r.chance(70) ? 0 : r.range(-8, 8));
+            *(int32_t*)(b + 0x14) = r.range(0, 639);
+            *(int32_t*)(b + 0x18) = r.range(0, 479);
+            *(int16_t*)(b + 0x2c) = (int16_t)r.range(0, 3);
+            *(int16_t*)(b + 0x2e) = (int16_t)(r.chance(95) ? r.range(0, 3) : 4);
+            *(uint8_t*)(b + 0x38) = (uint8_t)r.range(0, 4);
+            *(uint8_t*)(b + 0x39) = (uint8_t)r.range(0, 1);
+            *(int16_t*)(b + 0x3e) = (int16_t)r.range(-1, 7);
+            *(int32_t*)(b + 0x40) = G(int32_t, 0x464994) + r.range(-30, 2);
+            *(int16_t*)(b + 0x4a) = (int16_t)(r.range(1, 60) * mspf);
+            *(int16_t*)(b + 0x44) = (int16_t)(*(int16_t*)(b + 0x4a) + r.range(-3, 3) * mspf);
+            *(uint8_t*)(b + 0x4c) = (uint8_t)r.range(1, 10);
+            *(uint32_t*)(b + 0x94) = r.chance(20) ? (uint32_t)g_bomb_player : 0;
+            if (*(uint32_t*)(b + 0x94)) *(uint32_t*)(g_bomb_player + 0x94) = (uint32_t)b;
+        }
+    if (r.chance(30)) G(int32_t, 0x462200) = r.chance(50) ? r.range(0, 3) : r.range(97, 100);
+    uint8_t* pend = (uint8_t*)G(uint32_t, 0x462208);
+    if (pend)
+        for (int k = r.chance(30) ? r.range(1, 4) : 0; k > 0; k--) {
+            int32_t* p = (int32_t*)(pend + 0x18 * r.range(0, 9));
+            p[0] = r.range(0, 2);
+            p[1] = r.chance(50) ? 0 : r.range(0, 199);
+            p[2] = r.range(0, 639);
+            p[3] = r.range(0, 479);
+            p[4] = r.range(0, 4);
+            p[5] = r.chance(80) ? 2 * mspf + r.range(-2, 2) : (r.chance(50) ? 0 : 0x80000000u + r.range(0, 5));
+        }
+    G(uint32_t, 0x464af4) = 0xffffffff;                      // (no duds: bomb_place reads the wall clock)
+}
+static void bomb_setup(Rng& r, FuzzCase& c, int mode = 0) {
+    world_setup(r, c, mode);
+    bomb_mutate(r, c);
+}
+static uint32_t bomb_pick(Rng& r) {                           // a bomb record (any, live or not)
+    return G(uint32_t, 0x46220c) + 0x98 * (uint32_t)r.range(0, 99);
+}
+static uint32_t bomb_px_x(Rng& r) { return (uint32_t)(G(int32_t, 0x464898) + G(int32_t, 0x4648a4) / 2 + world_col(r) * G(int32_t, 0x4648a4) + (r.chance(70) ? 0 : r.range(-8, 8))); }
+static uint32_t bomb_px_y(Rng& r) { return (uint32_t)(G(int32_t, 0x4648a8) + G(int32_t, 0x4648a0) - 1 + world_row(r) * G(int32_t, 0x4648a0) + (r.chance(70) ? 0 : r.range(-8, 8))); }
+static uint32_t bomb_player(Rng& r) { return 0x461bc4 + 0x98 * (uint32_t)r.range(0, 9); }   // the players [10]
+static uint32_t bomb_owner(Rng& r) { return (uint32_t)(r.chance(90) ? r.range(-1, 7) : 0xffff); }
+static void make_bomb(Rng& r, FuzzCase& c) {               // (col, row, a type / value, a number)
+    bomb_setup(r, c);
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), (uint32_t)r.range(0, 3), (uint32_t)r.range(0, 9), c.stack};
+    const uint8_t* b = (const uint8_t*)bomb_pick(r);           // half the time a bomb's own cell (bomb_at's hits)
+    if (r.chance(50) && G(int32_t, 0x4648a4) > 0 && G(int32_t, 0x4648a0) > 0) {
+        c.args.eax = (uint32_t)((*(const int32_t*)(b + 0x1c) - G(int32_t, 0x464898)) / G(int32_t, 0x4648a4));
+        c.args.edx = (uint32_t)((*(const int32_t*)(b + 0x20) - G(int32_t, 0x4648a8)) / G(int32_t, 0x4648a0));
+    }
+}
+static void make_bomb_rec(Rng& r, FuzzCase& c) {           // (a bomb record, a direction)
+    bomb_setup(r, c);
+    c.args = {bomb_pick(r), (uint32_t)(r.chance(95) ? r.range(0, 3) : 4), r.next(), r.next(), c.stack};
+}
+static void make_bomb_owner(Rng& r, FuzzCase& c) {         // (an owner)
+    bomb_setup(r, c);
+    c.args = {bomb_owner(r), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_bomb_id(Rng& r, FuzzCase& c) {            // (an id, x px, y px, a direction / motion)
+    bomb_setup(r, c);
+    const uint32_t id = r.chance(60) ? *(uint32_t*)(bomb_pick(r) + 0xc) : (uint32_t)r.range(0, 199);
+    c.args = {id, bomb_px_x(r), bomb_px_y(r), (uint32_t)r.range(0, 4), c.stack};
+}
+static void make_bomb_place(Rng& r, FuzzCase& c) {         // (col, row, type, colour; owner, range, fuse, delay, id, net)
+    bomb_setup(r, c, r.chance(70) ? 0 : 1);
+    if (r.chance(20)) G(uint32_t, 0x464af4) = 0;             // (a dud may be rolled: the wall clock is read)
+    const bool net = r.chance(40);
+    c.stack[0] = bomb_owner(r);
+    c.stack[1] = (uint32_t)r.range(1, 10);
+    c.stack[2] = (uint32_t)(r.chance(90) ? r.range(1, 120) : r.range(0x400, 0x8000));
+    c.stack[3] = (uint32_t)r.range(0, 60);
+    c.stack[4] = net ? (r.chance(50) ? *(uint32_t*)(bomb_pick(r) + 0xc) : (uint32_t)r.range(0, 199)) : 0;
+    c.stack[5] = net ? 1 : 0;
+    if (net && r.chance(30)) {                                // the first record already has the id
+        uint8_t* b0 = (uint8_t*)G(uint32_t, 0x46220c);
+        if (b0) { *(int32_t*)b0 = r.chance(80) ? 1 : 2; *(uint32_t*)(b0 + 0xc) = c.stack[4]; }
+    }
+    if (net && r.chance(40)) {                               // a pending explode waiting for it
+        uint8_t* pend = (uint8_t*)G(uint32_t, 0x462208);
+        if (pend) { int32_t* p = (int32_t*)(pend + 0x18 * r.range(0, 9)); p[0] = r.range(1, 2); p[1] = (int32_t)c.stack[4]; }
+    }
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), (uint32_t)(r.chance(60) ? 0 : r.range(1, 2)), (uint32_t)r.range(0, 7), c.stack};
+}
+static void make_bomb_player(Rng& r, FuzzCase& c) {        // (a player record; player_grab_bomb: a bomb, a player)
+    bomb_setup(r, c);
+    const uint32_t p = bomb_player(r);
+    *(int16_t*)(p + 0x2c) = (int16_t)(r.chance(95) ? r.range(0, 3) : 4);
+    c.args = {p, p, r.next(), r.next(), c.stack};
+}
+static void make_bomb_grab(Rng& r, FuzzCase& c) {
+    bomb_setup(r, c);
+    c.args = {bomb_pick(r), bomb_player(r), r.next(), r.next(), c.stack};
+}
+static void make_bomb_influence(Rng& r, FuzzCase& c) {     // (col, row, a value)
+    bomb_setup(r, c);
+    const int32_t col = world_col(r), row = world_row(r);
+    int32_t* inf = (int32_t*)G(uint32_t, 0x4621f4);
+    int32_t v = r.chance(30) ? 1000 : r.range(-5, 2000);
+    if (inf && col >= 0 && row >= 0 && col < world_w() && row < world_h() && r.chance(30)) inf[col + row * world_w()] = v + r.range(-1, 1);
+    c.args = {(uint32_t)col, (uint32_t)row, (uint32_t)v, r.next(), c.stack};
+}
+static void make_bomb_pending(Rng& r, FuzzCase& c) {       // the pending table: a record of it, or an id
+    bomb_setup(r, c);
+    const uint32_t pend = G(uint32_t, 0x462208);
+    if (r.chance(10)) G(uint32_t, 0x462208) = 0;
+    c.args = {pend ? pend + 0x18 * (uint32_t)r.range(0, 9) : 0u, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_bomb_pending_id(Rng& r, FuzzCase& c) {    // bombs_pending_find (an id)
+    make_bomb_pending(r, c);
+    const uint32_t pend = G(uint32_t, 0x462208);
+    c.args.eax = r.chance(60) && pend ? *(uint32_t*)(pend + 0x18 * r.range(0, 9) + 4) : (uint32_t)r.range(0, 199);
+}
+static void make_bomb_update(Rng& r, FuzzCase& c) {        // bomb_update (0 early / 1 late), bombs_update_*
+    bomb_setup(r, c);
+    if (r.chance(50)) G(int32_t, 0x462210) = G(int32_t, 0x464994);   // (the once-per-frame part done or not)
+    c.args = {(uint32_t)r.range(0, 1), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_bomb_update_x87(Rng& r, FuzzCase& c) {    // bomb_update itself (NASM): through the x87 shim
+    make_bomb_update(r, c);
+    static const uint32_t pcs[] = {0, 2, 3, 3};
+    c.x87.cw = 0x40 | 0x3f | pcs[r.range(0, 3)] << 8;           // exceptions masked, as the game runs (any precision)
+    c.x87.nst = 0;
+    uint32_t* regs = &c.x87.eax;
+    for (int i = 0; i < 7; i++) regs[i] = r.next();
+    c.x87.eax = c.args.eax;
 }
 
 static const FuzzTarget k_targets[] = {
@@ -6496,6 +6655,42 @@ static const FuzzTarget k_targets[] = {
     {"power_remove", 0, make_world_power_rec},
     {"flame_remove", 0, make_world_flame_rec},
     {"flame_update_draw@edge", 0, make_world_flame_edge}, {"extra_update_draw@warp", 0, make_world_warp}, {"map_generate@density", 0, make_world_generate},
+    {"bomb_at", 0, make_bomb},
+    {"bomb_can_enter_cell", 0, make_bomb},
+    {"bomb_cell_free", 0, make_bomb},
+    {"bombs_alloc", 0, make_bomb},
+    {"bombs_reset", 0, make_bomb},
+    {"bombs_free", 0, make_bomb},
+    {"bombs_schedule_next_dud", 0, make_bomb},
+    {"bombs_init", 0, make_bomb},
+    {"bomb_start_kick", 0, make_bomb_rec},
+    {"bomb_kick", 0, make_bomb_rec},
+    {"bomb_free", 0, make_bomb_rec},
+    {"bomb_start_punch", 0, make_bomb_rec},
+    {"bomb_punch", 0, make_bomb_rec},
+    {"bombs_queue_explode", 0, make_bomb_rec},
+    {"bombs_count_owned", 0, make_bomb_owner},
+    {"bombs_stop_rolling_owned", 0, make_bomb_owner},
+    {"player_detonate_trigger_bomb", 0, make_bomb_owner},
+    {"player_untrigger_bombs", 0, make_bomb_owner},
+    {"bomb_type_name", 0, make_bomb_owner},
+    {"bomb_net_kick", 0, make_bomb_id},
+    {"bomb_net_remove", 0, make_bomb_id},
+    {"bomb_net_punch", 0, make_bomb_id},
+    {"bomb_net_set_pos", 0, make_bomb_id},
+    {"bomb_net_explode", 0, make_bomb_id},
+    {"bomb_place", 0, make_bomb_place},
+    {"player_punch_bomb", 0, make_bomb_player},
+    {"player_grab_bomb", 0, make_bomb_grab},
+    {"bombs_influence_get", 0, make_bomb_influence},
+    {"bombs_influence_set", 0, make_bomb_influence},
+    {"bombs_pending_alloc", 0, make_bomb_pending},
+    {"bombs_pending_free", 0, make_bomb_pending},
+    {"bombs_pending_age", 0, make_bomb_pending},
+    {"bombs_pending_find", 0, make_bomb_pending_id},
+    {"bomb_update", 0, make_bomb_update_x87},
+    {"bombs_update_early", 0, make_bomb_update},
+    {"bombs_update_late", 0, make_bomb_update},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };

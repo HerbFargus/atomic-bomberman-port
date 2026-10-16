@@ -254,6 +254,16 @@ Done:
 |---|---|---|
 | 2.5a world (2026-10-15) | `hook/world_lib.h` (the flame / power-up / extra / sparkle records, the clock, the map geometry, the globals), `hook/rw_map.cpp` (cells, tiles and their redraw, crosses, `map_generate` with its client wait, `map_init`/`map_free`, the pixel helpers, the two ANI sequence helpers), `hook/rw_power.cpp` (power.c: the grid, its per-frame draw, reveal, place / take / remove, random respawns, `power_distribute`), `hook/rw_world_misc.cpp` (flame.c, the clock, `effect_anim_update`, `extra_update_draw`) -- 59 functions, header and files by four subagents | 1k fuzz cases per function in session snapshots, mutated (planted cells, flame / power-up / extra / sparkle records in every state, the clock either side of no limit, network client or alone), plus focused worlds for a flame's age on its life, a warp among bricks and the brick density; planted bugs all caught; all six sessions IDENTICAL; the 53 shadowable ones shadowed with 0 differences |
 
+| 2.5b bombs (2026-10-15) | `hook/bomb_lib.h` (the bomb record, the pending net explodes, the explode queue, the influence grid, the player fields bombs touch, `bomb_update`'s full behaviour as reference), `hook/rw_bomb_place.cpp` (the pending table, init / reset / free, allocation, `bomb_at`, `bomb_place` with its dud roll, the cell tests, the explode queue, net explodes), `hook/rw_bomb_act.cpp` (the per-frame wrappers, kicks, punches, grabs, triggers, net moves, the influence grid); `bomb_update` whole in `hook/gnw_asm.asm` (its x87 arc; an inline jump table) -- 36 functions, header and files by three subagents | 1k fuzz cases per function in mutated snapshots (bombs in every state / type / motion, shared owners and ids, positions on and off cell centres, ages around the fuse, the queue and the pending table at their edges, holders among the real players; `bomb_update` through the x87 shim with the game's masked control word); planted bugs all caught; all six sessions IDENTICAL; the shadowable ones shadowed with 0 differences |
+
+2.5b kept: searches that run off the end leave the last record's address in EAX; `bomb_place` applies a pending
+net explode without freeing it; `bomb_kick` sends the "push" message and `bomb_punch` the "kick" one;
+`bomb_start_punch` clears the bomb's holder but not the player's link back; the influence grid's size is a byte
+count, so its bounds check only fires when the arena has grown fourfold; `player_punch_bomb` plays its sound even
+when nothing was punched and always returns 1; `bomb_place` and `bombs_schedule_next_dud` read the wall clock
+(sessions replay it). Fuzz tooling: snapshots now drop the sound library's sounds, fades and DirectSound (theirs
+belong to the recording process); the bomb worlds use the real player records (0x461bc4).
+
 2.5a kept: `extra_update_draw` returns the last record's address (its loop step loads the pointer before advancing
 it); flame ages are read sign-extended and compared unsigned, a burnt-out brick is drawn once more as state -1, and
 the animation timer loops for ever if the nominal frame time is 0; `map_set_cell` off the grid reads SOLID and so

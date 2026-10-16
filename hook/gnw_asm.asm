@@ -8,6 +8,7 @@ bits 32
 section .text
 global SYM(sound_volume_to_directsound)
 global SYM(sound_get_volume)
+global SYM(bomb_update)
 global SYM(gnw_set_mix_table_color)
 global SYM(gnw_color_set_brightness)
 global SYM(gnw_mouse_info)
@@ -874,17 +875,1336 @@ L_41a71d:
     pop ebx                                  ; 41a727
     ret                                      ; 41a728
 
+SYM(bomb_update):                    ; 42331c bomb_update
+    push ebx                                 ; 42331c
+    push ecx                                 ; 42331d
+    push edx                                 ; 42331e
+    push esi                                 ; 42331f
+    push edi                                 ; 423320
+    push ebp                                 ; 423321
+    mov ebp, esp                             ; 423322
+    sub esp, 0x140                           ; 423324
+    mov dword [ebp - 0x1c], eax              ; 42332a
+    mov eax, dword [0x462210]                ; 42332d
+    cmp eax, dword [0x464994]                ; 423332
+    je L_4233db                              ; 423338
+    mov eax, dword [0x464994]                ; 42333e
+    mov dword [0x462210], eax                ; 423343
+    mov ebx, dword [0x462204]                ; 423348
+    xor edx, edx                             ; 42334e
+    mov eax, dword [0x4621f4]                ; 423350
+    call [X_451940]                          ; 423355 -> memset
+    mov dword [ebp - 0x34], 0                ; 42335a
+L_423361:
+    mov eax, dword [ebp - 0x34]              ; 423361
+    cmp eax, dword [0x462200]                ; 423364
+    jl L_423376                              ; 42336a
+    jmp L_4233d1                             ; 42336c
+L_42336e:
+    mov eax, dword [ebp - 0x34]              ; 42336e
+    inc dword [ebp - 0x34]                   ; 423371
+    jmp L_423361                             ; 423374
+L_423376:
+    mov eax, dword [ebp - 0x34]              ; 423376
+    shl eax, 2                               ; 423379
+    mov edx, dword [0x4621f8]                ; 42337c
+    add eax, edx                             ; 423382
+    mov eax, dword [eax]                     ; 423384
+    mov dword [ebp - 0x28], eax              ; 423386
+    cmp dword [ebp - 0x28], 0                ; 423389
+    je L_4233bb                              ; 42338d
+    mov eax, dword [ebp - 0x28]              ; 42338f
+    cmp dword [eax], 0                       ; 423392
+    je L_4233bb                              ; 423395
+    mov eax, dword [ebp - 0x28]              ; 423397
+    mov dx, word [eax + 0x4a]                ; 42339a
+    mov eax, dword [ebp - 0x28]              ; 42339e
+    mov word [eax + 0x44], dx                ; 4233a1
+    mov eax, dword [ebp - 0x34]              ; 4233a5
+    shl eax, 2                               ; 4233a8
+    mov edx, dword [0x4621fc]                ; 4233ab
+    add eax, edx                             ; 4233b1
+    mov dl, byte [eax]                       ; 4233b3
+    mov eax, dword [ebp - 0x28]              ; 4233b5
+    mov byte [eax + 0x38], dl                ; 4233b8
+L_4233bb:
+    mov eax, dword [ebp - 0x34]              ; 4233bb
+    shl eax, 2                               ; 4233be
+    mov edx, dword [0x4621f8]                ; 4233c1
+    add eax, edx                             ; 4233c7
+    mov dword [eax], 0                       ; 4233c9
+    jmp L_42336e                             ; 4233cf
+L_4233d1:
+    mov dword [0x462200], 0                  ; 4233d1
+L_4233db:
+    mov dword [ebp - 0x34], 0                ; 4233db
+    mov eax, dword [0x46220c]                ; 4233e2
+    mov dword [ebp - 0x28], eax              ; 4233e7
+L_4233ea:
+    cmp dword [ebp - 0x34], 0x64             ; 4233ea
+    jl L_423407                              ; 4233ee
+    jmp L_424591                             ; 4233f0
+L_4233f5:
+    mov eax, dword [ebp - 0x34]              ; 4233f5
+    inc dword [ebp - 0x34]                   ; 4233f8
+    mov eax, dword [ebp - 0x28]              ; 4233fb
+    add dword [ebp - 0x28], 0x98             ; 4233fe
+    jmp L_4233ea                             ; 423405
+L_423407:
+    mov eax, dword [ebp - 0x28]              ; 423407
+    cmp dword [eax], 0                       ; 42340a
+    je L_42458c                              ; 42340d
+    mov eax, dword [ebp - 0x28]              ; 423413
+    cmp dword [eax + 0x94], 0                ; 423416
+    jne L_42342b                             ; 42341d
+    mov dword [ebp - 0x9c], 1                ; 42341f
+    jmp L_423435                             ; 423429
+L_42342b:
+    mov dword [ebp - 0x9c], 0                ; 42342b
+L_423435:
+    mov eax, dword [ebp - 0x9c]              ; 423435
+    cmp eax, dword [ebp - 0x1c]              ; 42343b
+    je L_4233f5                              ; 42343e
+    mov eax, dword [ebp - 0x28]              ; 423440
+    mov eax, dword [eax + 0x1c]              ; 423443
+    mov dword [ebp - 8], eax                 ; 423446
+    mov eax, dword [ebp - 0x28]              ; 423449
+    mov eax, dword [eax + 0x20]              ; 42344c
+    mov dword [ebp - 4], eax                 ; 42344f
+    mov dx, word [0x464958]                  ; 423452
+    mov eax, dword [ebp - 0x28]              ; 423459
+    add word [eax + 0x32], dx                ; 42345c
+L_423460:
+    mov eax, dword [ebp - 0x28]              ; 423460
+    cmp word [eax + 0x32], 0                 ; 423463
+    jle L_423481                             ; 423468
+    mov eax, dword [ebp - 0x28]              ; 42346a
+    inc word [eax + 0x30]                    ; 42346d
+    mov dx, word [0x46494c]                  ; 423471
+    mov eax, dword [ebp - 0x28]              ; 423478
+    sub word [eax + 0x32], dx                ; 42347b
+    jmp L_423460                             ; 42347f
+L_423481:
+    mov eax, dword [ebp - 0x28]              ; 423481
+    cmp byte [eax + 0x10], 9                 ; 423484
+    je L_4234a1                              ; 423488
+    jmp L_423e5a                             ; 42348a
+    db 0x8b, 0xc0                            ; 42348f  mov eax, eax
+L_4234a1:
+    mov eax, dword [ebp - 0x28]              ; 4234a1
+    mov ax, word [eax + 0x2e]                ; 4234a4
+    mov dword [ebp - 0xa0], eax              ; 4234a8
+    cmp word [ebp - 0xa0], 3                 ; 4234ae
+    ja L_423e5a                              ; 4234b6
+    xor eax, eax                             ; 4234bc
+    mov ax, word [ebp - 0xa0]                ; 4234be
+    shl eax, 2                               ; 4234c5
+    jmp dword [cs:eax + T_423491]            ; 4234c8 (the table copied below)
+L_4234cf:
+    mov eax, dword [ebp - 0x28]              ; 4234cf
+    mov eax, dword [eax + 0x70]              ; 4234d2
+    mov dword [ebp - 0xa4], eax              ; 4234d5
+    mov eax, dword [ebp - 0xa4]              ; 4234db
+    imul eax, dword [0x464958]               ; 4234e1
+    xor edx, edx                             ; 4234e8
+    div dword [0x46494c]                     ; 4234ea
+    mov dword [ebp - 0xa4], eax              ; 4234f0
+    mov eax, dword [ebp - 0xa4]              ; 4234f6
+    mov edx, dword [ebp - 0x28]              ; 4234fc
+    add dword [edx + 0x74], eax              ; 4234ff
+L_423502:
+    mov eax, dword [ebp - 0x28]              ; 423502
+    add dword [eax + 0x74], 0x64             ; 423505
+    mov eax, dword [ebp - 0x28]              ; 423509
+    mov eax, dword [eax + 0x2a]              ; 42350c
+    sar eax, 0x10                            ; 42350f
+    shl eax, 2                               ; 423512
+    mov edx, dword [eax + 0x45becc]          ; 423515
+    mov eax, dword [ebp - 0x28]              ; 42351b
+    sub dword [eax + 0x1c], edx              ; 42351e
+    mov eax, dword [ebp - 0x28]              ; 423521
+    mov eax, dword [eax + 0x2a]              ; 423524
+    sar eax, 0x10                            ; 423527
+    shl eax, 2                               ; 42352a
+    mov edx, dword [eax + 0x45bedc]          ; 42352d
+    mov eax, dword [ebp - 0x28]              ; 423533
+    sub dword [eax + 0x20], edx              ; 423536
+L_423539:
+    mov eax, dword [ebp - 0x28]              ; 423539
+    cmp dword [eax + 0x74], 0                ; 42353c
+    jle L_4237bd                             ; 423540
+    mov eax, dword [ebp - 0x28]              ; 423546
+    mov edx, dword [eax + 0x2a]              ; 423549
+    sar edx, 0x10                            ; 42354c
+    shl edx, 2                               ; 42354f
+    mov eax, dword [ebp - 0x28]              ; 423552
+    mov eax, dword [eax + 0x1c]              ; 423555
+    add eax, dword [edx + 0x45becc]          ; 423558
+    mov dword [ebp - 0x30], eax              ; 42355e
+    mov eax, dword [ebp - 0x28]              ; 423561
+    mov edx, dword [eax + 0x2a]              ; 423564
+    sar edx, 0x10                            ; 423567
+    shl edx, 2                               ; 42356a
+    mov eax, dword [ebp - 0x28]              ; 42356d
+    mov eax, dword [eax + 0x20]              ; 423570
+    add eax, dword [edx + 0x45bedc]          ; 423573
+    mov dword [ebp - 0x2c], eax              ; 423579
+    mov eax, dword [ebp - 0x30]              ; 42357c
+    call [X_426599]                          ; 42357f -> map_px_offset_x
+    mov dword [ebp - 0x18], eax              ; 423584
+    mov eax, dword [ebp - 0x2c]              ; 423587
+    call [X_4265eb]                          ; 42358a -> map_px_offset_y
+    mov dword [ebp - 0x14], eax              ; 42358f
+    mov eax, dword [ebp - 0x28]              ; 423592
+    mov eax, dword [eax + 0x2a]              ; 423595
+    sar eax, 0x10                            ; 423598
+    shl eax, 2                               ; 42359b
+    mov edx, dword [ebp - 0x18]              ; 42359e
+    imul edx, dword [eax + 0x45becc]         ; 4235a1
+    mov eax, dword [ebp - 0x28]              ; 4235a8
+    mov eax, dword [eax + 0x2a]              ; 4235ab
+    sar eax, 0x10                            ; 4235ae
+    shl eax, 2                               ; 4235b1
+    mov ebx, dword [ebp - 0x14]              ; 4235b4
+    imul ebx, dword [eax + 0x45bedc]         ; 4235b7
+    mov eax, ebx                             ; 4235be
+    add edx, eax                             ; 4235c0
+    mov dword [ebp - 0x10], edx              ; 4235c2
+    mov eax, dword [ebp - 0x28]              ; 4235c5
+    mov eax, dword [eax + 0x2a]              ; 4235c8
+    sar eax, 0x10                            ; 4235cb
+    shl eax, 2                               ; 4235ce
+    mov edx, dword [ebp - 0x14]              ; 4235d1
+    imul edx, dword [eax + 0x45becc]         ; 4235d4
+    mov eax, dword [ebp - 0x28]              ; 4235db
+    mov eax, dword [eax + 0x2a]              ; 4235de
+    sar eax, 0x10                            ; 4235e1
+    shl eax, 2                               ; 4235e4
+    mov ebx, dword [ebp - 0x18]              ; 4235e7
+    imul ebx, dword [eax + 0x45bedc]         ; 4235ea
+    mov eax, ebx                             ; 4235f1
+    sub edx, eax                             ; 4235f3
+    mov dword [ebp - 0xc], edx               ; 4235f5
+    cmp dword [ebp - 0x18], 0                ; 4235f8
+    jne L_423604                             ; 4235fc
+    cmp dword [ebp - 0x14], 0                ; 4235fe
+    je L_423606                              ; 423602
+L_423604:
+    jmp L_423650                             ; 423604
+L_423606:
+    mov eax, dword [ebp - 0x2c]              ; 423606
+    call [X_4266a3]                          ; 423609 -> map_px_to_row
+    mov edx, eax                             ; 42360e
+    mov eax, dword [ebp - 0x30]              ; 423610
+    call [X_42665c]                          ; 423613 -> map_px_to_col
+    call [X_405654]                          ; 423618 -> extra_at_cell
+    mov dword [ebp - 0xa8], eax              ; 42361d
+    cmp dword [ebp - 0xa8], 0                ; 423623
+    je L_423650                              ; 42362a
+    mov eax, dword [ebp - 0xa8]              ; 42362c
+    cmp dword [eax + 4], 0                   ; 423632
+    jne L_423650                             ; 423636
+    mov eax, dword [ebp - 0xa8]              ; 423638
+    mov dx, word [eax + 0x2c]                ; 42363e
+    mov eax, dword [ebp - 0x28]              ; 423642
+    mov word [eax + 0x2c], dx                ; 423645
+    mov eax, dword [ebp - 0x28]              ; 423649
+    mov byte [eax + 0x39], 0                 ; 42364c
+L_423650:
+    mov eax, dword [ebp - 0x28]              ; 423650
+    mov edx, dword [eax + 0x2a]              ; 423653
+    sar edx, 0x10                            ; 423656
+    shl edx, 2                               ; 423659
+    mov eax, dword [ebp - 0x30]              ; 42365c
+    call [X_42665c]                          ; 42365f -> map_px_to_col
+    mov edx, dword [edx + 0x45becc]          ; 423664
+    add edx, eax                             ; 42366a
+    mov dword [ebp - 0xac], edx              ; 42366c
+    mov eax, dword [ebp - 0x28]              ; 423672
+    mov edx, dword [eax + 0x2a]              ; 423675
+    sar edx, 0x10                            ; 423678
+    shl edx, 2                               ; 42367b
+    mov eax, dword [ebp - 0x2c]              ; 42367e
+    call [X_4266a3]                          ; 423681 -> map_px_to_row
+    mov edx, dword [edx + 0x45bedc]          ; 423686
+    add edx, eax                             ; 42368c
+    mov dword [ebp - 0xb0], edx              ; 42368e
+    mov eax, dword [ebp - 0x2c]              ; 423694
+    call [X_4266a3]                          ; 423697 -> map_px_to_row
+    mov edx, eax                             ; 42369c
+    mov eax, dword [ebp - 0x30]              ; 42369e
+    call [X_42665c]                          ; 4236a1 -> map_px_to_col
+    call [X_42708d]                          ; 4236a6 -> flame_at
+    mov dword [ebp - 0xb4], eax              ; 4236ab
+    cmp dword [ebp - 0xb4], 0                ; 4236b1
+    je L_4236eb                              ; 4236b8
+    mov eax, dword [ebp - 0xb4]              ; 4236ba
+    cmp dword [eax + 4], 9                   ; 4236c0
+    je L_42371e                              ; 4236c4
+    xor edx, edx                             ; 4236c6
+    mov eax, dword [ebp - 0x28]              ; 4236c8
+    call [X_423209]                          ; 4236cb -> bombs_queue_explode
+    xor ecx, ecx                             ; 4236d0
+    mov eax, dword [ebp - 0x28]              ; 4236d2
+    mov ebx, dword [eax + 0x20]              ; 4236d5
+    mov eax, dword [ebp - 0x28]              ; 4236d8
+    mov edx, dword [eax + 0x1c]              ; 4236db
+    mov eax, dword [ebp - 0x28]              ; 4236de
+    mov eax, dword [eax + 0xc]               ; 4236e1
+    call [X_40f10f]                          ; 4236e4 -> net1_send_bomb_update
+    jmp L_42371e                             ; 4236e9
+L_4236eb:
+    mov edx, dword [ebp - 0xb0]              ; 4236eb
+    mov eax, dword [ebp - 0xac]              ; 4236f1
+    call [X_4230a5]                          ; 4236f7 -> bomb_can_enter_cell
+    test eax, eax                            ; 4236fc
+    jne L_423707                             ; 4236fe
+    mov eax, dword [ebp - 0x28]              ; 423700
+    mov byte [eax + 0x39], 1                 ; 423703
+L_423707:
+    mov eax, dword [ebp - 0x28]              ; 423707
+    cmp byte [eax + 0x39], 0                 ; 42370a
+    je L_42379f                              ; 42370e
+    cmp dword [ebp - 0x10], 0                ; 423714
+    jl L_42379f                              ; 423718
+L_42371e:
+    mov eax, dword [ebp - 0x28]              ; 42371e
+    mov byte [eax + 0x39], 0                 ; 423721
+    mov eax, dword [ebp - 0x30]              ; 423725
+    call [X_42665c]                          ; 423728 -> map_px_to_col
+    call [X_426524]                          ; 42372d -> map_col_to_px
+    mov dword [ebp - 0x30], eax              ; 423732
+    mov eax, dword [ebp - 0x2c]              ; 423735
+    call [X_4266a3]                          ; 423738 -> map_px_to_row
+    call [X_42655f]                          ; 42373d -> map_row_to_px
+    mov dword [ebp - 0x2c], eax              ; 423742
+    mov eax, dword [ebp - 0x28]              ; 423745
+    mov dword [eax + 0x74], 0                ; 423748
+    mov eax, dword [ebp - 0x28]              ; 42374f
+    cmp dword [eax + 4], 2                   ; 423752
+    jne L_423782                             ; 423756
+    mov eax, dword [ebp - 0x28]              ; 423758
+    mov dx, word [eax + 0x2c]                ; 42375b
+    add edx, 2                               ; 42375f
+    mov eax, dword [ebp - 0x28]              ; 423762
+    and edx, 3                               ; 423765
+    mov word [eax + 0x2c], dx                ; 423768
+    mov eax, dword [ebp - 0x28]              ; 42376c
+    cmp word [eax + 0x2e], 0                 ; 42376f
+    je L_423780                              ; 423774
+    mov eax, 0x87                            ; 423776
+    call [X_427abb]                          ; 42377b -> tunes_play_throttled
+L_423780:
+    jmp L_42379f                             ; 423780
+L_423782:
+    mov eax, dword [ebp - 0x28]              ; 423782
+    cmp word [eax + 0x2e], 0                 ; 423785
+    je L_423796                              ; 42378a
+    mov eax, 0x82                            ; 42378c
+    call [X_427961]                          ; 423791 -> tunes_play
+L_423796:
+    mov eax, dword [ebp - 0x28]              ; 423796
+    mov word [eax + 0x2e], 0                 ; 423799
+L_42379f:
+    mov eax, dword [ebp - 0x30]              ; 42379f
+    mov edx, dword [ebp - 0x28]              ; 4237a2
+    mov dword [edx + 0x1c], eax              ; 4237a5
+    mov eax, dword [ebp - 0x2c]              ; 4237a8
+    mov edx, dword [ebp - 0x28]              ; 4237ab
+    mov dword [edx + 0x20], eax              ; 4237ae
+    mov eax, dword [ebp - 0x28]              ; 4237b1
+    sub dword [eax + 0x74], 0x64             ; 4237b4
+    jmp L_423539                             ; 4237b8
+L_4237bd:
+    jmp L_423e5a                             ; 4237bd
+L_4237c2:
+    mov eax, dword [ebp - 0x28]              ; 4237c2
+    mov eax, dword [eax + 0x70]              ; 4237c5
+    mov dword [ebp - 0xb8], eax              ; 4237c8
+    mov eax, dword [ebp - 0xb8]              ; 4237ce
+    imul eax, dword [0x464958]               ; 4237d4
+    xor edx, edx                             ; 4237db
+    div dword [0x46494c]                     ; 4237dd
+    mov dword [ebp - 0xb8], eax              ; 4237e3
+    mov eax, dword [ebp - 0xb8]              ; 4237e9
+    mov edx, dword [ebp - 0x28]              ; 4237ef
+    add dword [edx + 0x74], eax              ; 4237f2
+L_4237f5:
+    mov eax, dword [ebp - 0x28]              ; 4237f5
+    cmp dword [eax + 0x74], 0                ; 4237f8
+    jle L_423bb8                             ; 4237fc
+    mov eax, dword [ebp - 0x28]              ; 423802
+    mov edx, dword [eax + 0x2a]              ; 423805
+    sar edx, 0x10                            ; 423808
+    shl edx, 2                               ; 42380b
+    mov eax, dword [ebp - 0x28]              ; 42380e
+    mov eax, dword [eax + 0x1c]              ; 423811
+    add eax, dword [edx + 0x45becc]          ; 423814
+    mov dword [ebp - 0x30], eax              ; 42381a
+    mov eax, dword [ebp - 0x28]              ; 42381d
+    mov edx, dword [eax + 0x2a]              ; 423820
+    sar edx, 0x10                            ; 423823
+    shl edx, 2                               ; 423826
+    mov eax, dword [ebp - 0x28]              ; 423829
+    mov eax, dword [eax + 0x20]              ; 42382c
+    add eax, dword [edx + 0x45bedc]          ; 42382f
+    mov dword [ebp - 0x2c], eax              ; 423835
+    mov eax, dword [ebp - 0x30]              ; 423838
+    call [X_426599]                          ; 42383b -> map_px_offset_x
+    mov dword [ebp - 0x18], eax              ; 423840
+    mov eax, dword [ebp - 0x2c]              ; 423843
+    call [X_4265eb]                          ; 423846 -> map_px_offset_y
+    mov dword [ebp - 0x14], eax              ; 42384b
+    mov eax, dword [ebp - 0x30]              ; 42384e
+    call [X_42665c]                          ; 423851 -> map_px_to_col
+    mov dword [ebp - 0xbc], eax              ; 423856
+    mov eax, dword [ebp - 0x2c]              ; 42385c
+    call [X_4266a3]                          ; 42385f -> map_px_to_row
+    mov dword [ebp - 0xc0], eax              ; 423864
+    mov eax, dword [ebp - 0x28]              ; 42386a
+    mov eax, dword [eax + 0x2a]              ; 42386d
+    sar eax, 0x10                            ; 423870
+    shl eax, 2                               ; 423873
+    mov edx, dword [ebp - 0x18]              ; 423876
+    imul edx, dword [eax + 0x45becc]         ; 423879
+    mov eax, dword [ebp - 0x28]              ; 423880
+    mov eax, dword [eax + 0x2a]              ; 423883
+    sar eax, 0x10                            ; 423886
+    shl eax, 2                               ; 423889
+    mov ebx, dword [ebp - 0x14]              ; 42388c
+    imul ebx, dword [eax + 0x45bedc]         ; 42388f
+    mov eax, ebx                             ; 423896
+    add edx, eax                             ; 423898
+    mov dword [ebp - 0x10], edx              ; 42389a
+    mov eax, dword [ebp - 0x28]              ; 42389d
+    mov eax, dword [eax + 0x2a]              ; 4238a0
+    sar eax, 0x10                            ; 4238a3
+    shl eax, 2                               ; 4238a6
+    mov edx, dword [ebp - 0x14]              ; 4238a9
+    imul edx, dword [eax + 0x45becc]         ; 4238ac
+    mov eax, dword [ebp - 0x28]              ; 4238b3
+    mov eax, dword [eax + 0x2a]              ; 4238b6
+    sar eax, 0x10                            ; 4238b9
+    shl eax, 2                               ; 4238bc
+    mov ebx, dword [ebp - 0x18]              ; 4238bf
+    imul ebx, dword [eax + 0x45bedc]         ; 4238c2
+    mov eax, ebx                             ; 4238c9
+    sub edx, eax                             ; 4238cb
+    mov dword [ebp - 0xc], edx               ; 4238cd
+    cmp dword [ebp - 0x18], 0                ; 4238d0
+    jne L_4238dc                             ; 4238d4
+    cmp dword [ebp - 0x14], 0                ; 4238d6
+    je L_4238e1                              ; 4238da
+L_4238dc:
+    jmp L_423b93                             ; 4238dc
+L_4238e1:
+    mov eax, dword [0x4648ac]                ; 4238e1
+    add eax, 2                               ; 4238e6
+    cmp eax, dword [ebp - 0xbc]              ; 4238e9
+    jg L_423903                              ; 4238ef
+    mov eax, dword [0x4648ac]                ; 4238f1
+    add eax, 3                               ; 4238f6
+    imul eax, dword [0x4648a4]               ; 4238f9
+    sub dword [ebp - 0x30], eax              ; 423900
+L_423903:
+    cmp dword [ebp - 0xbc], -2               ; 423903
+    jg L_42391e                              ; 42390a
+    mov eax, dword [0x4648ac]                ; 42390c
+    add eax, 3                               ; 423911
+    imul eax, dword [0x4648a4]               ; 423914
+    add dword [ebp - 0x30], eax              ; 42391b
+L_42391e:
+    mov eax, dword [0x4648b4]                ; 42391e
+    add eax, 2                               ; 423923
+    cmp eax, dword [ebp - 0xc0]              ; 423926
+    jg L_423940                              ; 42392c
+    mov eax, dword [0x4648b4]                ; 42392e
+    add eax, 3                               ; 423933
+    imul eax, dword [0x4648a0]               ; 423936
+    sub dword [ebp - 0x2c], eax              ; 42393d
+L_423940:
+    cmp dword [ebp - 0xc0], -2               ; 423940
+    jg L_42395b                              ; 423947
+    mov eax, dword [0x4648b4]                ; 423949
+    add eax, 3                               ; 42394e
+    imul eax, dword [0x4648a0]               ; 423951
+    add dword [ebp - 0x2c], eax              ; 423958
+L_42395b:
+    mov eax, dword [ebp - 0x28]              ; 42395b
+    mov eax, dword [eax + 0x1c]              ; 42395e
+    call [X_42665c]                          ; 423961 -> map_px_to_col
+    mov edx, eax                             ; 423966
+    mov eax, dword [ebp - 0x28]              ; 423968
+    cmp edx, dword [eax + 0x14]              ; 42396b
+    je L_423985                              ; 42396e
+    mov eax, dword [ebp - 0x28]              ; 423970
+    mov eax, dword [eax + 0x20]              ; 423973
+    call [X_4266a3]                          ; 423976 -> map_px_to_row
+    mov edx, eax                             ; 42397b
+    mov eax, dword [ebp - 0x28]              ; 42397d
+    cmp edx, dword [eax + 0x18]              ; 423980
+    jne L_423987                             ; 423983
+L_423985:
+    jmp L_42398e                             ; 423985
+L_423987:
+    mov eax, dword [ebp - 0x28]              ; 423987
+    inc word [eax + 0x48]                    ; 42398a
+L_42398e:
+    mov eax, dword [ebp - 0x28]              ; 42398e
+    cmp word [eax + 0x48], 3                 ; 423991
+    jl L_423b93                              ; 423996
+    mov eax, dword [ebp - 0x28]              ; 42399c
+    cmp dword [eax + 4], 2                   ; 42399f
+    jne L_423a4d                             ; 4239a3
+    cmp dword [ebp - 0xbc], 0                ; 4239a9
+    jl L_4239c0                              ; 4239b0
+    mov eax, dword [ebp - 0xbc]              ; 4239b2
+    cmp eax, dword [0x4648ac]                ; 4239b8
+    jl L_4239c2                              ; 4239be
+L_4239c0:
+    jmp L_4239cb                             ; 4239c0
+L_4239c2:
+    cmp dword [ebp - 0xc0], 0                ; 4239c2
+    jge L_4239cd                             ; 4239c9
+L_4239cb:
+    jmp L_4239db                             ; 4239cb
+L_4239cd:
+    mov eax, dword [ebp - 0xc0]              ; 4239cd
+    cmp eax, dword [0x4648b4]                ; 4239d3
+    jl L_4239dd                              ; 4239d9
+L_4239db:
+    jmp L_423a4d                             ; 4239db
+L_4239dd:
+    mov eax, 0x29b                           ; 4239dd
+    call [X_412135]                          ; 4239e2 -> value_get
+    cmp eax, 1                               ; 4239e7
+    jle L_4239fe                             ; 4239ea
+    mov eax, 0x29b                           ; 4239ec
+    call [X_412135]                          ; 4239f1 -> value_get
+    mov dword [ebp - 0xc4], eax              ; 4239f6
+    jmp L_423a08                             ; 4239fc
+L_4239fe:
+    mov dword [ebp - 0xc4], 1                ; 4239fe
+L_423a08:
+    call [X_45190a]                          ; 423a08 -> rand
+    mov edx, eax                             ; 423a0d
+    mov eax, edx                             ; 423a0f
+    sar edx, 0x1f                            ; 423a11
+    idiv dword [ebp - 0xc4]                  ; 423a14
+    test edx, edx                            ; 423a1a
+    jne L_423a4d                             ; 423a1c
+    call [X_45190a]                          ; 423a1e -> rand
+    mov edx, eax                             ; 423a23
+    mov ebx, 2                               ; 423a25
+    mov eax, edx                             ; 423a2a
+    sar edx, 0x1f                            ; 423a2c
+    idiv ebx                                 ; 423a2f
+    add edx, edx                             ; 423a31
+    mov ebx, edx                             ; 423a33
+    mov edx, dword [ebp - 0x28]              ; 423a35
+    mov edx, dword [edx + 0x2a]              ; 423a38
+    sar edx, 0x10                            ; 423a3b
+    add edx, ebx                             ; 423a3e
+    dec edx                                  ; 423a40
+    and edx, 3                               ; 423a41
+    mov ebx, edx                             ; 423a44
+    mov edx, dword [ebp - 0x28]              ; 423a46
+    mov word [edx + 0x2c], bx                ; 423a49
+L_423a4d:
+    mov eax, 0xa0                            ; 423a4d
+    call [X_427961]                          ; 423a52 -> tunes_play
+    mov eax, dword [ebp - 0x28]              ; 423a57
+    mov word [eax + 0x46], 0                 ; 423a5a
+    mov edx, dword [ebp - 0xc0]              ; 423a60
+    mov eax, dword [ebp - 0xbc]              ; 423a66
+    call [X_425fb9]                          ; 423a6c -> map_cell
+    test eax, eax                            ; 423a71
+    jne L_423b93                             ; 423a73
+    mov edx, dword [ebp - 0xc0]              ; 423a79
+    mov eax, dword [ebp - 0xbc]              ; 423a7f
+    call [X_422e48]                          ; 423a85 -> bomb_at
+    mov dword [ebp - 0xc8], eax              ; 423a8a
+    cmp dword [ebp - 0xc8], 0                ; 423a90
+    jne L_423b93                             ; 423a97
+    mov edx, dword [ebp - 0xc0]              ; 423a9d
+    mov eax, dword [ebp - 0xbc]              ; 423aa3
+    call [X_42542d]                          ; 423aa9 -> power_at
+    mov dword [ebp - 0xc8], eax              ; 423aae
+    cmp dword [ebp - 0xc8], 0                ; 423ab4
+    jne L_423b93                             ; 423abb
+    mov edx, dword [ebp - 0xc0]              ; 423ac1
+    mov eax, dword [ebp - 0xbc]              ; 423ac7
+    call [X_421cb5]                          ; 423acd -> you_player_at_cell
+    mov dword [ebp - 0xc8], eax              ; 423ad2
+    cmp dword [ebp - 0xc8], 0                ; 423ad8
+    je L_423af1                              ; 423adf
+    mov eax, dword [ebp - 0xc8]              ; 423ae1
+    call [X_421f7e]                          ; 423ae7 -> you_bomb_on_head
+    jmp L_423b93                             ; 423aec
+L_423af1:
+    mov edx, dword [ebp - 0xc0]              ; 423af1
+    mov eax, dword [ebp - 0xbc]              ; 423af7
+    call [X_405654]                          ; 423afd -> extra_at_cell
+    mov dword [ebp - 0xcc], eax              ; 423b02
+    cmp dword [ebp - 0xcc], 0                ; 423b08
+    je L_423b28                              ; 423b0f
+    mov eax, 0x4443cc                        ; 423b11
+    test eax, eax                            ; 423b16
+    je L_423b26                              ; 423b18
+    mov eax, dword [ebp - 0xcc]              ; 423b1a
+    cmp dword [eax + 4], 1                   ; 423b20
+    jne L_423b28                             ; 423b24
+L_423b26:
+    jmp L_423b93                             ; 423b26
+L_423b28:
+    mov eax, dword [ebp - 0x28]              ; 423b28
+    mov dword [eax + 0x74], 0                ; 423b2b
+    mov eax, dword [ebp - 0x28]              ; 423b32
+    mov word [eax + 0x2e], 0                 ; 423b35
+    mov eax, dword [ebp - 0x30]              ; 423b3b
+    mov edx, dword [ebp - 0x28]              ; 423b3e
+    mov dword [edx + 0x1c], eax              ; 423b41
+    mov eax, dword [ebp - 0x2c]              ; 423b44
+    mov edx, dword [ebp - 0x28]              ; 423b47
+    mov dword [edx + 0x20], eax              ; 423b4a
+    mov eax, dword [ebp - 0x28]              ; 423b4d
+    mov eax, dword [eax + 0x20]              ; 423b50
+    call [X_4266a3]                          ; 423b53 -> map_px_to_row
+    mov edx, eax                             ; 423b58
+    mov eax, dword [ebp - 0x28]              ; 423b5a
+    mov eax, dword [eax + 0x1c]              ; 423b5d
+    call [X_42665c]                          ; 423b60 -> map_px_to_col
+    call [X_42708d]                          ; 423b65 -> flame_at
+    test eax, eax                            ; 423b6a
+    je L_423b91                              ; 423b6c
+    xor edx, edx                             ; 423b6e
+    mov eax, dword [ebp - 0x28]              ; 423b70
+    call [X_423209]                          ; 423b73 -> bombs_queue_explode
+    xor ecx, ecx                             ; 423b78
+    mov eax, dword [ebp - 0x28]              ; 423b7a
+    mov ebx, dword [eax + 0x20]              ; 423b7d
+    mov eax, dword [ebp - 0x28]              ; 423b80
+    mov edx, dword [eax + 0x1c]              ; 423b83
+    mov eax, dword [ebp - 0x28]              ; 423b86
+    mov eax, dword [eax + 0xc]               ; 423b89
+    call [X_40f10f]                          ; 423b8c -> net1_send_bomb_update
+L_423b91:
+    jmp L_423bb3                             ; 423b91
+L_423b93:
+    mov eax, dword [ebp - 0x30]              ; 423b93
+    mov edx, dword [ebp - 0x28]              ; 423b96
+    mov dword [edx + 0x1c], eax              ; 423b99
+    mov eax, dword [ebp - 0x2c]              ; 423b9c
+    mov edx, dword [ebp - 0x28]              ; 423b9f
+    mov dword [edx + 0x20], eax              ; 423ba2
+    mov eax, dword [ebp - 0x28]              ; 423ba5
+    sub dword [eax + 0x74], 0x64             ; 423ba8
+    mov eax, dword [ebp - 0x28]              ; 423bac
+    inc word [eax + 0x46]                    ; 423baf
+L_423bb3:
+    jmp L_4237f5                             ; 423bb3
+L_423bb8:
+    jmp L_423e5a                             ; 423bb8
+L_423bbd:
+    mov eax, dword [ebp - 0x28]              ; 423bbd
+    cmp dword [eax + 0x94], 0                ; 423bc0
+    je L_423d15                              ; 423bc7
+    mov eax, dword [ebp - 0x28]              ; 423bcd
+    mov eax, dword [eax + 0x94]              ; 423bd0
+    mov dword [ebp - 0xd0], eax              ; 423bd6
+    mov eax, dword [ebp - 0xd0]              ; 423bdc
+    mov word [eax + 0x30], 0                 ; 423be2
+    mov eax, dword [ebp - 0xd0]              ; 423be8
+    cmp word [eax + 0x4e], 4                 ; 423bee
+    jne L_423cc4                             ; 423bf3
+    mov eax, dword [ebp - 0xd0]              ; 423bf9
+    mov eax, dword [eax + 0x4e]              ; 423bff
+    sar eax, 0x10                            ; 423c02
+    dec eax                                  ; 423c05
+    mov dword [ebp - 0xd4], eax              ; 423c06
+    cmp dword [ebp - 0xd4], 0                ; 423c0c
+    jge L_423c1f                             ; 423c13
+    mov dword [ebp - 0xd4], 0                ; 423c15
+L_423c1f:
+    cmp dword [ebp - 0xd4], 3                ; 423c1f
+    jle L_423c32                             ; 423c26
+    mov dword [ebp - 0xd4], 3                ; 423c28
+L_423c32:
+    mov eax, dword [ebp - 0xd0]              ; 423c32
+    mov eax, dword [eax + 0x2a]              ; 423c38
+    sar eax, 0x10                            ; 423c3b
+    shl eax, 2                               ; 423c3e
+    imul edx, dword [eax + 0x45becc], 0xa    ; 423c41
+    mov eax, dword [ebp - 0xd0]              ; 423c48
+    mov ebx, dword [eax + 0x1c]              ; 423c4e
+    add ebx, edx                             ; 423c51
+    mov eax, dword [ebp - 0xd0]              ; 423c53
+    mov edx, dword [eax + 0x2a]              ; 423c59
+    sar edx, 0x10                            ; 423c5c
+    shl edx, 2                               ; 423c5f
+    mov eax, dword [ebp - 0xd4]              ; 423c62
+    add eax, eax                             ; 423c68
+    add eax, 0x1f4                           ; 423c6a
+    call [X_412135]                          ; 423c6f -> value_get
+    mov edx, dword [edx + 0x45becc]          ; 423c74
+    imul edx, eax                            ; 423c7a
+    mov eax, dword [ebp - 0x28]              ; 423c7d
+    add ebx, edx                             ; 423c80
+    mov dword [eax + 0x1c], ebx              ; 423c82
+    mov eax, dword [ebp - 0xd0]              ; 423c85
+    mov eax, dword [eax + 0x2a]              ; 423c8b
+    sar eax, 0x10                            ; 423c8e
+    shl eax, 2                               ; 423c91
+    imul edx, dword [eax + 0x45bedc], 0xa    ; 423c94
+    mov eax, dword [ebp - 0xd0]              ; 423c9b
+    mov ebx, dword [eax + 0x20]              ; 423ca1
+    add ebx, edx                             ; 423ca4
+    mov eax, dword [ebp - 0xd4]              ; 423ca6
+    add eax, eax                             ; 423cac
+    add eax, 0x1f5                           ; 423cae
+    call [X_412135]                          ; 423cb3 -> value_get
+    mov edx, eax                             ; 423cb8
+    mov eax, dword [ebp - 0x28]              ; 423cba
+    sub ebx, edx                             ; 423cbd
+    mov dword [eax + 0x20], ebx              ; 423cbf
+    jmp L_423d13                             ; 423cc2
+L_423cc4:
+    mov eax, dword [ebp - 0xd0]              ; 423cc4
+    mov eax, dword [eax + 0x2a]              ; 423cca
+    sar eax, 0x10                            ; 423ccd
+    shl eax, 2                               ; 423cd0
+    imul edx, dword [eax + 0x45becc], 0xa    ; 423cd3
+    mov eax, dword [ebp - 0xd0]              ; 423cda
+    mov eax, dword [eax + 0x1c]              ; 423ce0
+    add eax, edx                             ; 423ce3
+    mov edx, dword [ebp - 0x28]              ; 423ce5
+    mov dword [edx + 0x1c], eax              ; 423ce8
+    mov eax, dword [ebp - 0xd0]              ; 423ceb
+    mov eax, dword [eax + 0x2a]              ; 423cf1
+    sar eax, 0x10                            ; 423cf4
+    shl eax, 2                               ; 423cf7
+    imul edx, dword [eax + 0x45bedc], 0xa    ; 423cfa
+    mov eax, dword [ebp - 0xd0]              ; 423d01
+    add edx, dword [eax + 0x20]              ; 423d07
+    mov eax, dword [ebp - 0x28]              ; 423d0a
+    sub edx, 0x28                            ; 423d0d
+    mov dword [eax + 0x20], edx              ; 423d10
+L_423d13:
+    jmp L_423d48                             ; 423d13
+L_423d15:
+    mov eax, dword [ebp - 0x30]              ; 423d15
+    call [X_42665c]                          ; 423d18 -> map_px_to_col
+    call [X_426524]                          ; 423d1d -> map_col_to_px
+    mov dword [ebp - 0x30], eax              ; 423d22
+    mov eax, dword [ebp - 0x2c]              ; 423d25
+    call [X_4266a3]                          ; 423d28 -> map_px_to_row
+    call [X_42655f]                          ; 423d2d -> map_row_to_px
+    mov dword [ebp - 0x2c], eax              ; 423d32
+    mov eax, dword [ebp - 0x28]              ; 423d35
+    mov dword [eax + 0x74], 0                ; 423d38
+    mov eax, dword [ebp - 0x28]              ; 423d3f
+    mov word [eax + 0x2e], 0                 ; 423d42
+L_423d48:
+    jmp L_423e5a                             ; 423d48
+L_423d4d:
+    mov eax, dword [ebp - 0x28]              ; 423d4d
+    mov eax, dword [eax + 0x20]              ; 423d50
+    call [X_4266a3]                          ; 423d53 -> map_px_to_row
+    mov edx, eax                             ; 423d58
+    mov eax, dword [ebp - 0x28]              ; 423d5a
+    mov eax, dword [eax + 0x1c]              ; 423d5d
+    call [X_42665c]                          ; 423d60 -> map_px_to_col
+    call [X_405654]                          ; 423d65 -> extra_at_cell
+    mov dword [ebp - 0xd8], eax              ; 423d6a
+    cmp dword [ebp - 0xd8], 0                ; 423d70
+    je L_423e5a                              ; 423d77
+    mov eax, dword [ebp - 0xd8]              ; 423d7d
+    cmp dword [eax + 4], 2                   ; 423d83
+    jne L_423e5a                             ; 423d87
+    mov eax, dword [ebp - 0xd8]              ; 423d8d
+    mov dx, word [eax + 0x2c]                ; 423d93
+    mov eax, dword [ebp - 0x28]              ; 423d97
+    mov word [eax + 0x2c], dx                ; 423d9a
+    mov eax, dword [0x464930]                ; 423d9e
+    add eax, 0xbe                            ; 423da3
+    call [X_412135]                          ; 423da8 -> value_get
+    imul eax, dword [0x464958]               ; 423dad
+    xor edx, edx                             ; 423db4
+    div dword [0x46494c]                     ; 423db6
+    mov edx, eax                             ; 423dbc
+    mov eax, dword [ebp - 0x28]              ; 423dbe
+    add dword [eax + 0x74], edx              ; 423dc1
+    mov dword [ebp - 0xdc], 0                ; 423dc4
+L_423dce:
+    cmp dword [ebp - 0xdc], 2                ; 423dce
+    jl L_423dea                              ; 423dd5
+    jmp L_423e55                             ; 423dd7
+L_423ddc:
+    mov eax, dword [ebp - 0xdc]              ; 423ddc
+    inc dword [ebp - 0xdc]                   ; 423de2
+    jmp L_423dce                             ; 423de8
+L_423dea:
+    mov eax, dword [ebp - 0x28]              ; 423dea
+    test byte [eax + 0x2c], 1                ; 423ded
+    je L_423e24                              ; 423df1
+    mov eax, dword [ebp - 0x28]              ; 423df3
+    mov eax, dword [eax + 0x20]              ; 423df6
+    call [X_4265eb]                          ; 423df9 -> map_px_offset_y
+    mov dword [ebp - 0xe0], eax              ; 423dfe
+    cmp dword [ebp - 0xe0], 0                ; 423e04
+    jge L_423e13                             ; 423e0b
+    mov eax, dword [ebp - 0x28]              ; 423e0d
+    inc dword [eax + 0x20]                   ; 423e10
+L_423e13:
+    cmp dword [ebp - 0xe0], 0                ; 423e13
+    jle L_423e22                             ; 423e1a
+    mov eax, dword [ebp - 0x28]              ; 423e1c
+    dec dword [eax + 0x20]                   ; 423e1f
+L_423e22:
+    jmp L_423e53                             ; 423e22
+L_423e24:
+    mov eax, dword [ebp - 0x28]              ; 423e24
+    mov eax, dword [eax + 0x1c]              ; 423e27
+    call [X_426599]                          ; 423e2a -> map_px_offset_x
+    mov dword [ebp - 0xe0], eax              ; 423e2f
+    cmp dword [ebp - 0xe0], 0                ; 423e35
+    jge L_423e44                             ; 423e3c
+    mov eax, dword [ebp - 0x28]              ; 423e3e
+    inc dword [eax + 0x1c]                   ; 423e41
+L_423e44:
+    cmp dword [ebp - 0xe0], 0                ; 423e44
+    jle L_423e53                             ; 423e4b
+    mov eax, dword [ebp - 0x28]              ; 423e4d
+    dec dword [eax + 0x1c]                   ; 423e50
+L_423e53:
+    jmp L_423ddc                             ; 423e53
+L_423e55:
+    jmp L_423502                             ; 423e55
+L_423e5a:
+    mov eax, dword [ebp - 0x28]              ; 423e5a
+    mov eax, dword [eax + 4]                 ; 423e5d
+    call [X_422b0f]                          ; 423e60 -> bomb_type_name
+    push eax                                 ; 423e65
+    mov eax, 0x45a2b6                        ; 423e66
+    push eax                                 ; 423e6b
+    lea eax, [ebp - 0x98]                    ; 423e6c
+    push eax                                 ; 423e72
+    call [X_4518d0]                          ; 423e73 -> sprintf
+    add esp, 0xc                             ; 423e78
+    mov eax, dword [ebp - 0x28]              ; 423e7b
+    cmp dword [eax + 4], 0                   ; 423e7e
+    jne L_423ec7                             ; 423e82
+    mov eax, dword [ebp - 0x28]              ; 423e84
+    cmp dword [eax], 2                       ; 423e87
+    jne L_423ec7                             ; 423e8a
+    mov eax, dword [ebp - 0x28]              ; 423e8c
+    xor edx, edx                             ; 423e8f
+    mov dx, word [eax + 0x30]                ; 423e91
+    mov eax, 0x143                           ; 423e95
+    call [X_412135]                          ; 423e9a -> value_get
+    cmp edx, eax                             ; 423e9f
+    jle L_423eb7                             ; 423ea1
+    mov eax, dword [ebp - 0x28]              ; 423ea3
+    mov dword [eax], 1                       ; 423ea6
+    mov eax, dword [ebp - 0x28]              ; 423eac
+    mov word [eax + 0x30], 0                 ; 423eaf
+    jmp L_423ec7                             ; 423eb5
+L_423eb7:
+    mov edx, 0x45a2c4                        ; 423eb7
+    lea eax, [ebp - 0x98]                    ; 423ebc
+    call [X_451d78]                          ; 423ec2 -> strcat
+L_423ec7:
+    lea eax, [ebp - 0x98]                    ; 423ec7
+    call [X_41d957]                          ; 423ecd -> ani_find_sequence
+    mov dword [ebp - 0x24], eax              ; 423ed2
+    mov eax, dword [ebp - 0x28]              ; 423ed5
+    xor edx, edx                             ; 423ed8
+    mov dx, word [eax + 0x30]                ; 423eda
+    mov eax, dword [ebp - 0x24]              ; 423ede
+    call [X_41daa7]                          ; 423ee1 -> ani_seqno_to_frameno
+    mov dword [ebp - 0x20], eax              ; 423ee6
+    call [X_421969]                          ; 423ee9 -> you_get_alive_count
+    cmp eax, 1                               ; 423eee
+    jle L_42428c                             ; 423ef1
+    mov eax, dword [ebp - 0x28]              ; 423ef7
+    cmp dword [eax], 2                       ; 423efa
+    je L_423f35                              ; 423efd
+    mov eax, dword [ebp - 0x28]              ; 423eff
+    cmp word [eax + 0x2e], 2                 ; 423f02
+    je L_423f13                              ; 423f07
+    mov eax, dword [ebp - 0x28]              ; 423f09
+    cmp word [eax + 0x2e], 3                 ; 423f0c
+    jne L_423f15                             ; 423f11
+L_423f13:
+    jmp L_423f35                             ; 423f13
+L_423f15:
+    mov eax, dword [ebp - 0x28]              ; 423f15
+    cmp dword [eax + 4], 1                   ; 423f18
+    je L_423f35                              ; 423f1c
+    mov eax, dword [ebp - 0x28]              ; 423f1e
+    cmp byte [eax + 0x10], 9                 ; 423f21
+    jne L_423f35                             ; 423f25
+    mov dx, word [0x464958]                  ; 423f27
+    mov eax, dword [ebp - 0x28]              ; 423f2e
+    add word [eax + 0x44], dx                ; 423f31
+L_423f35:
+    mov eax, dword [ebp - 0x28]              ; 423f35
+    mov dx, word [eax + 0x44]                ; 423f38
+    mov eax, dword [ebp - 0x28]              ; 423f3c
+    cmp dx, word [eax + 0x4a]                ; 423f3f
+    jl L_42428c                              ; 423f43
+    mov eax, dword [ebp - 0x28]              ; 423f49
+    mov dword [eax], 0                       ; 423f4c
+    mov eax, dword [ebp - 0x28]              ; 423f52
+    cmp byte [eax + 0x10], 9                 ; 423f55
+    jne L_423f74                             ; 423f59
+    xor ecx, ecx                             ; 423f5b
+    mov eax, dword [ebp - 0x28]              ; 423f5d
+    mov ebx, dword [eax + 0x20]              ; 423f60
+    mov eax, dword [ebp - 0x28]              ; 423f63
+    mov edx, dword [eax + 0x1c]              ; 423f66
+    mov eax, dword [ebp - 0x28]              ; 423f69
+    mov eax, dword [eax + 0xc]               ; 423f6c
+    call [X_40f10f]                          ; 423f6f -> net1_send_bomb_update
+L_423f74:
+    mov eax, 0xc8                            ; 423f74
+    call [X_427961]                          ; 423f79 -> tunes_play
+    mov dword [ebp - 0xe4], 0                ; 423f7e
+L_423f88:
+    cmp dword [ebp - 0xe4], 4                ; 423f88
+    jl L_423fa4                              ; 423f8f
+    jmp L_42428c                             ; 423f91
+L_423f96:
+    mov eax, dword [ebp - 0xe4]              ; 423f96
+    inc dword [ebp - 0xe4]                   ; 423f9c
+    jmp L_423f88                             ; 423fa2
+L_423fa4:
+    mov eax, dword [ebp - 0x28]              ; 423fa4
+    cmp byte [eax + 0x38], 0                 ; 423fa7
+    je L_423fc3                              ; 423fab
+    mov eax, dword [ebp - 0x28]              ; 423fad
+    mov al, byte [eax + 0x38]                ; 423fb0
+    and eax, 0xff                            ; 423fb3
+    mov edx, dword [ebp - 0xe4]              ; 423fb8
+    inc edx                                  ; 423fbe
+    cmp edx, eax                             ; 423fbf
+    je L_423f96                              ; 423fc1
+L_423fc3:
+    mov eax, dword [ebp - 0x28]              ; 423fc3
+    mov eax, dword [eax + 0x1c]              ; 423fc6
+    call [X_42665c]                          ; 423fc9 -> map_px_to_col
+    mov dword [ebp - 0xe8], eax              ; 423fce
+    mov eax, dword [ebp - 0x28]              ; 423fd4
+    mov eax, dword [eax + 0x20]              ; 423fd7
+    call [X_4266a3]                          ; 423fda -> map_px_to_row
+    mov dword [ebp - 0xec], eax              ; 423fdf
+    mov eax, dword [ebp - 0x28]              ; 423fe5
+    mov eax, dword [eax + 0x3c]              ; 423fe8
+    sar eax, 0x10                            ; 423feb
+    push eax                                 ; 423fee
+    mov eax, dword [ebp - 0x28]              ; 423fef
+    xor ecx, ecx                             ; 423ff2
+    mov cl, byte [eax + 0x3c]                ; 423ff4
+    mov ebx, 8                               ; 423ff7
+    mov edx, dword [ebp - 0xec]              ; 423ffc
+    mov eax, dword [ebp - 0xe8]              ; 424002
+    call [X_426fcc]                          ; 424008 -> flame_add
+    mov edx, dword [ebp - 0xec]              ; 42400d
+    mov eax, dword [ebp - 0xe8]              ; 424013
+    call [X_42542d]                          ; 424019 -> power_at
+    mov dword [ebp - 0xf0], eax              ; 42401e
+    cmp dword [ebp - 0xf0], 0                ; 424024
+    je L_42406f                              ; 42402b
+    mov eax, dword [ebp - 0xf0]              ; 42402d
+    cmp dword [eax], 2                       ; 424033
+    jne L_42406f                             ; 424036
+    mov eax, dword [ebp - 0xf0]              ; 424038
+    mov eax, dword [eax + 4]                 ; 42403e
+    mov dword [ebp - 0xf4], eax              ; 424041
+    mov eax, dword [ebp - 0xf0]              ; 424047
+    call [X_4254f3]                          ; 42404d -> power_remove
+    cmp dword [ebp - 0xf4], 2                ; 424052
+    jne L_42406f                             ; 424059
+    cmp dword [0x464990], 0                  ; 42405b
+    jne L_42406f                             ; 424062
+    mov eax, dword [ebp - 0xf4]              ; 424064
+    call [X_4255b2]                          ; 42406a -> power_spawn_random
+L_42406f:
+    mov dword [ebp - 0xf8], 0                ; 42406f
+L_424079:
+    mov eax, dword [ebp - 0x28]              ; 424079
+    mov al, byte [eax + 0x4c]                ; 42407c
+    and eax, 0xff                            ; 42407f
+    cmp eax, dword [ebp - 0xf8]              ; 424084
+    jg L_42409f                              ; 42408a
+    jmp L_424287                             ; 42408c
+L_424091:
+    mov eax, dword [ebp - 0xf8]              ; 424091
+    inc dword [ebp - 0xf8]                   ; 424097
+    jmp L_424079                             ; 42409d
+L_42409f:
+    mov eax, dword [ebp - 0xe4]              ; 42409f
+    shl eax, 2                               ; 4240a5
+    mov eax, dword [eax + 0x45becc]          ; 4240a8
+    add dword [ebp - 0xe8], eax              ; 4240ae
+    mov eax, dword [ebp - 0xe4]              ; 4240b4
+    shl eax, 2                               ; 4240ba
+    mov eax, dword [eax + 0x45bedc]          ; 4240bd
+    add dword [ebp - 0xec], eax              ; 4240c3
+    mov edx, dword [ebp - 0xec]              ; 4240c9
+    mov eax, dword [ebp - 0xe8]              ; 4240cf
+    call [X_422e48]                          ; 4240d5 -> bomb_at
+    mov dword [ebp - 0xfc], eax              ; 4240da
+    cmp dword [ebp - 0xfc], 0                ; 4240e0
+    je L_424148                              ; 4240e7
+    mov eax, dword [ebp - 0x28]              ; 4240e9
+    mov dx, word [eax + 0x3e]                ; 4240ec
+    mov eax, dword [ebp - 0xfc]              ; 4240f0
+    mov word [eax + 0x3e], dx                ; 4240f6
+    mov eax, dword [ebp - 0xe4]              ; 4240fa
+    add eax, 2                               ; 424100
+    and eax, 3                               ; 424103
+    lea edx, [eax + 1]                       ; 424106
+    mov eax, dword [ebp - 0xfc]              ; 424109
+    call [X_423209]                          ; 42410f -> bombs_queue_explode
+    mov eax, dword [ebp - 0xe4]              ; 424114
+    add eax, 2                               ; 42411a
+    and eax, 3                               ; 42411d
+    lea ecx, [eax + 1]                       ; 424120
+    mov eax, dword [ebp - 0xfc]              ; 424123
+    mov ebx, dword [eax + 0x20]              ; 424129
+    mov eax, dword [ebp - 0xfc]              ; 42412c
+    mov edx, dword [eax + 0x1c]              ; 424132
+    mov eax, dword [ebp - 0xfc]              ; 424135
+    mov eax, dword [eax + 0xc]               ; 42413b
+    call [X_40f10f]                          ; 42413e -> net1_send_bomb_update
+    jmp L_424287                             ; 424143
+L_424148:
+    mov edx, dword [ebp - 0xec]              ; 424148
+    mov eax, dword [ebp - 0xe8]              ; 42414e
+    call [X_42542d]                          ; 424154 -> power_at
+    mov dword [ebp - 0xfc], eax              ; 424159
+    cmp dword [ebp - 0xfc], 0                ; 42415f
+    je L_4241af                              ; 424166
+    mov eax, dword [ebp - 0xfc]              ; 424168
+    cmp dword [eax], 2                       ; 42416e
+    jne L_4241af                             ; 424171
+    mov eax, dword [ebp - 0xfc]              ; 424173
+    mov eax, dword [eax + 4]                 ; 424179
+    mov dword [ebp - 0x100], eax             ; 42417c
+    mov eax, dword [ebp - 0xfc]              ; 424182
+    call [X_4254f3]                          ; 424188 -> power_remove
+    cmp dword [ebp - 0x100], 2               ; 42418d
+    jne L_4241aa                             ; 424194
+    cmp dword [0x464990], 0                  ; 424196
+    jne L_4241aa                             ; 42419d
+    mov eax, dword [ebp - 0x100]             ; 42419f
+    call [X_4255b2]                          ; 4241a5 -> power_spawn_random
+L_4241aa:
+    jmp L_424287                             ; 4241aa
+L_4241af:
+    mov edx, dword [ebp - 0xec]              ; 4241af
+    mov eax, dword [ebp - 0xe8]              ; 4241b5
+    call [X_425fb9]                          ; 4241bb -> map_cell
+    mov dword [ebp - 0x104], eax             ; 4241c0
+    cmp dword [ebp - 0x104], 1               ; 4241c6
+    je L_424287                              ; 4241cd
+    cmp dword [ebp - 0x104], 2               ; 4241d3
+    jne L_424228                             ; 4241da
+    push -1                                  ; 4241dc
+    mov eax, dword [ebp - 0x28]              ; 4241de
+    xor ecx, ecx                             ; 4241e1
+    mov cl, byte [eax + 0x3c]                ; 4241e3
+    mov ebx, 9                               ; 4241e6
+    mov edx, dword [ebp - 0xec]              ; 4241eb
+    mov eax, dword [ebp - 0xe8]              ; 4241f1
+    call [X_426fcc]                          ; 4241f7 -> flame_add
+    inc dword [0x4642b8]                     ; 4241fc
+    xor ebx, ebx                             ; 424202
+    mov edx, dword [ebp - 0xec]              ; 424204
+    mov eax, dword [ebp - 0xe8]              ; 42420a
+    call [X_425efc]                          ; 424210 -> map_draw_tile_as
+    mov edx, dword [ebp - 0xec]              ; 424215
+    mov eax, dword [ebp - 0xe8]              ; 42421b
+    call [X_425107]                          ; 424221 -> power_reveal
+    jmp L_424287                             ; 424226
+L_424228:
+    mov eax, dword [ebp - 0x28]              ; 424228
+    mov al, byte [eax + 0x4c]                ; 42422b
+    and eax, 0xff                            ; 42422e
+    dec eax                                  ; 424233
+    cmp eax, dword [ebp - 0xf8]              ; 424234
+    jne L_42424a                             ; 42423a
+    mov eax, dword [ebp - 0xe4]              ; 42423c
+    mov dword [ebp - 0x108], eax             ; 424242
+    jmp L_424259                             ; 424248
+L_42424a:
+    mov eax, dword [ebp - 0xe4]              ; 42424a
+    add eax, 4                               ; 424250
+    mov dword [ebp - 0x108], eax             ; 424253
+L_424259:
+    mov eax, dword [ebp - 0x28]              ; 424259
+    mov eax, dword [eax + 0x3c]              ; 42425c
+    sar eax, 0x10                            ; 42425f
+    push eax                                 ; 424262
+    mov eax, dword [ebp - 0x28]              ; 424263
+    xor ecx, ecx                             ; 424266
+    mov cl, byte [eax + 0x3c]                ; 424268
+    mov ebx, dword [ebp - 0x108]             ; 42426b
+    mov edx, dword [ebp - 0xec]              ; 424271
+    mov eax, dword [ebp - 0xe8]              ; 424277
+    call [X_426fcc]                          ; 42427d -> flame_add
+    jmp L_424091                             ; 424282
+L_424287:
+    jmp L_423f96                             ; 424287
+L_42428c:
+    mov eax, dword [ebp - 0x28]              ; 42428c
+    cmp dword [eax], 0                       ; 42428f
+    je L_42458c                              ; 424292
+    mov eax, dword [ebp - 0x28]              ; 424298
+    mov eax, dword [eax + 0x42]              ; 42429b
+    sar eax, 0x10                            ; 42429e
+    add eax, 0x64                            ; 4242a1
+    mov dword [ebp - 0x10c], eax             ; 4242a4
+    mov eax, dword [ebp - 0x28]              ; 4242aa
+    mov eax, dword [eax + 0x1c]              ; 4242ad
+    call [X_42665c]                          ; 4242b0 -> map_px_to_col
+    mov dword [ebp - 0x110], eax             ; 4242b5
+    mov eax, dword [ebp - 0x28]              ; 4242bb
+    mov eax, dword [eax + 0x20]              ; 4242be
+    call [X_4266a3]                          ; 4242c1 -> map_px_to_row
+    mov dword [ebp - 0x114], eax             ; 4242c6
+    mov ebx, dword [ebp - 0x10c]             ; 4242cc
+    mov edx, dword [ebp - 0x114]             ; 4242d2
+    mov eax, dword [ebp - 0x110]             ; 4242d8
+    call [X_424dfe]                          ; 4242de -> bombs_influence_set
+    mov dword [ebp - 0x118], 0               ; 4242e3
+L_4242ed:
+    cmp dword [ebp - 0x118], 4               ; 4242ed
+    jl L_424309                              ; 4242f4
+    jmp L_4243da                             ; 4242f6
+L_4242fb:
+    mov eax, dword [ebp - 0x118]             ; 4242fb
+    inc dword [ebp - 0x118]                  ; 424301
+    jmp L_4242ed                             ; 424307
+L_424309:
+    mov eax, dword [ebp - 0x110]             ; 424309
+    mov dword [ebp - 0x11c], eax             ; 42430f
+    mov eax, dword [ebp - 0x114]             ; 424315
+    mov dword [ebp - 0x120], eax             ; 42431b
+    mov dword [ebp - 0x124], 1               ; 424321
+L_42432b:
+    mov eax, dword [ebp - 0x28]              ; 42432b
+    mov al, byte [eax + 0x4c]                ; 42432e
+    and eax, 0xff                            ; 424331
+    cmp eax, dword [ebp - 0x124]             ; 424336
+    jge L_424351                             ; 42433c
+    jmp L_4243d5                             ; 42433e
+L_424343:
+    mov eax, dword [ebp - 0x124]             ; 424343
+    inc dword [ebp - 0x124]                  ; 424349
+    jmp L_42432b                             ; 42434f
+L_424351:
+    mov eax, dword [ebp - 0x118]             ; 424351
+    shl eax, 2                               ; 424357
+    mov eax, dword [eax + 0x45becc]          ; 42435a
+    add dword [ebp - 0x11c], eax             ; 424360
+    mov eax, dword [ebp - 0x118]             ; 424366
+    shl eax, 2                               ; 42436c
+    mov eax, dword [eax + 0x45bedc]          ; 42436f
+    add dword [ebp - 0x120], eax             ; 424375
+    mov edx, dword [ebp - 0x120]             ; 42437b
+    mov eax, dword [ebp - 0x11c]             ; 424381
+    call [X_425fb9]                          ; 424387 -> map_cell
+    test eax, eax                            ; 42438c
+    jne L_4243d5                             ; 42438e
+    mov edx, dword [ebp - 0x120]             ; 424390
+    mov eax, dword [ebp - 0x11c]             ; 424396
+    call [X_422e48]                          ; 42439c -> bomb_at
+    test eax, eax                            ; 4243a1
+    jne L_4243d5                             ; 4243a3
+    mov ebx, dword [ebp - 0x10c]             ; 4243a5
+    mov edx, dword [ebp - 0x120]             ; 4243ab
+    mov eax, dword [ebp - 0x11c]             ; 4243b1
+    call [X_424dfe]                          ; 4243b7 -> bombs_influence_set
+    mov edx, dword [ebp - 0x120]             ; 4243bc
+    mov eax, dword [ebp - 0x11c]             ; 4243c2
+    call [X_42542d]                          ; 4243c8 -> power_at
+    test eax, eax                            ; 4243cd
+    je L_424343                              ; 4243cf
+L_4243d5:
+    jmp L_4242fb                             ; 4243d5
+L_4243da:
+    mov eax, dword [ebp - 0x28]              ; 4243da
+    mov eax, dword [eax + 0x1c]              ; 4243dd
+    mov dword [ebp - 0x128], eax             ; 4243e0
+    mov eax, dword [ebp - 0x28]              ; 4243e6
+    mov eax, dword [eax + 0x20]              ; 4243e9
+    mov dword [ebp - 0x12c], eax             ; 4243ec
+    mov eax, dword [ebp - 0x28]              ; 4243f2
+    cmp word [eax + 0x2e], 2                 ; 4243f5
+    jne L_424510                             ; 4243fa
+    fild dword [0x4648a4]                    ; 424400
+    fstp qword [ebp - 0x134]                 ; 424406
+    mov eax, dword [ebp - 0x28]              ; 42440c
+    cmp word [eax + 0x2c], 0                 ; 42440f
+    je L_424420                              ; 424414
+    mov eax, dword [ebp - 0x28]              ; 424416
+    cmp word [eax + 0x2c], 2                 ; 424419
+    jne L_42442c                             ; 42441e
+L_424420:
+    fild dword [0x4648a0]                    ; 424420
+    fstp qword [ebp - 0x134]                 ; 424426
+L_42442c:
+    mov eax, dword [ebp - 0x28]              ; 42442c
+    cmp word [eax + 0x48], 3                 ; 42442f
+    jge L_4244a8                             ; 424434
+    mov eax, 0x294                           ; 424436
+    call [X_412135]                          ; 42443b -> value_get
+    mov dword [ebp - 0x138], eax             ; 424440
+    fild dword [ebp - 0x138]                 ; 424446
+    fstp qword [ebp - 0x140]                 ; 42444c
+    mov eax, dword [ebp - 0x28]              ; 424452
+    fild word [eax + 0x46]                   ; 424455
+    fmul qword [0x45a2c9]                    ; 424458
+    fld qword [ebp - 0x134]                  ; 42445e
+    fmul qword [0x45a2d1]                    ; 424464
+    fdivp st1                                ; 42446a
+    sub esp, 8                               ; 42446c
+    fstp qword [esp]                         ; 42446f
+    call [X_433b0b]                          ; 424472 -> x87_sin
+    fmul qword [ebp - 0x140]                 ; 424477
+    fild dword [ebp - 0x12c]                 ; 42447d
+    fstp qword [ebp - 0x140]                 ; 424483
+    fsubr qword [ebp - 0x140]                ; 424489
+    fstp qword [ebp - 0x140]                 ; 42448f
+    fld qword [ebp - 0x140]                  ; 424495
+    call [X_433b38]                          ; 42449b -> x87_round
+    fistp dword [ebp - 0x12c]                ; 4244a0
+    jmp L_424510                             ; 4244a6
+L_4244a8:
+    mov eax, 0x295                           ; 4244a8
+    call [X_412135]                          ; 4244ad -> value_get
+    mov dword [ebp - 0x140], eax             ; 4244b2
+    fild dword [ebp - 0x140]                 ; 4244b8
+    fstp qword [ebp - 0x140]                 ; 4244be
+    mov eax, dword [ebp - 0x28]              ; 4244c4
+    fild word [eax + 0x46]                   ; 4244c7
+    fmul qword [0x45a2d9]                    ; 4244ca
+    fdiv qword [ebp - 0x134]                 ; 4244d0
+    sub esp, 8                               ; 4244d6
+    fstp qword [esp]                         ; 4244d9
+    call [X_433b0b]                          ; 4244dc -> x87_sin
+    fmul qword [ebp - 0x140]                 ; 4244e1
+    fild dword [ebp - 0x12c]                 ; 4244e7
+    fstp qword [ebp - 0x140]                 ; 4244ed
+    fsubr qword [ebp - 0x140]                ; 4244f3
+    fstp qword [ebp - 0x140]                 ; 4244f9
+    fld qword [ebp - 0x140]                  ; 4244ff
+    call [X_433b38]                          ; 424505 -> x87_round
+    fistp dword [ebp - 0x12c]                ; 42450a
+L_424510:
+    mov eax, dword [ebp - 0x28]              ; 424510
+    cmp byte [eax + 0x10], 9                 ; 424513
+    je L_424531                              ; 424517
+    mov eax, dword [ebp - 0x28]              ; 424519
+    mov eax, dword [eax + 0x1c]              ; 42451c
+    mov dword [ebp - 0x128], eax             ; 42451f
+    mov eax, dword [ebp - 0x28]              ; 424525
+    mov eax, dword [eax + 0x20]              ; 424528
+    mov dword [ebp - 0x12c], eax             ; 42452b
+L_424531:
+    mov eax, dword [ebp - 0x28]              ; 424531
+    xor ecx, ecx                             ; 424534
+    mov cl, byte [eax + 0x3c]                ; 424536
+    mov ebx, dword [ebp - 0x20]              ; 424539
+    mov edx, dword [ebp - 0x12c]             ; 42453c
+    mov eax, dword [ebp - 0x128]             ; 424542
+    call [X_415a9f]                          ; 424548 -> graf_queue_frame_player
+    call [X_40c06a]                          ; 42454d -> net1_get_mode
+    test eax, eax                            ; 424552
+    je L_42458c                              ; 424554
+    mov eax, dword [ebp - 0x128]             ; 424556
+    cmp eax, dword [ebp - 8]                 ; 42455c
+    jne L_42456c                             ; 42455f
+    mov eax, dword [ebp - 0x12c]             ; 424561
+    cmp eax, dword [ebp - 4]                 ; 424567
+    je L_42458c                              ; 42456a
+L_42456c:
+    mov eax, dword [ebp - 0x28]              ; 42456c
+    mov ecx, dword [eax + 0x2c]              ; 42456f
+    sar ecx, 0x10                            ; 424572
+    mov ebx, dword [ebp - 0x12c]             ; 424575
+    mov edx, dword [ebp - 0x128]             ; 42457b
+    mov eax, dword [ebp - 0x28]              ; 424581
+    mov eax, dword [eax + 0xc]               ; 424584
+    call [X_40f974]                          ; 424587 -> net1_send_bomb_move
+L_42458c:
+    jmp L_4233f5                             ; 42458c
+L_424591:
+    mov esp, ebp                             ; 424591
+    pop ebp                                  ; 424593
+    pop edi                                  ; 424594
+    pop esi                                  ; 424595
+    pop edx                                  ; 424596
+    pop ecx                                  ; 424597
+    pop ebx                                  ; 424598
+    ret                                      ; 424599
+
 section .data
 ; where branches out of the ranges go (the game's own code)
+X_405654: dd 0x405654                        ; extra_at_cell
+X_40c06a: dd 0x40c06a                        ; net1_get_mode
+X_40f10f: dd 0x40f10f                        ; net1_send_bomb_update
+X_40f974: dd 0x40f974                        ; net1_send_bomb_move
+X_412135: dd 0x412135                        ; value_get
+X_415a9f: dd 0x415a9f                        ; graf_queue_frame_player
+X_41d957: dd 0x41d957                        ; ani_find_sequence
+X_41daa7: dd 0x41daa7                        ; ani_seqno_to_frameno
+X_421969: dd 0x421969                        ; you_get_alive_count
+X_421cb5: dd 0x421cb5                        ; you_player_at_cell
+X_421f7e: dd 0x421f7e                        ; you_bomb_on_head
+X_422b0f: dd 0x422b0f                        ; bomb_type_name
+X_422e48: dd 0x422e48                        ; bomb_at
+X_4230a5: dd 0x4230a5                        ; bomb_can_enter_cell
+X_423209: dd 0x423209                        ; bombs_queue_explode
+X_424dfe: dd 0x424dfe                        ; bombs_influence_set
+X_425107: dd 0x425107                        ; power_reveal
+X_42542d: dd 0x42542d                        ; power_at
+X_4254f3: dd 0x4254f3                        ; power_remove
+X_4255b2: dd 0x4255b2                        ; power_spawn_random
+X_425efc: dd 0x425efc                        ; map_draw_tile_as
+X_425fb9: dd 0x425fb9                        ; map_cell
+X_426524: dd 0x426524                        ; map_col_to_px
+X_42655f: dd 0x42655f                        ; map_row_to_px
+X_426599: dd 0x426599                        ; map_px_offset_x
+X_4265eb: dd 0x4265eb                        ; map_px_offset_y
+X_42665c: dd 0x42665c                        ; map_px_to_col
+X_4266a3: dd 0x4266a3                        ; map_px_to_row
+X_426fcc: dd 0x426fcc                        ; flame_add
+X_42708d: dd 0x42708d                        ; flame_at
+X_427961: dd 0x427961                        ; tunes_play
+X_427abb: dd 0x427abb                        ; tunes_play_throttled
 X_42c0c8: dd 0x42c0c8                        ; gnw_debug_print
 X_42c434: dd 0x42c434                        ; gnw_calculate_color
 X_42c460: dd 0x42c460                        ; gnw_color_to_rgb
 X_42c534: dd 0x42c534                        ; gnw_set_system_palette
 X_4314c0: dd 0x4314c0                        ; gnw_mouse_simulate_input
+X_433b0b: dd 0x433b0b                        ; x87_sin
 X_433b38: dd 0x433b38                        ; x87_round
 X_443faf: dd 0x443faf                        ; log
 X_443fd4: dd 0x443fd4                        ; __pow_x87
 X_44412a: dd 0x44412a                        ; pow
 X_44489c: dd 0x44489c                        ; gnw_mouse_read
 X_444e74: dd 0x444e74                        ; gnw_vcr_stop
+X_4518d0: dd 0x4518d0                        ; sprintf
+X_45190a: dd 0x45190a                        ; rand
+X_451940: dd 0x451940                        ; memset
+X_451d78: dd 0x451d78                        ; strcat
 X_451e6d: dd 0x451e6d                        ; abs
+; the jump table at 0x423491, pointing here
+T_423491:
+    dd L_423d4d
+    dd L_4234cf
+    dd L_4237c2
+    dd L_423bbd

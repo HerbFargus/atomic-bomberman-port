@@ -16,3 +16,6 @@ PORT_ASM(gnw_mouse_info, 0x4313c8, gnw_mouse_info, 0x53, 0x52, 0x55, 0x83, 0xec)
 // stage 2.4a: the sound library's volume conversions (their x87 sums; tools/gnw_asm.spec)
 PORT_ASM(sound_volume_to_directsound, 0x41a454, sound_volume_to_directsound, 0x53, 0x51, 0x52, 0x56, 0x57)
 PORT_ASM(sound_get_volume, 0x41a614, sound_get_volume, 0x53, 0x51, 0x52, 0x56, 0x57)
+
+// stage 2.5b: a bomb's per-frame update (x87 along the way; tools/gnw_asm.spec)
+PORT_ASM(bomb_update, 0x42331c, bomb_update, 0x53, 0x51, 0x52, 0x56, 0x57)
