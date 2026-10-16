@@ -6214,8 +6214,8 @@ static void you_mutate(Rng& r) {
         sy[k] = r.chance(50) ? world_h() + r.range(-1, 1) : r.range(-2, 0);
     }
 }
-static uint32_t you_target(Rng& r) {                       // the player under test, mutated hard
-    uint8_t* p = (uint8_t*)you_p(r.range(0, 9));
+static uint32_t you_target_at(Rng& r, int i) {             // the player under test, mutated hard
+    uint8_t* p = (uint8_t*)you_p(i);
     *(int32_t*)p = r.chance(85) ? 1 : 0;
     *(uint8_t*)(p + 0x10) = (uint8_t)(r.chance(70) ? r.range(2, 3) : r.range(0, 4));
     *(uint8_t*)(p + 0x11) = (uint8_t)r.range(0, 1);
@@ -6244,6 +6244,7 @@ static uint32_t you_target(Rng& r) {                       // the player under t
     }
     return (uint32_t)p;
 }
+static uint32_t you_target(Rng& r) { return you_target_at(r, r.range(0, 9)); }
 static void you_setup(Rng& r, FuzzCase& c) {
     bomb_setup(r, c);
     if (G(int32_t, 0x464958) <= 0) G(int32_t, 0x464958) = r.range(16, 18);   // (before a match: no frame time yet --
@@ -6313,6 +6314,164 @@ static void make_you_cell(Rng& r, FuzzCase& c) {            // (col, row, a dist
         c.args.eax = (uint32_t)((*(const int32_t*)(q + 0x1c) - G(int32_t, 0x464898)) / G(int32_t, 0x4648a4));
         c.args.edx = (uint32_t)((*(const int32_t*)(q + 0x20) - G(int32_t, 0x4648a8)) / G(int32_t, 0x4648a0));
     }
+}
+
+// ---- 2.5d: the computer players and the aliens in a snapshot -----------------------------------------------------
+// The player worlds, then one player made an AI (control 1) whose record is ai_current, with its record's tasks,
+// timers and targets mutated (personality 0: anything else is fatal); the influence grid sometimes zeroed or
+// raised round the AI; aliens planted (rovers and ghosts, dying or not, on and off cell centres, players and
+// flames on their way). ai_shuffle_dir_offset stores the wall clock's second: both sides' copies are zeroed.
+static int g_ai_k;
+static void ai_normalize() { G(uint32_t, 0x45ed78) = 0; }
+static uint32_t ai_player() { return you_p(g_ai_k); }
+static void ai_plant_alien(Rng& r, uint8_t* a) {           // a live rover or ghost, on (or near) a cell centre
+    const int32_t w = world_w(), h = world_h();
+    const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+    if (w <= 0 || h <= 0) return;
+    memset(a, 0, 0x98);
+    *(int32_t*)a = 1;
+    *(int32_t*)(a + 4) = r.chance(95) ? r.range(1, 2) : r.range(0, 3);
+    *(int32_t*)(a + 8) = r.chance(15) ? 1 : 0;
+    const int32_t col = r.range(0, w - 1), row = r.range(0, h - 1);
+    *(int32_t*)(a + 0x1c) = G(int32_t, 0x464898) + cw / 2 + col * cw + (r.chance(60) ? 0 : r.range(-3, 3));
+    *(int32_t*)(a + 0x20) = G(int32_t, 0x4648a8) + ch - 1 + row * ch + (r.chance(60) ? 0 : r.range(-3, 3));
+    *(int32_t*)(a + 0x14) = *(int32_t*)(a + 0x1c);
+    *(int32_t*)(a + 0x18) = *(int32_t*)(a + 0x20);
+    *(int16_t*)(a + 0x2c) = (int16_t)r.range(0, 3);
+    *(int32_t*)(a + 0x70) = r.range(50, 300);
+    *(int32_t*)(a + 0x74) = r.range(-50, 300);
+    *(uint8_t*)(a + 0x92) = (uint8_t)r.range(0, 1);
+    uint8_t* fl = (uint8_t*)G(uint32_t, 0x46224c);
+    if (fl && r.chance(40)) {                                // a flame here or ahead (the points, the death)
+        static const int dx[] = {0, 1, 0, -1}, dy[] = {-1, 0, 1, 0};
+        const int d = *(int16_t*)(a + 0x2c), k = r.range(0, 1);
+        const int fc = col + k * dx[d], fr = row + k * dy[d];
+        if (fc >= 0 && fc < w && fr >= 0 && fr < h) {
+            uint8_t* f = fl + 0x98 * (fc + fr * w);
+            *(int32_t*)f = 1; *(int32_t*)(f + 4) = r.range(0, 8); *(int16_t*)(f + 0x3e) = (int16_t)r.range(-1, 9);
+        }
+    }
+    if (r.chance(40)) {                                // a player on its cell
+        uint8_t* q = (uint8_t*)you_p(r.range(0, 9));
+        memcpy(q + 0x1c, a + 0x1c, 8);
+        *(int32_t*)q = 1; *(int32_t*)(q + 8) = 0;
+    }
+}
+static void ai_setup(Rng& r, FuzzCase& c) {
+    you_setup(r, c);
+    c.normalize = ai_normalize;
+    G(uint32_t, 0x45ed78) = r.chance(90) ? 0 : 0xffffffffu;
+    g_ai_k = r.range(0, 9);
+    uint8_t* p = (uint8_t*)you_target_at(r, g_ai_k);
+    *(uint8_t*)(p + 0x10) = 1;
+    if (r.chance(85) && world_w() > 0 && world_h() > 0) {     // on the grid (off it is ai_think's fatal)
+        const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+        *(int32_t*)(p + 0x1c) = G(int32_t, 0x464898) + cw / 2 + r.range(0, world_w() - 1) * cw + (r.chance(70) ? 0 : r.range(-6, 6));
+        *(int32_t*)(p + 0x20) = G(int32_t, 0x4648a8) + ch - 1 + r.range(0, world_h() - 1) * ch + (r.chance(70) ? 0 : r.range(-6, 6));
+    }
+    uint8_t* recs = (uint8_t*)G(uint32_t, 0x45ed6c);
+    if (recs) {
+        uint8_t* a = recs + 0x44 * g_ai_k;
+        G(uint32_t, 0x45ed70) = (uint32_t)a;
+        const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+        if (cw > 0 && ch > 0) {
+            *(int16_t*)(a + 0x30) = (int16_t)((*(int32_t*)(p + 0x1c) - G(int32_t, 0x464898)) / cw);
+            *(int16_t*)(a + 0x32) = (int16_t)((*(int32_t*)(p + 0x20) - G(int32_t, 0x4648a8)) / ch);
+        }
+        *(int16_t*)a = 0;
+        if (r.chance(40)) {
+            *(int16_t*)(a + 2) = (int16_t)r.range(0, 1);
+            *(int16_t*)(a + 4) = (int16_t)world_col(r);
+            *(int16_t*)(a + 6) = (int16_t)world_row(r);
+            *(int16_t*)(a + 8) = (int16_t)(r.chance(50) ? 0 : r.range(1, 2000));
+        }
+        const uint32_t mspf = (uint32_t)G(int32_t, 0x46494c);
+        if (r.chance(40)) {
+            *(int16_t*)(a + 0xa) = (int16_t)r.range(0, 1);
+            *(uint32_t*)(a + 0xc) = r.chance(50) ? 10 * mspf + r.range(-20, 20) : (uint32_t)r.range(0, 2000);
+            *(uint32_t*)(a + 0x10) = r.chance(70) ? you_p(r.range(0, 9)) : 0;
+        }
+        if (r.chance(40)) {
+            *(int16_t*)(a + 0x18) = (int16_t)r.range(0, 1);
+            *(uint32_t*)(a + 0x1c) = r.chance(50) ? 10 * mspf + r.range(-20, 20) : (uint32_t)r.range(0, 2000);
+            const uint32_t g = G(uint32_t, 0x462214);
+            const int32_t np = G(int32_t, 0x462218);
+            *(uint32_t*)(a + 0x20) = g && np > 0 && r.chance(70) ? g + 0x98 * (uint32_t)r.range(0, np - 1) : 0;
+        }
+        if (r.chance(40)) *(int16_t*)(a + 0x34) = (int16_t)r.range(0, 12);
+        if (r.chance(30)) *(int16_t*)(a + 0x3a) = (int16_t)r.range(-1, 4);
+        if (r.chance(30)) { *(int16_t*)(a + 0x3c) = (int16_t)world_col(r); *(int16_t*)(a + 0x3e) = (int16_t)world_row(r); }
+        if (r.chance(30)) *(int16_t*)(a + 0x40) = (int16_t)r.range(0, 7);
+    }
+    int32_t* inf = (int32_t*)G(uint32_t, 0x4621f4);           // danger round the AI: none, or some
+    const int32_t w = world_w(), h = world_h();
+    if (inf && w > 0 && h > 0 && w * h <= 400 && r.chance(50)) {
+        const int mode = r.range(0, 4);                       // 0 none, 1 one level everywhere, else scattered
+        const int32_t level = r.range(1, 1000);
+        for (int i = 0; i < w * h; i++) inf[i] = mode == 0 ? 0 : mode == 1 ? level : (r.chance(30) ? r.range(1, 1000) : 0);
+    }
+    if (r.chance(30)) G(int32_t, 0x45ed74) = G(int32_t, 0x464994);   // (the obstacle grid built this frame or not)
+    uint8_t* al = (uint8_t*)G(uint32_t, 0x45e020);
+    const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+    if (al && w > 0 && h > 0)
+        for (int k = r.chance(50) ? r.range(1, 4) : 0; k > 0; k--) {
+            ai_plant_alien(r, al + 0x98 * r.range(0, 99));
+        }
+}
+static void make_ai_p(Rng& r, FuzzCase& c) {                // (the AI's player; a direction / number)
+    ai_setup(r, c);
+    c.args = {ai_player(), (uint32_t)r.range(0, 3), r.next(), r.next(), c.stack};
+}
+static void make_ai_think(Rng& r, FuzzCase& c) {            // ai_think (index, player)
+    ai_setup(r, c);
+    c.args = {(uint32_t)g_ai_k, ai_player(), r.next(), r.next(), c.stack};
+}
+static void make_ai_cell(Rng& r, FuzzCase& c) {             // (col, row, a value)
+    ai_setup(r, c);
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), (uint32_t)r.range(0, 1), r.next(), c.stack};
+}
+static void make_ai_search(Rng& r, FuzzCase& c) {           // the three searches: (sx, sy, a / max_rounds, ...; stack)
+    ai_setup(r, c);
+    const uint8_t* p = (const uint8_t*)ai_player();
+    const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+    int32_t sx = world_col(r), sy = world_row(r);
+    if (r.chance(60) && cw > 0 && ch > 0) {
+        sx = (*(const int32_t*)(p + 0x1c) - G(int32_t, 0x464898)) / cw;
+        sy = (*(const int32_t*)(p + 0x20) - G(int32_t, 0x4648a8)) / ch;
+    }
+    const int32_t rounds = r.chance(80) ? r.range(0, 8) : r.range(9, 20);
+    for (int i = 0; i < 4; i++) c.stack[i] = r.chance(85) ? (uint32_t)c.buffer(4, "out") : 0u;
+    c.args = {(uint32_t)sx, (uint32_t)sy, (uint32_t)(r.chance(80) ? world_col(r) : sx), r.chance(80) ? (uint32_t)world_row(r) : (uint32_t)sy, c.stack};
+    c.args.ebx = (uint32_t)(r.chance(80) ? world_col(r) : sx);
+    c.args.ecx = (uint32_t)(r.chance(80) ? world_row(r) : sy);
+    c.stack[0] = (uint32_t)rounds;
+}
+static void make_ai_search_safe(Rng& r, FuzzCase& c) {      // find_safe_cell / find_powerup: (sx, sy, rounds, &dir; ...)
+    make_ai_search(r, c);
+    c.args.ebx = c.stack[0];
+    c.args.ecx = r.chance(85) ? (uint32_t)c.buffer(4, "dir") : 0u;
+    c.stack[0] = r.chance(85) ? (uint32_t)c.buffer(4, "out0") : 0u;
+}
+static void make_ai_none(Rng& r, FuzzCase& c) {             // no arguments
+    ai_setup(r, c);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ai_alien(Rng& r, FuzzCase& c) {            // aliens_update_one (an alien), aliens_cell_passable
+    ai_setup(r, c);
+    const uint32_t al = G(uint32_t, 0x45e020);
+    uint32_t a = al ? al + 0x98 * (uint32_t)r.range(0, 99) : 0;
+    if (a && r.chance(90)) ai_plant_alien(r, (uint8_t*)a);  // planted (else whatever the record holds)
+    if (a) G(int32_t, 0x45e01c) = *(int32_t*)(a + 4);
+    c.args = {a, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_ai_alien_cell(Rng& r, FuzzCase& c) {       // aliens_cell_passable (col, row)
+    ai_setup(r, c);
+    G(int32_t, 0x45e01c) = r.range(1, 2);
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), r.next(), r.next(), c.stack};
+}
+static void make_ai_spawn(Rng& r, FuzzCase& c) {            // aliens_spawn_rovers / _ghosts (count, speed)
+    ai_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 6), (uint32_t)r.range(50, 300), r.next(), r.next(), c.stack};
 }
 
 static const FuzzTarget k_targets[] = {
@@ -6924,6 +7083,49 @@ static const FuzzTarget k_targets[] = {
     {"you_player_at_cell", 0, make_you_cell},
     {"you_local_player_at_cell", 0, make_you_cell},
     {"you_cell_clear_of_players", 0, make_you_cell},
+    {"ai_behave_bomb_player", 0, make_ai_p},
+    {"ai_behave_bomb_bricks", 0, make_ai_p},
+    {"ai_behave_escape_danger", 0, make_ai_p},
+    {"ai_behave_dodge_bombs", 0, make_ai_p},
+    {"ai_behave_chase_player", 0, make_ai_p},
+    {"ai_behave_seek_powerup", 0, make_ai_p},
+    {"ai_behave_trigger", 0, make_ai_p},
+    {"ai_behave_punch_bomb", 0, make_ai_p},
+    {"ai_behave_random_step", 0, make_ai_p},
+    {"ai_avoid_flame", 0, make_ai_p},
+    {"ai_behave_wander", 0, make_ai_p},
+    {"ai_behave_patrol", 0, make_ai_p},
+    {"ai_think", 0, make_ai_think},
+    {"ai_find_bomb_in_line", 0, make_ai_cell},
+    {"ai_most_open_dir", 0, make_ai_cell},
+    {"ai_cell_open", 0, make_ai_cell},
+    {"ai_cell_safe", 0, make_ai_cell},
+    {"search_set_cell", 0, make_ai_cell},
+    {"search_get_cell", 0, make_ai_cell},
+    {"search_path_to", 0, make_ai_search},
+    {"search_find_safe_cell", 0, make_ai_search_safe},
+    {"search_find_powerup", 0, make_ai_search_safe},
+    {"ai_danger_map", 0, make_ai_none},
+    {"search_reset_grid", 0, make_ai_none},
+    {"search_alloc_walker", 0, make_ai_none},
+    {"search_shutdown", 0, make_ai_none},
+    {"search_init", 0, make_ai_none},
+    {"ai_shutdown", 0, make_ai_none},
+    {"ai_init", 0, make_ai_none},
+    {"ai_reset", 0, make_ai_none},
+    {"ai_shuffle_dir_offset", 0, make_ai_none},
+    {"aliens_shutdown", 0, make_ai_none},
+    {"aliens_init", 0, make_ai_none},
+    {"aliens_clear_all", 0, make_ai_none},
+    {"aliens_alloc", 0, make_ai_none},
+    {"aliens_stop", 0, make_ai_none},
+    {"aliens_reset", 0, make_ai_none},
+    {"aliens_spawn_random", 0, make_ai_none},
+    {"aliens_update_all", 0, make_ai_none},
+    {"aliens_update_one", 0, make_ai_alien},
+    {"aliens_cell_passable", 0, make_ai_alien_cell},
+    {"aliens_spawn_rovers", 0, make_ai_spawn},
+    {"aliens_spawn_ghosts", 0, make_ai_spawn},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };

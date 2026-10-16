@@ -258,6 +258,18 @@ Done:
 
 | 2.5c players (2026-10-15) | `hook/you_lib.h` (the player record, 10 static at 0x461bc4; teams, input tables, controls, `player_update`'s state map), `hook/rw_player_update.cpp` (`player_update`, 6.8 KB: spawning, dying, flames and pickups, disease spread, input or AI, movement and conveyors, actions, drawing, bombs), `hook/rw_you_mech.cpp` (`player_step`, input, pickups, diseases, dying and kills, bomb drops, power-up limits, bombs on the head, sparkles), `hook/rw_you_misc.cpp` (the round, controls, teams, counts and winners, cell queries, the network setters, AI slots) -- 54 functions, header and files by four subagents | 1k fuzz cases per function in mutated snapshots (the player under test pushed hard: every control type with keys held and joysticks at their thresholds, dying around "still alive", buttons and their edges, a neighbour to catch a disease, rolling bombs of its own; teams, options, start positions at the arena's edges); planted bugs all caught; all six sessions IDENTICAL; the shadowable ones shadowed |
 
+| 2.5d AI and aliens (2026-10-16) | `hook/ai_lib.h` (the AI records, the 20 x 20 obstacle grid and the 100 walkers of the breadth-first searches, the behaviour table, the alien record, the globals), `hook/rw_ai_search.cpp` (the grid, the three searches, AI init / reset), `hook/rw_ai_think.cpp` (the campaign aliens, `ai_think` and its behaviour table, the simple behaviours), `hook/rw_ai_behave.cpp` (bombing players and bricks, escaping danger, dodging, chasing, seeking power-ups, grabbing and punching bombs) -- 43 functions, header and files by four subagents | 1k fuzz cases per function in mutated snapshots (one player made an AI with its record's tasks, timers and targets varied; the danger grid none, level or scattered; aliens planted with players and flames on their way); planted bugs all caught; all six sessions IDENTICAL; the shadowable ones shadowed. The aliens wait on a campaign session for a replay check |
+
+2.5d kept: `ai_think` allocates and frees two random-sized blocks every call (two `rand`s); a personality other
+than 0 is fatal (so any value 0x384 above 1 would be); `search_find_powerup` tests the walker's own cell in its side
+and ahead tests; the searches' fixed 20-column grid is bounds-checked against the arena; more than 100 live walkers
+end the game (code 0xa); seeking a power-up resets the chase timer, not its own; `ai_shuffle_dir_offset` re-rolls on
+every call and stores the wall clock's second; an alien's kill loop asks for the player on its cell 11 times
+(an AI player there shields humans after it; an invulnerable human is killed 11 times) and a flame kill scores on
+every step. `ai_cell_open`, `ai_behave_random_step`, `ai_behave_patrol` and `ai_behave_dodge_bombs` (with its two
+helpers) are never called; they're rewritten all the same. `ai_danger_map` builds the obstacle grid;
+`ai_behave_trigger` grabs.
+
 2.5c kept: `you_kill` ignores invulnerability and `player_update` runs the dying branch anyway; FINISH can run more
 than once a frame; `you_die` sends the victim's score and leaves the player's held bomb pointing at the freed record
 (the next throw punches it); the "random" power-up writes its roll into the power record; the speed is divided
