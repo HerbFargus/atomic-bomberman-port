@@ -35,3 +35,9 @@ range 42331c 42459a
 entry 42331c bomb_update
 data 423491 4234a1
 table 423491 4
+
+# the roulette wheel's slot positions (stage 2.5e): an ellipse, x = round(cx + rx * cos(a)), y = round(cy - ry *
+# sin(a)) for the slot's angle, on the x87 -- whole
+range 403382 4034bc
+entry 403382 roulette_slot_x
+entry 40341f roulette_slot_y

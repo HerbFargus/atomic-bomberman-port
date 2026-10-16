@@ -19,3 +19,7 @@ PORT_ASM(sound_get_volume, 0x41a614, sound_get_volume, 0x53, 0x51, 0x52, 0x56, 0
 
 // stage 2.5b: a bomb's per-frame update (x87 along the way; tools/gnw_asm.spec)
 PORT_ASM(bomb_update, 0x42331c, bomb_update, 0x53, 0x51, 0x52, 0x56, 0x57)
+
+// stage 2.5e: the roulette wheel's slot positions (x87; tools/gnw_asm.spec)
+PORT_ASM(roulette_slot_x, 0x403382, roulette_slot_x, 0x53, 0x51, 0x52, 0x56, 0x57)
+PORT_ASM(roulette_slot_y, 0x40341f, roulette_slot_y, 0x53, 0x51, 0x52, 0x56, 0x57)

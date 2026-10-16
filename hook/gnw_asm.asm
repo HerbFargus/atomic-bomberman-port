@@ -6,6 +6,8 @@ bits 32
   %define SYM(x) x
 %endif
 section .text
+global SYM(roulette_slot_x)
+global SYM(roulette_slot_y)
 global SYM(sound_volume_to_directsound)
 global SYM(sound_get_volume)
 global SYM(bomb_update)
@@ -2151,6 +2153,114 @@ L_424591:
     pop ebx                                  ; 424598
     ret                                      ; 424599
 
+SYM(roulette_slot_x):                    ; 403382 roulette_slot_x
+    push ebx                                 ; 403382
+    push ecx                                 ; 403383
+    push edx                                 ; 403384
+    push esi                                 ; 403385
+    push edi                                 ; 403386
+    push ebp                                 ; 403387
+    mov ebp, esp                             ; 403388
+    db 0x81, 0xec, 0x1c, 0x00, 0x00, 0x00    ; 40338a  sub esp, 0x1c
+    mov dword [ebp - 8], eax                 ; 403390
+    mov eax, 0x3ee                           ; 403393
+    call [X_412135]                          ; 403398 -> value_get
+    mov edx, dword [ebp - 8]                 ; 40339d
+    imul edx, eax                            ; 4033a0
+    mov dword [ebp - 0x14], edx              ; 4033a3
+    fild dword [ebp - 0x14]                  ; 4033a6
+    fmul qword [0x4580fc]                    ; 4033a9
+    fmul qword [0x458104]                    ; 4033af
+    fstp qword [ebp - 0x1c]                  ; 4033b5
+    mov eax, 0x3ec                           ; 4033b8
+    call [X_412135]                          ; 4033bd -> value_get
+    imul eax, eax, 6                         ; 4033c2
+    mov dword [ebp - 0x14], eax              ; 4033c5
+    fild dword [ebp - 0x14]                  ; 4033c8
+    fdivr qword [ebp - 0x1c]                 ; 4033cb
+    fstp qword [ebp - 0x10]                  ; 4033ce
+    mov eax, 0x3ea                           ; 4033d1
+    call [X_412135]                          ; 4033d6 -> value_get
+    mov dword [ebp - 0x1c], eax              ; 4033db
+    fild dword [ebp - 0x1c]                  ; 4033de
+    fstp qword [ebp - 0x1c]                  ; 4033e1
+    fld qword [ebp - 0x10]                   ; 4033e4
+    sub esp, 8                               ; 4033e7
+    fstp qword [esp]                         ; 4033ea
+    call [X_433aff]                          ; 4033ed -> x87_cos
+    fmul qword [ebp - 0x1c]                  ; 4033f2
+    fstp qword [ebp - 0x1c]                  ; 4033f5
+    mov eax, 0x3e8                           ; 4033f8
+    call [X_412135]                          ; 4033fd -> value_get
+    mov dword [ebp - 0x14], eax              ; 403402
+    fild dword [ebp - 0x14]                  ; 403405
+    fadd qword [ebp - 0x1c]                  ; 403408
+    call [X_433b38]                          ; 40340b -> x87_round
+    fistp dword [ebp - 4]                    ; 403410
+    mov eax, dword [ebp - 4]                 ; 403413
+    mov esp, ebp                             ; 403416
+    pop ebp                                  ; 403418
+    pop edi                                  ; 403419
+    pop esi                                  ; 40341a
+    pop edx                                  ; 40341b
+    pop ecx                                  ; 40341c
+    pop ebx                                  ; 40341d
+    ret                                      ; 40341e
+
+SYM(roulette_slot_y):                    ; 40341f roulette_slot_y
+    push ebx                                 ; 40341f
+    push ecx                                 ; 403420
+    push edx                                 ; 403421
+    push esi                                 ; 403422
+    push edi                                 ; 403423
+    push ebp                                 ; 403424
+    mov ebp, esp                             ; 403425
+    db 0x81, 0xec, 0x1c, 0x00, 0x00, 0x00    ; 403427  sub esp, 0x1c
+    mov dword [ebp - 8], eax                 ; 40342d
+    mov eax, 0x3ef                           ; 403430
+    call [X_412135]                          ; 403435 -> value_get
+    mov edx, dword [ebp - 8]                 ; 40343a
+    imul edx, eax                            ; 40343d
+    mov dword [ebp - 0x14], edx              ; 403440
+    fild dword [ebp - 0x14]                  ; 403443
+    fmul qword [0x45810c]                    ; 403446
+    fmul qword [0x458114]                    ; 40344c
+    fstp qword [ebp - 0x1c]                  ; 403452
+    mov eax, 0x3ec                           ; 403455
+    call [X_412135]                          ; 40345a -> value_get
+    imul eax, eax, 6                         ; 40345f
+    mov dword [ebp - 0x14], eax              ; 403462
+    fild dword [ebp - 0x14]                  ; 403465
+    fdivr qword [ebp - 0x1c]                 ; 403468
+    fstp qword [ebp - 0x10]                  ; 40346b
+    mov eax, 0x3eb                           ; 40346e
+    call [X_412135]                          ; 403473 -> value_get
+    mov dword [ebp - 0x1c], eax              ; 403478
+    fild dword [ebp - 0x1c]                  ; 40347b
+    fstp qword [ebp - 0x1c]                  ; 40347e
+    fld qword [ebp - 0x10]                   ; 403481
+    sub esp, 8                               ; 403484
+    fstp qword [esp]                         ; 403487
+    call [X_433b0b]                          ; 40348a -> x87_sin
+    fmul qword [ebp - 0x1c]                  ; 40348f
+    fstp qword [ebp - 0x1c]                  ; 403492
+    mov eax, 0x3e9                           ; 403495
+    call [X_412135]                          ; 40349a -> value_get
+    mov dword [ebp - 0x14], eax              ; 40349f
+    fild dword [ebp - 0x14]                  ; 4034a2
+    fsub qword [ebp - 0x1c]                  ; 4034a5
+    call [X_433b38]                          ; 4034a8 -> x87_round
+    fistp dword [ebp - 4]                    ; 4034ad
+    mov eax, dword [ebp - 4]                 ; 4034b0
+    mov esp, ebp                             ; 4034b3
+    pop ebp                                  ; 4034b5
+    pop edi                                  ; 4034b6
+    pop esi                                  ; 4034b7
+    pop edx                                  ; 4034b8
+    pop ecx                                  ; 4034b9
+    pop ebx                                  ; 4034ba
+    ret                                      ; 4034bb
+
 section .data
 ; where branches out of the ranges go (the game's own code)
 X_405654: dd 0x405654                        ; extra_at_cell
@@ -2190,6 +2300,7 @@ X_42c434: dd 0x42c434                        ; gnw_calculate_color
 X_42c460: dd 0x42c460                        ; gnw_color_to_rgb
 X_42c534: dd 0x42c534                        ; gnw_set_system_palette
 X_4314c0: dd 0x4314c0                        ; gnw_mouse_simulate_input
+X_433aff: dd 0x433aff                        ; x87_cos
 X_433b0b: dd 0x433b0b                        ; x87_sin
 X_433b38: dd 0x433b38                        ; x87_round
 X_443faf: dd 0x443faf                        ; log

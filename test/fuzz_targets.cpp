@@ -6474,6 +6474,108 @@ static void make_ai_spawn(Rng& r, FuzzCase& c) {            // aliens_spawn_rove
     c.args = {(uint32_t)r.range(0, 6), (uint32_t)r.range(50, 300), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.5e: the frame and the flow in a snapshot ------------------------------------------------------------------
+// The AI worlds, then a campaign sometimes in progress (a made-up stage table: rovers, ghosts, AIs), the stage's
+// clear timer around its limit with or without aliens, the closing-in walls part-way (ring, corner, direction, the
+// last close a few periods behind "now"), the regrowth clock due or not, the roulette's result, pause, the session
+// statistics. The modal ones (arena_play, match_start, roulette_run, the campaign pickers, ...) are left to the
+// sessions.
+static void flow_setup(Rng& r, FuzzCase& c) {
+    ai_setup(r, c);
+    if (r.chance(50)) {                                       // a campaign in progress
+        const int n = r.range(1, 4);
+        uint8_t* t = c.buffer(0x70 * n, "the stage table");
+        for (int i = 0; i < n; i++) {
+            uint8_t* s = t + 0x70 * i;
+            *(int32_t*)(s + 0x34) = r.range(-1, 3);
+            *(int32_t*)(s + 0x58) = r.range(0, 3); *(int32_t*)(s + 0x5c) = r.range(100, 500);
+            *(int32_t*)(s + 0x60) = r.range(0, 3); *(int32_t*)(s + 0x64) = r.range(100, 500);
+            *(int32_t*)(s + 0x68) = r.chance(80) ? r.range(0, 3) : r.range(4, 12);
+        }
+        G(uint32_t, 0x45e010) = (uint32_t)t;
+        G(int32_t, 0x45e014) = n;
+        G(int32_t, 0x4648b0) = r.range(0, n - 1);             // (past the table it reads garbage counts)
+        G(int32_t, 0x46489c) = 1;
+    } else if (r.chance(50)) G(int32_t, 0x46489c) = 0;
+    const int32_t mspf = G(int32_t, 0x46494c);
+    const int32_t v19 = (int32_t)fuzz_original_at(0x412135, 0x19, 0, 0, 0, "value_get");
+    if (r.chance(50)) {
+        const int32_t lim = 2 * v19 * mspf;
+        G(int32_t, 0x4646c0) = r.chance(80) ? lim - G(int32_t, 0x464958) + r.range(-2, 2) : (int32_t)(0x80000000u + r.range(0, 3));
+    }
+    if (r.chance(50)) G(int32_t, 0x464820) = r.range(0, 2);
+    const uint32_t now0 = fuzz_original_at(0x43acf8, 0, 0, 0, 0, "gnw_get_time");
+    // the fake clock steps on each read (test/fuzz.cpp): the target's first read, or its second
+    const uint32_t now1 = now0 + 1 + (now0 * 2654435761u >> 27), now2 = now1 + 1 + (now1 * 2654435761u >> 27);
+    const uint32_t now = r.chance(50) ? now1 : now2;
+    const int32_t w = world_w(), h = world_h();
+    if (r.chance(60) && w > 2 && h > 2) {                     // the walls part-way
+        const int32_t depth = G(int32_t, 0x464974) > 0 ? G(int32_t, 0x464974) : 1;
+        int32_t* e = (int32_t*)0x462230;
+        e[4] = r.range(0, 2 * depth);
+        static const int corner[] = {0, 1, 2, 3};
+        e[2] = r.chance(90) ? corner[r.range(0, 3)] : r.range(4, 5);
+        e[0] = r.chance(50) ? r.range(0, w - 1) : (r.chance(50) ? e[4] : w - 1 - e[4]);
+        e[1] = r.chance(50) ? r.range(0, h - 1) : (r.chance(50) ? e[4] : h - 1 - e[4]);
+        e[3] = (int32_t)(now - 250 * r.range(-1, 5) - (r.chance(40) ? 0 : r.range(1, 30)));
+        e[5] = r.range(0, 2);
+        G(int32_t, 0x45be9c) = r.range(0, 1);
+        G(int32_t, 0x464940) = r.range(0, 1);
+        if (r.chance(50)) {                                   // the clock inside the closing window
+            int32_t* clk = (int32_t*)0x4601a0;
+            const int32_t v65 = (int32_t)fuzz_original_at(0x412135, 0x65, 0, 0, 0, "value_get");
+            clk[2] = 600; clk[3] = 600000; clk[1] = v65 - r.range(-2, 8);
+            clk[6] = (600 - clk[1]) * 1000; clk[5] = 0;
+        }
+        if (r.chance(50)) {                                   // something on the next cell
+            const int32_t cx = e[0], cy = e[1];
+            if (cx >= 0 && cx < w && cy >= 0 && cy < h) {
+                uint8_t* p = (uint8_t*)you_p(r.range(0, 9));
+                *(int32_t*)(p + 0x1c) = G(int32_t, 0x464898) + G(int32_t, 0x4648a4) / 2 + cx * G(int32_t, 0x4648a4);
+                *(int32_t*)(p + 0x20) = G(int32_t, 0x4648a8) + G(int32_t, 0x4648a0) - 1 + cy * G(int32_t, 0x4648a0);
+                *(int32_t*)p = 1; *(int32_t*)(p + 8) = 0;
+                if (r.chance(50)) *(int16_t*)(p + 0x66) = (int16_t)r.range(1, 500);
+                if (r.chance(30)) *(uint8_t*)(p + 0x10) = 4;           // a network player (never killed here)
+                if (r.chance(50)) {                                    // and a bomb
+                    uint8_t* b = (uint8_t*)bomb_pick(r);
+                    *(int32_t*)b = 1; *(int16_t*)(b + 0x2e) = 0;
+                    memcpy(b + 0x1c, p + 0x1c, 8);
+                }
+            }
+        }
+    }
+    if (r.chance(50)) {                                       // the regrowth clock: due or not, or exactly at it
+        const uint32_t secs = fuzz_original_at(0x412135, 0x154 + G(int32_t, 0x46499c), 0, 0, 0, "value_get");
+        G(uint32_t, 0x464978) = r.chance(40) ? now - secs * 1000 + (uint32_t)r.range(-1, 1) : now - (uint32_t)r.range(0, 40000);
+    }
+    if (r.chance(20)) ((int32_t*)0x4601a0)[1] = r.range(0, 2);   // the clock's last seconds
+    if (r.chance(30)) G(int32_t, 0x45e02c) = r.range(-1, 14);
+    if (r.chance(30)) G(int32_t, 0x4646ac) = r.range(0, 1);
+    if (r.chance(30)) for (int i = 0; i < 100; i++) ((int32_t*)0x46429c)[i] = r.chance(70) ? r.range(0, 50) : (int32_t)r.next();
+}
+static void make_flow(Rng& r, FuzzCase& c) {                // (a value, unused for most)
+    flow_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 1), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_flow_hex(Rng& r, FuzzCase& c) {            // debug_hex_dump (data, len)
+    flow_setup(r, c);
+    G(uint32_t, 0x45c5a4) = 0;                                // (no print hook: the text stays in its buffer)
+    static const int lens[] = {0, 1, 15, 16, 17, 33, 64};
+    const int n = lens[r.range(0, 6)];
+    uint8_t* d = c.buffer(n + 1, "data", false);
+    for (int i = 0; i < n; i++) d[i] = (uint8_t)(r.chance(20) ? (r.chance(50) ? 0x0a : 0x0d) : r.next());
+    c.args = {(uint32_t)d, (uint32_t)n, r.next(), r.next(), c.stack};
+}
+static void make_flow_slot(Rng& r, FuzzCase& c) {           // roulette_slot_x / _y (pos): x87, the game's control word
+    flow_setup(r, c);
+    static const uint32_t pcs[] = {0, 2, 3, 3};
+    c.x87.cw = 0x40 | 0x3f | pcs[r.range(0, 3)] << 8;
+    c.x87.nst = 0;
+    uint32_t* regs = &c.x87.eax;
+    for (int i = 0; i < 7; i++) regs[i] = r.next();
+    c.x87.eax = (uint32_t)(r.chance(90) ? r.range(0, 120) : r.range(-20, 1000));
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -7126,6 +7228,23 @@ static const FuzzTarget k_targets[] = {
     {"aliens_cell_passable", 0, make_ai_alien_cell},
     {"aliens_spawn_rovers", 0, make_ai_spawn},
     {"aliens_spawn_ghosts", 0, make_ai_spawn},
+    {"campaign_end", 0, make_flow},
+    {"campaign_start_stage", 0, make_flow},
+    {"campaign_check_stage_end", 0, make_flow},
+    {"campaign_reset_clear_timer", 0, make_flow},
+    {"stats_save", 0, make_flow},
+    {"stats_init", 0, make_flow},
+    {"roulette_get_result", 0, make_flow},
+    {"roulette_shutdown", 0, make_flow},
+    {"roulette_init", 0, make_flow},
+    {"arena_set_paused", 0, make_flow},
+    {"arena_regrow_bricks", 0, make_flow},
+    {"arena_enclose", 0, make_flow},
+    {"arena_frame", 0, make_flow},
+    {"match_net_abort", 0, make_flow},
+    {"debug_hex_dump", 0, make_flow_hex},
+    {"roulette_slot_x", 0, make_flow_slot},
+    {"roulette_slot_y", 0, make_flow_slot},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };
