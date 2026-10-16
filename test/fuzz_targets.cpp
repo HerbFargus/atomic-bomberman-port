@@ -5794,6 +5794,7 @@ static void snap_setup(Rng& r, FuzzCase& c) {
     const uint32_t thread_data = G(uint32_t, 0x4a5e28);    // (the C runtime's thread data: rand's state is in it)
     const char* path = n ? fuzz_snapshot_load(g_snap_k, c) : nullptr;
     G(uint32_t, 0x4a5e28) = thread_data;                    // (the snapshot's points into the recording process)
+    G(uint32_t, thread_data + 0xc) = r.next();              // rand's state: a different sequence each case
     if (!path) { c.describe += " (no snapshot)"; return; }
     const char* base = path;
     for (const char* p = path; *p; p++) if (*p == '\\') base = p + 1;
@@ -5806,6 +5807,9 @@ static void snap_setup(Rng& r, FuzzCase& c) {
     G(int32_t, 0x46179c) = 0;
     G(uint32_t, 0x4617ac) = 0;
     G(uint32_t, 0x4617c0) = 0;
+    G(uint32_t, 0x45c514) = 0;                              // no DirectInput, mouse or keyboard device (theirs too)
+    G(uint32_t, 0x45c518) = 0;
+    G(uint32_t, 0x45c51c) = 0;
     G(uint32_t, 0x4a3c08) = (uint32_t)blit_plain;           // GNW's screen blits: the fuzz's (the snapshot's were DirectDraw's)
     G(uint32_t, 0x49d7fc) = (uint32_t)blit_plain;
 }
@@ -6134,6 +6138,181 @@ static void make_bomb_update_x87(Rng& r, FuzzCase& c) {    // bomb_update itself
     uint32_t* regs = &c.x87.eax;
     for (int i = 0; i < 7; i++) regs[i] = r.next();
     c.x87.eax = c.args.eax;
+}
+
+// ---- 2.5c: the players in a snapshot -----------------------------------------------------------------------------
+// The bomb worlds, then the players (players[10], static) mutated: in play or not, dying, every control type, on
+// and off cell centres, facing / wanting each way, buttons and their previous frame, stun, actions (the valid
+// ones), teams 0/1 (sometimes 2/3), power counts and diseases, invulnerability, travel; keys held on the keyboard
+// sets; the round's freeze and index display. Joysticks are the fuzz's own (snap_setup). Alone (net mode 0).
+static uint32_t you_p(int i) { return 0x461bc4 + 0x98 * (uint32_t)i; }
+static int32_t you_death_type(Rng& r) {                    // as you_kill rolls it: 1..value 0x69 ("die green %d"
+    const int32_t n = (int32_t)fuzz_original_at(0x412135, 0x69, 0, 0, 0, "value_get");   //  exists only for those:
+    return r.range(1, n > 1 ? n : 1);                       //  a missing name never ends the binary search)
+}
+static void you_mutate(Rng& r) {
+    const int32_t cw = G(int32_t, 0x4648a4), ch = G(int32_t, 0x4648a0);
+    for (int k = r.chance(80) ? r.range(1, 4) : 0; k > 0; k--) {
+        uint8_t* p = (uint8_t*)you_p(r.range(0, 9));
+        if (r.chance(30)) *(int32_t*)p = r.range(0, 1);
+        if (r.chance(15)) { *(int32_t*)(p + 8) = 1; *(uint16_t*)(p + 0x30) = (uint16_t)r.range(0, 30); *(int32_t*)(p + 4) = you_death_type(r); }
+        else if (r.chance(50)) *(int32_t*)(p + 8) = 0;
+        if (r.chance(20)) *(uint8_t*)(p + 0x10) = (uint8_t)r.range(0, 3);
+        if (r.chance(50)) {
+            const int32_t col = world_col(r), row = world_row(r);
+            *(int32_t*)(p + 0x1c) = G(int32_t, 0x464898) + cw / 2 + col * cw + (r.chance(60) ? 0 : r.range(-6, 6));
+            *(int32_t*)(p + 0x20) = G(int32_t, 0x4648a8) + ch - 1 + row * ch + (r.chance(60) ? 0 : r.range(-6, 6));
+        }
+        *(int16_t*)(p + 0x2c) = (int16_t)r.range(0, 3);
+        *(int16_t*)(p + 0x2e) = (int16_t)r.range(-1, 3);
+        if (r.chance(30)) *(int16_t*)(p + 0x32) = (int16_t)r.range(-40, 40);
+        for (int b = 0x36; b <= 0x39; b++) *(uint8_t*)(p + b) = (uint8_t)(r.chance(30) ? 1 : 0);
+        *(int16_t*)(p + 0x3a) = (int16_t)(r.chance(85) ? 0 : r.range(1, 16));
+        if (r.chance(30)) {
+            static const int16_t acts[] = {0, 1, 2, 3, 4, 5, 6, 7, 0x14, 0x20};
+            *(int16_t*)(p + 0x4e) = acts[r.range(0, 9)];
+            *(int16_t*)(p + 0x50) = (int16_t)r.range(0, 20);
+            *(int16_t*)(p + 0x52) = (int16_t)r.range(-40, 40);
+        }
+        if (r.chance(20)) *(uint8_t*)(p + 0x54) = (uint8_t)(r.chance(90) ? r.range(0, 1) : r.range(2, 3));
+        if (r.chance(40)) for (int t = 0; t < 15; t++) *(uint8_t*)(p + 0x56 + t) = (uint8_t)(r.chance(60) ? r.range(0, 2) : r.range(3, 12));
+        *(uint8_t*)(p + 0x56 + 4) = (uint8_t)r.range(0, 2);   // skates and clogs as a game allows: more clogs than
+        *(uint8_t*)(p + 0x56 + 13) = (uint8_t)r.range(0, 2);  // that make the speed negative, and its unsigned divide
+                                                               // walks billions of pixel steps (the original too)
+        if (r.chance(20)) *(uint8_t*)(p + 0x65) = (uint8_t)r.range(0, 52);
+        *(int16_t*)(p + 0x66) = (int16_t)(r.chance(85) ? 0 : r.range(1, 2000));
+        if (r.chance(20)) *(uint8_t*)(p + 0x68) = (uint8_t)r.range(0, 2);
+        if (r.chance(30)) *(int32_t*)(p + 0x74) = r.range(-50, 400);
+        if (r.chance(25)) {
+            *(int32_t*)(p + 0x78) = r.chance(30) ? 0 : r.range(1, 20000);
+            *(int32_t*)(p + 0x7c) = r.range(1, 20000);
+            *(int32_t*)(p + 0x80) = r.range(0, 3);
+            for (int d = 0; d < 14; d++) *(uint8_t*)(p + 0x84 + d) = (uint8_t)(r.chance(15) ? 1 : 0);
+        }
+        if (r.chance(10)) *(uint8_t*)(p + 0x92) = 0;
+    }
+    uint8_t* keys = (uint8_t*)0x4a2ba0;                        // keys held: the keyboard sets' scancodes
+    const int32_t* defs = (const int32_t*)0x4645bc;
+    for (int k = 0; k < 20; k++) if (defs[k] > 0 && defs[k] < 256) keys[defs[k]] = (uint8_t)(r.chance(20) ? 0x80 : 0);
+    for (int j = 0; j < 2; j++) {                              // the joysticks' scaled positions at the thresholds
+        static const int32_t v[] = {0x1d, 0x1e, 0x1f, 50, 0x45, 0x46, 0x47, 0, 100};
+        int32_t* s = (int32_t*)(0x46309c + 0x38 * j);
+        s[8] = v[r.range(0, 8)];
+        s[9] = v[r.range(0, 8)];
+        s[10] = r.chance(70) ? r.range(0, 3) : (r.chance(50) ? 0x4a : 0x8a);
+    }
+    if (r.chance(20)) G(int32_t, 0x4621e0) = r.chance(50) ? 0 : r.range(1, 500);
+    if (r.chance(20)) G(int32_t, 0x4621e8) = r.chance(50) ? 0 : r.range(1, 500);
+    if (G(int32_t, 0x46498c) == 0) G(int32_t, 0x46498c) = 1;
+    if (r.chance(30)) G(int32_t, 0x464964) = r.range(0, 1);                 // team play
+    if (r.chance(30)) G(int32_t, 0x464928) = r.range(0, 1);                 // lost net players revert to AI
+    if (r.chance(30)) G(int32_t, 0x464980) = r.range(0, 1);                 // pickups may cure
+    if (r.chance(20)) {                                                      // start positions at the edges
+        int32_t* sx = (int32_t*)0x46460c; int32_t* sy = (int32_t*)0x46465c;
+        const int k = r.range(0, 9);
+        sx[k] = r.chance(50) ? world_w() + r.range(-1, 1) : r.range(-2, 0);
+        sy[k] = r.chance(50) ? world_h() + r.range(-1, 1) : r.range(-2, 0);
+    }
+}
+static uint32_t you_target(Rng& r) {                       // the player under test, mutated hard
+    uint8_t* p = (uint8_t*)you_p(r.range(0, 9));
+    *(int32_t*)p = r.chance(85) ? 1 : 0;
+    *(uint8_t*)(p + 0x10) = (uint8_t)(r.chance(70) ? r.range(2, 3) : r.range(0, 4));
+    *(uint8_t*)(p + 0x11) = (uint8_t)r.range(0, 1);
+    if (r.chance(25)) {                                      // dying, the animation around "still counted alive"
+        *(int32_t*)(p + 8) = 1;
+        *(int32_t*)(p + 4) = you_death_type(r);
+        *(uint16_t*)(p + 0x30) = (uint16_t)(fuzz_original_at(0x412135, 0x19, 0, 0, 0, "value_get") + r.range(-1, 1));
+    } else *(int32_t*)(p + 8) = 0;
+    for (int b = 0x36; b <= 0x39; b++) *(uint8_t*)(p + b) = (uint8_t)(r.chance(40) ? 1 : 0);
+    if (r.chance(50)) *(uint8_t*)(p + 0x56 + 3) = (uint8_t)r.range(0, 1);   // kicker
+    if (r.chance(50)) *(uint8_t*)(p + 0x56 + 5) = (uint8_t)r.range(0, 1);   // punch
+    if (r.chance(30)) {                                      // a neighbour on the same cell (disease spread)
+        uint8_t* q = (uint8_t*)you_p(r.range(0, 9));
+        if (q != p) {
+            memcpy(q + 0x1c, p + 0x1c, 8);
+            *(int32_t*)q = 1; *(int32_t*)(q + 8) = r.range(0, 1); *(int32_t*)(q + 0x78) = 0;
+            *(int32_t*)(p + 0x78) = r.range(1, 5000); *(int32_t*)(p + 0x7c) = 20000; *(int32_t*)(p + 0x80) = 0;
+            *(uint8_t*)(p + 0x84 + r.range(0, 8)) = 1;
+        }
+    }
+    if (r.chance(40)) {                                      // a rolling bomb of theirs (the kicker's stop)
+        uint8_t* b = (uint8_t*)bomb_pick(r);
+        *(int32_t*)b = 1; *(int32_t*)(b + 4) = r.range(0, 2); *(int16_t*)(b + 0x2e) = 1; *(uint8_t*)(b + 0x39) = 0;
+        *(int16_t*)(b + 0x3e) = *(int16_t*)(p + 0x3e);
+        *(uint8_t*)(p + 0x39) = 1; *(uint8_t*)(p + 0x37) = 0;
+    }
+    return (uint32_t)p;
+}
+static void you_setup(Rng& r, FuzzCase& c) {
+    bomb_setup(r, c);
+    if (G(int32_t, 0x464958) <= 0) G(int32_t, 0x464958) = r.range(16, 18);   // (before a match: no frame time yet --
+                                                            //  a flying-off death's ms loop would never end)
+    you_mutate(r);
+}
+static void make_you_p(Rng& r, FuzzCase& c) {               // (a player, a small number: killer / type / flag)
+    you_setup(r, c);
+    c.args = {you_target(r), (uint32_t)r.range(-1, 14), r.next(), r.next(), c.stack};
+}
+static void make_you_catch(Rng& r, FuzzCase& c) {          // you_catch_disease: alone, or a client (it re-rolls the swap; no sends)
+    make_you_p(r, c);
+    c.args.edx = (uint32_t)r.range(0, 1);
+    if (r.chance(50)) G(int32_t, 0x460058) = 1;
+}
+static void make_you_pickup(Rng& r, FuzzCase& c) {          // you_pickup_powerup (a player, a power-up record)
+    you_setup(r, c);
+    const uint32_t g = G(uint32_t, 0x462214);
+    const int32_t np = G(int32_t, 0x462218);
+    uint32_t pw = g && np > 0 ? g + 0x98 * (uint32_t)r.range(0, np - 1) : 0;
+    if (pw) { *(int32_t*)pw = 1; *(int32_t*)(pw + 4) = r.chance(95) ? r.range(0, 12) : r.range(13, 14); }
+    if (r.chance(30)) G(int32_t, 0x464980) = r.range(0, 1);
+    c.args = {you_target(r), pw, r.next(), r.next(), c.stack};
+}
+static void make_you_drop(Rng& r, FuzzCase& c) {            // you_drop_bomb (a player, col, row, delay)
+    you_setup(r, c);
+    c.args = {you_target(r), (uint32_t)world_col(r), (uint32_t)world_row(r), (uint32_t)r.range(0, 9), c.stack};
+}
+static void make_you_none(Rng& r, FuzzCase& c) {            // no arguments (a number each, unused)
+    you_setup(r, c);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_you_i(Rng& r, FuzzCase& c) {               // (an index, in range or just out; a small value)
+    you_setup(r, c);
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : r.chance(50) ? -1 : 10), (uint32_t)r.range(0, 3), (uint32_t)r.range(0, 3), r.next(), c.stack};
+}
+static void make_you_i9(Rng& r, FuzzCase& c) {              // (an index 0..9: the unchecked ones)
+    you_setup(r, c);
+    const int i = r.range(0, 9);
+    if (r.chance(50)) *(uint8_t*)(you_p(i) + 0x10) = 4;      // a network player
+    c.args = {(uint32_t)i, (uint32_t)r.range(0, 3), r.next(), r.next(), c.stack};
+}
+static void make_you_ptrs(Rng& r, FuzzCase& c) {            // you_get_control (i, &type, &num); find_winner (buf)
+    you_setup(r, c);
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : 10), r.chance(80) ? (uint32_t)c.buffer(4, "type") : 0u, r.chance(80) ? (uint32_t)c.buffer(4, "num") : 0u, r.next(), c.stack};
+}
+static void make_you_winner(Rng& r, FuzzCase& c) {         // you_find_winner (a text buffer, or none)
+    you_setup(r, c);
+    if (r.chance(30)) G(int32_t, 0x464964) = r.range(0, 1);
+    c.args = {r.chance(80) ? (uint32_t)c.buffer(0x100, "buf") : 0u, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_you_src(Rng& r, FuzzCase& c) {             // player_set_name (i, src) / player_set_net_info (i, ms, len, src)
+    you_setup(r, c);
+    uint8_t* s = c.buffer(16, "src", false);
+    for (int i = 0; i < 16; i++) s[i] = (uint8_t)r.range(0, 3);
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : 10), (uint32_t)s, (uint32_t)r.range(0, 20000), (uint32_t)s, c.stack};
+}
+static void make_you_set_net(Rng& r, FuzzCase& c) {
+    make_you_src(r, c);
+    c.args.edx = (uint32_t)r.range(0, 20000);
+}
+static void make_you_cell(Rng& r, FuzzCase& c) {            // (col, row, a distance)
+    you_setup(r, c);
+    c.args = {(uint32_t)world_col(r), (uint32_t)world_row(r), (uint32_t)r.range(0, 3), r.next(), c.stack};
+    if (r.chance(60) && G(int32_t, 0x4648a4) > 0 && G(int32_t, 0x4648a0) > 0) {   // a player's own cell
+        const uint8_t* q = (const uint8_t*)you_target(r);
+        c.args.eax = (uint32_t)((*(const int32_t*)(q + 0x1c) - G(int32_t, 0x464898)) / G(int32_t, 0x4648a4));
+        c.args.edx = (uint32_t)((*(const int32_t*)(q + 0x20) - G(int32_t, 0x4648a8)) / G(int32_t, 0x4648a0));
+    }
 }
 
 static const FuzzTarget k_targets[] = {
@@ -6691,6 +6870,60 @@ static const FuzzTarget k_targets[] = {
     {"bomb_update", 0, make_bomb_update_x87},
     {"bombs_update_early", 0, make_bomb_update},
     {"bombs_update_late", 0, make_bomb_update},
+    {"you_enforce_powerup_limits", 0, make_you_p},
+    {"you_cure_diseases", 0, make_you_p},
+    {"you_getinput", 0, make_you_p},
+    {"player_step", 0, make_you_p},
+    {"you_spawn_sparkle", 0, make_you_p},
+    {"you_bomb_on_head", 0, make_you_p},
+    {"player_update", 0, make_you_p},
+    {"you_die", 0, make_you_p},
+    {"you_kill", 0, make_you_p},
+    {"you_catch_disease", 0, make_you_catch},
+    {"you_enforce_powerup_limit", 0, make_you_p},
+    {"player_pick_random_target", 0, make_you_p},
+    {"you_pickup_powerup", 0, make_you_pickup},
+    {"you_drop_bomb", 0, make_you_drop},
+    {"you_update_all", 0, make_you_none},
+    {"you_clear_controls", 0, make_you_none},
+    {"you_clear_network_controls", 0, make_you_none},
+    {"you_assign_default_controls", 0, make_you_none},
+    {"you_init", 0, make_you_none},
+    {"you_free", 0, make_you_none},
+    {"you_reset_round", 0, make_you_none},
+    {"you_shuffle_start_positions", 0, make_you_none},
+    {"you_count_active", 0, make_you_none},
+    {"you_get_alive_humans", 0, make_you_none},
+    {"you_get_alive_count", 0, make_you_none},
+    {"you_count_control_conflicts", 0, make_you_none},
+    {"you_resolve_control_conflicts", 0, make_you_none},
+    {"you_no_humans", 0, make_you_none},
+    {"players_save_controls", 0, make_you_none},
+    {"players_restore_controls", 0, make_you_none},
+    {"player_reserve_ai_slot", 0, make_you_none},
+    {"you_count_sides", 0, make_you_none},
+    {"you_award_winner", 0, make_you_none},
+    {"you_die_remote", 0, make_you_i},
+    {"you_get_points", 0, make_you_i},
+    {"you_get_kills", 0, make_you_i},
+    {"you_add_points", 0, make_you_i},
+    {"you_get_team", 0, make_you_i},
+    {"you_set_team", 0, make_you_i},
+    {"you_set_control", 0, make_you_i},
+    {"you_cycle_control", 0, make_you_i},
+    {"player_set_field_6a", 0, make_you_i},
+    {"player_set_field_6c", 0, make_you_i},
+    {"player_set_watched", 0, make_you_i},
+    {"player_is_active_alive", 0, make_you_i},
+    {"you_drop_network_player", 0, make_you_i9},
+    {"player_release_ai_slot", 0, make_you_i9},
+    {"you_get_control", 0, make_you_ptrs},
+    {"you_find_winner", 0, make_you_winner},
+    {"player_set_name", 0, make_you_src},
+    {"player_set_net_info", 0, make_you_set_net},
+    {"you_player_at_cell", 0, make_you_cell},
+    {"you_local_player_at_cell", 0, make_you_cell},
+    {"you_cell_clear_of_players", 0, make_you_cell},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };

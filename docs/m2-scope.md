@@ -256,6 +256,19 @@ Done:
 
 | 2.5b bombs (2026-10-15) | `hook/bomb_lib.h` (the bomb record, the pending net explodes, the explode queue, the influence grid, the player fields bombs touch, `bomb_update`'s full behaviour as reference), `hook/rw_bomb_place.cpp` (the pending table, init / reset / free, allocation, `bomb_at`, `bomb_place` with its dud roll, the cell tests, the explode queue, net explodes), `hook/rw_bomb_act.cpp` (the per-frame wrappers, kicks, punches, grabs, triggers, net moves, the influence grid); `bomb_update` whole in `hook/gnw_asm.asm` (its x87 arc; an inline jump table) -- 36 functions, header and files by three subagents | 1k fuzz cases per function in mutated snapshots (bombs in every state / type / motion, shared owners and ids, positions on and off cell centres, ages around the fuse, the queue and the pending table at their edges, holders among the real players; `bomb_update` through the x87 shim with the game's masked control word); planted bugs all caught; all six sessions IDENTICAL; the shadowable ones shadowed with 0 differences |
 
+| 2.5c players (2026-10-15) | `hook/you_lib.h` (the player record, 10 static at 0x461bc4; teams, input tables, controls, `player_update`'s state map), `hook/rw_player_update.cpp` (`player_update`, 6.8 KB: spawning, dying, flames and pickups, disease spread, input or AI, movement and conveyors, actions, drawing, bombs), `hook/rw_you_mech.cpp` (`player_step`, input, pickups, diseases, dying and kills, bomb drops, power-up limits, bombs on the head, sparkles), `hook/rw_you_misc.cpp` (the round, controls, teams, counts and winners, cell queries, the network setters, AI slots) -- 54 functions, header and files by four subagents | 1k fuzz cases per function in mutated snapshots (the player under test pushed hard: every control type with keys held and joysticks at their thresholds, dying around "still alive", buttons and their edges, a neighbour to catch a disease, rolling bombs of its own; teams, options, start positions at the arena's edges); planted bugs all caught; all six sessions IDENTICAL; the shadowable ones shadowed |
+
+2.5c kept: `you_kill` ignores invulnerability and `player_update` runs the dying branch anyway; FINISH can run more
+than once a frame; `you_die` sends the victim's score and leaves the player's held bomb pointing at the freed record
+(the next throw punches it); the "random" power-up writes its roll into the power record; the speed is divided
+unsigned (enough clogs walk billions of pixel steps); an unknown death number's animation lookup never ends; the
+team byte indexes 2-entry arrays unchecked (`you_count_sides` with team 7 and up reaches its own saved registers,
+which a rewrite can't reproduce: teams are 0/1 in play); `player_set_name` / `player_set_net_info` /
+`player_set_field_6a` / `_6c` are misnamed (powers, disease state, points, kills). Fuzz tooling: a watchdog stops a
+case that runs over 10 s (FUZZ_HANG_MS), names where it was, and skips it like a fault; snapshot cases seed `rand`
+afresh (they had all started from one state); snapshots drop the recording's DirectInput devices; worlds that no
+game makes (death numbers without an animation, negative speeds, no frame time before a match) are kept out.
+
 2.5b kept: searches that run off the end leave the last record's address in EAX; `bomb_place` applies a pending
 net explode without freeing it; `bomb_kick` sends the "push" message and `bomb_punch` the "kick" one;
 `bomb_start_punch` clears the bomb's holder but not the player's link back; the influence grid's size is a byte

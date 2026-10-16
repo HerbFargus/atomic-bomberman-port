@@ -581,10 +581,45 @@ static std::vector<uint32_t> dirty_pages() {
 static uint8_t* ref_page(uint32_t page) { return g_ref.data() + (page - k_watch_lo); }
 
 // ---- running a target ---------------------------------------------------------------------------------
+// A hang: a side that runs longer than FUZZ_HANG_MS (10 s) is stopped by a watchdog thread, which suspends the
+// main thread, notes where it was (and the code addresses on its stack), and sends it to raise k_hang_code --
+// so the case ends like a fault: skipped when it's the original's, a difference when only the rewrite hangs.
+static const DWORD k_hang_code = 0xe0000b0b;
+static HANDLE g_main_thread;
+static volatile LONG g_watch_armed;
+static volatile DWORD g_watch_start;
+static char g_hang_where[120];
+static void hang_raise() { RaiseException(k_hang_code, 0, 0, 0); }
+static DWORD WINAPI watchdog(void*) {
+    char v[16];
+    const DWORD limit = GetEnvironmentVariableA("FUZZ_HANG_MS", v, sizeof v) ? (DWORD)atoi(v) : 10000;
+    for (;;) {
+        Sleep(200);
+        if (!g_watch_armed || GetTickCount() - g_watch_start < limit) continue;
+        SuspendThread(g_main_thread);
+        CONTEXT ctx;
+        ctx.ContextFlags = CONTEXT_FULL;
+        if (g_watch_armed && GetThreadContext(g_main_thread, &ctx)) {
+            int n = sprintf(g_hang_where, "at 0x%08lx", ctx.Eip);
+            const uint32_t* sp = (const uint32_t*)ctx.Esp;
+            for (int k = 0, m = 0; k < 256 && m < 6; k++)
+                if (sp[k] >= 0x401000 && sp[k] < 0x458000) { n += sprintf(g_hang_where + n, " %x", sp[k]); m++; }
+            ctx.Esp = (ctx.Esp - 256) & ~15u;
+            ctx.Eip = (DWORD)(uintptr_t)hang_raise;
+            SetThreadContext(g_main_thread, &ctx);
+            g_watch_armed = 0;
+        }
+        ResumeThread(g_main_thread);
+    }
+}
+static void watch_arm() { g_watch_start = GetTickCount(); g_watch_armed = 1; }
+static void watch_disarm() { g_watch_armed = 0; }
+
 // Both sides run under one handler: a trapped import or a fault ends the run, named in g_trap_name.
 static int caught(EXCEPTION_POINTERS* e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
-    if (code != k_trap_code) sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
+    if (code == k_hang_code) sprintf(g_trap_name, "a hang (stopped %s)", g_hang_where);
+    else if (code != k_trap_code) sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
     {
         static bool trace = GetEnvironmentVariableA("FUZZ_TRACE_SETUP", 0, 0) != 0;
         if (trace) {                                         // (the code addresses on the stack: who got there)
@@ -684,7 +719,9 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         uint32_t r_orig = 0;
         const bool asm_fn = (f->flags & PORT_ASM) != 0;
         X87Io x_orig = c.x87;
+        watch_arm();
         bool ran = asm_fn ? run_x87(&x_orig, f->addr) : run_original(f, c.args, &r_orig);
+        watch_disarm();
         if (ran && c.normalize) c.normalize();
         if (trace) fprintf(stderr, "  the original %s\n", ran ? "ran" : "stopped");
         std::vector<uint32_t> d1 = dirty_pages();
@@ -706,7 +743,9 @@ static int fuzz_target(const FuzzTarget& t, uint64_t iterations, uint64_t seed) 
         __asm fldcw cw0
         uint32_t r_new = 0;
         X87Io x_new = c.x87;
+        watch_arm();
         bool ran_new = asm_fn ? run_x87(&x_new, (uint32_t)f->thunk_new) : run_rewrite(f, c.args, &r_new);
+        watch_disarm();
         if (ran_new && c.normalize) c.normalize();
         __asm fldcw cw0
         std::vector<uint32_t> d2 = dirty_pages();
@@ -868,6 +907,9 @@ int main(int argc, char** argv) {
     if (!GetEnvironmentVariableA("BMPORT_FUZZ_CHILD", 0, 0)) return relaunch();
     setvbuf(stdout, 0, _IONBF, 0);                     // a crash mustn't swallow the report
     SetThreadAffinityMask(GetCurrentThread(), 1);      // one core: CPUID's EBX holds the APIC ID of the one it ran on
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_main_thread, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS);
+    CloseHandle(CreateThread(0, 0, watchdog, 0, 0, 0));
     const char* exe = "out\\bm95.exe";
     uint64_t n = 1000000, seed = 1;
     std::vector<std::string> only;
