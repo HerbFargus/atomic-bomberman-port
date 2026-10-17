@@ -124,16 +124,33 @@ uint32_t stosd_(uint32_t* p, uint32_t pat, uint32_t n) {
     return u(p);
 }
 
+// __GRO's touch, from this helper's own stack pointer down -- below everything live (a C++ loop starting at
+// one of chk_'s locals wrote over chk_'s own saved registers; nothing reached __CHK until the network drivers)
+__declspec(naked) void __stdcall gro_touch(uint32_t size) {
+    __asm {
+        push eax
+        push ebx
+        mov eax, [esp + 0xc]
+        mov ebx, 0xfffffffc
+    touch:
+        mov [esp + ebx], ebx
+        sub ebx, 0x1000
+        sub eax, 0x1000
+        jg touch
+        pop ebx
+        pop eax
+        ret 4
+    }
+}
+
 // __CHK: the stack probe at a function's start (its size pushed): too little left above the thread's
-// stack bottom is fatal; else the pages it will use are touched (here, below this frame)
+// stack bottom is fatal; else the pages it will use are touched (gro_touch, as __GRO does)
 uint32_t chk_(const WatcomArgs& a) {
     uint32_t size = a.stack[0];
     uint32_t esp = u(a.stack) - 4 - 8;              // ESP as __STK compares it (its return address and EAX pushed)
     if (size >= esp || esp - size <= *(uint32_t*)watcall(G(uint32_t, 0x45c630)))
         watcall(game::__fatal_runtime_error_addr, 0x45c590, 1);   // "Stack Overflow!"
-    volatile uint8_t probe;
-    for (int32_t left = (int32_t)size, k = 0; left > 0; left -= 0x1000, k++)
-        *((volatile uint32_t*)&probe - 1 - k * 0x400) = 0xfffffffc - k * 0x1000;
+    gro_touch(size);
     return a.eax;
 }
 

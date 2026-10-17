@@ -46,3 +46,8 @@ entry 40341f roulette_slot_y
 # handed to sprintf as a double -- whole
 range 413d45 413fb9
 entry 413d45 misc_show_info
+
+# the network's shutdown (stage 2.7c): closes the driver and logs the session's figures to critlog, one of them a
+# ratio worked out on the x87 -- whole
+range 40c4db 40c678
+entry 40c4db net1_shutdown

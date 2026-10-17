@@ -4,6 +4,7 @@
 #include "game_api.h"
 #include "port.h"
 #include "osreplay.h"
+#include "net_lib.h"
 #include <stdio.h>
 #include <string.h>
 #include <mmsystem.h>
@@ -34,6 +35,39 @@ static PortFn* volatile g_current;            // the function a shadow check is 
 static const int k_max_regions = 4096;    // (the game reaches 256+ mini heaps in a long session)
 static const uint32_t k_region_pool = 96u << 20;     // bytes of footprint a shadow check can save
                                                      // (the whole heap: ~20 MB in a match)
+
+// The two reliable ones (powers, disease) also leave it in their resend copies (heap): those bytes take the
+// original's value before the footprint comparison.
+static void resend_garbage_sync(PortRegion* regions, uint8_t** region_after, int nr) {
+    const uint32_t tab = *(const uint32_t*)0x460014;
+    if (!tab) return;
+    auto sync = [&](uint32_t a) {
+        for (int i = 0; i < nr; i++) {
+            const uint32_t p = (uint32_t)regions[i].p;
+            if (p && a >= p && a < p + regions[i].n) { *(uint8_t*)a = region_after[i][a - p]; return; }
+        }
+    };
+    for (uint32_t k = 0; k < NET_RESENDS; k++) {
+        const uint32_t copy = *(const uint32_t*)(tab + NET_RESEND_REC * k);
+        if (!copy) continue;
+        const int type = *(const int16_t*)(copy + 0xa), n = *(const int16_t*)(copy + 6);
+        if (type == NET_MSG_PLAYER_POWERS && n > 0x11) sync(copy + 0xc + 0x11);
+        if (type == NET_MSG_PLAYER_DISEASE && n > 0x15) { sync(copy + 0xc + 0x14); sync(copy + 0xc + 0x15); }
+    }
+}
+
+// (for net.cpp, which can't take net_lib.h's names)
+bool net_packet_defined(const uint8_t* pkt, int len, int off) { return net_packet_byte_defined(pkt, len, off); }
+
+// Five network messages are only partly filled; the rest is the original's stack (net_lib.h). Those bytes of the
+// packet being built (as the original left it) don't count.
+static bool packet_garbage(uint32_t addr) {
+    const uint32_t pkt = 0x45eff4, cap = 0x258;
+    if (addr < pkt || addr >= pkt + cap) return false;
+    const int32_t len = *(const int32_t*)(g_after + (0x460010 - k_static_lo)) + NET_PACKET_HEADER;
+    if (len <= 0 || len > (int32_t)cap) return false;
+    return !net_packet_byte_defined(g_after + (pkt - k_static_lo), len, (int)(addr - pkt)) && (int)(addr - pkt) < len;
+}
 
 static uint32_t call_original(PortFn* f, const WatcomArgs& a) {
     if (f->flags & PORT_CDECL) return cdecl_call((uint32_t)f->trampoline, k_cdecl_words, a.stack);
@@ -128,6 +162,7 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
 
     char msg[256], where[96];
     if (os_replay_compare(msg, sizeof msg)) report(f, msg);
+    if (!strncmp(f->name, "net1_", 5)) resend_garbage_sync(regions, region_after, nr);
     if (!(f->flags & PORT_VOID) && r_new != r_orig) {
         _snprintf(msg, sizeof msg, "returned 0x%x, the original 0x%x", r_new, r_orig);
         report(f, msg);
@@ -136,11 +171,13 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f) {
     if (memcmp(now, g_after, k_static_n)) {
         uint32_t first = 0, count = 0;
         for (uint32_t i = 0; i < k_static_n; i++)
-            if (now[i] != g_after[i]) { if (!count) first = i; count++; }
-        name_of(k_static_lo + first, where, sizeof where);
-        _snprintf(msg, sizeof msg, "%u static byte(s) differ, the first at %s: 0x%02x, the original 0x%02x",
-                  count, where, now[first], g_after[first]);
-        report(f, msg);
+            if (now[i] != g_after[i] && !packet_garbage(k_static_lo + i)) { if (!count) first = i; count++; }
+        if (count) {
+            name_of(k_static_lo + first, where, sizeof where);
+            _snprintf(msg, sizeof msg, "%u static byte(s) differ, the first at %s: 0x%02x, the original 0x%02x",
+                      count, where, now[first], g_after[first]);
+            report(f, msg);
+        }
     }
     for (int i = 0; i < nr; i++) {
         if (!regions[i].p || !memcmp(regions[i].p, region_after[i], regions[i].n)) continue;

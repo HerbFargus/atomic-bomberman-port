@@ -87,12 +87,23 @@ struct Keyboard : IDirectInputDeviceA {
     HRESULT STDMETHODCALLTYPE EnumObjects(LPDIENUMDEVICEOBJECTSCALLBACKA cb, LPVOID r, DWORD f) override { return real->EnumObjects(cb, r, f); }
     HRESULT STDMETHODCALLTYPE GetProperty(REFGUID g, LPDIPROPHEADER p) override { return real->GetProperty(g, p); }
     HRESULT STDMETHODCALLTYPE SetProperty(REFGUID g, LPCDIPROPHEADER p) override { return real->SetProperty(g, p); }
-    // A replay says yes without asking: Windows only lets a foreground keyboard be acquired while the
-    // window is in front (a recording's always was), and the game's start-up reads the keyboard only
-    // when it got it -- so a replay launched behind another window would part from its recording.
+    // Windows only lets a foreground keyboard be acquired while the window is in front, and the game
+    // reads the keyboard only when it got it. A recording keeps each answer; a replay gives it back
+    // whatever its own window is doing. (Recordings from before that were all made in front: DI_OK.)
     HRESULT STDMETHODCALLTYPE Acquire() override {
         HRESULT hr = real->Acquire();
-        return session_replaying() ? DI_OK : hr;
+        if (session_replaying()) {
+            const uint8_t next = session_peek_kind();
+            if (next == SK_KBD_ACQUIRE) {
+                int32_t v = DI_OK;
+                session_io(SK_KBD_ACQUIRE, &v, sizeof v);
+                return (HRESULT)v;
+            }
+            return DI_OK;
+        }
+        int32_t v = (int32_t)hr;
+        session_io(SK_KBD_ACQUIRE, &v, sizeof v);
+        return hr;
     }
     HRESULT STDMETHODCALLTYPE Unacquire() override { return real->Unacquire(); }
     HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD n, LPVOID s) override {

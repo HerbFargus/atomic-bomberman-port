@@ -22,10 +22,17 @@
 //    listens for the host's broadcasts at first, so a client says hello to its host every second (which
 //    also keeps its router's mapping open); clients not heard from for 30 s are forgotten.
 // Anything that isn't an IPX socket goes to the real Winsock.
+//
+// Sessions (session.cpp): a recording keeps what these calls hand the game -- the socket, bind's result, its
+// address (the node is random), each bytes-waiting answer, each datagram read (with its sender and error) -- and
+// for each send its result and a fingerprint of where it went and what it said. A replay answers from that and
+// touches no network: its socket is a stand-in, and a send whose fingerprint differs ends the replay there. So
+// each copy of a network game replays on its own, its sends checked.
 #define _CRT_SECURE_NO_WARNINGS
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "bmport.h"
+#include "osreplay.h"
 #include <stdio.h>
 #include <string.h>
 #include <deque>
@@ -67,6 +74,7 @@ struct Sock {
     SOCKET udp = INVALID_SOCKET;
     uint16_t ipx_socket = 0;                           // network order
     std::deque<Packet> inbox;                          // for the game
+    bool stand_in = false;                             // a session replay's: no UDP socket behind it
 };
 static std::map<SOCKET, Sock*> g_socks;
 // traffic, logged every 5 s while a socket is open: game packets sent (broadcast / direct), delivered
@@ -106,6 +114,7 @@ static void lan_broadcast(Sock* s, const Wire& w, const uint8_t* data, int len) 
 
 // Read every waiting datagram: keep what is for the game, pass on what a host should.
 static void pump(Sock* s) {
+    if (s->stand_in) return;
     for (;;) {
         uint8_t buf[sizeof(Wire) + 1024];
         sockaddr_in from; int fl = sizeof from;
@@ -174,6 +183,7 @@ void net_pump() {
     ULONGLONG now = GetTickCount64();
     static ULONGLONG hello_at;
     for (auto& s : g_socks) {
+        if (s.second->stand_in) continue;
         if (g_client && s.second->ipx_socket && now - hello_at >= 1000) {
             Wire w = {};
             w.magic = k_magic; w.version = k_version; w.flags = F_VIA_RELAY | F_HELLO;
@@ -370,6 +380,172 @@ static int WINAPI my_closesocket(SOCKET so) {
     return closesocket(so);
 }
 
+
+// ---- sessions: what the game is handed, recorded or answered from a recording -----------------------
+static bool replaying_net() { return session_replaying(); }
+static uint32_t fingerprint(const void* a, int an, const void* b, int bn) {   // FNV-1a over both
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < an; i++) { h ^= ((const uint8_t*)a)[i]; h *= 16777619u; }
+    for (int i = 0; i < bn; i++) { h ^= ((const uint8_t*)b)[i]; h *= 16777619u; }
+    return h;
+}
+
+static SOCKET WINAPI s_socket(int af, int type, int proto) {
+    if (af != AF_IPX_) return socket(af, type, proto);
+    uint32_t v = 0;
+    if (replaying_net()) {
+        if (!session_io(SK_NET_SOCKET, &v, sizeof v)) { WSASetLastError(WSAENETDOWN); return INVALID_SOCKET; }
+        if (v != (uint32_t)INVALID_SOCKET) {
+            EnterCriticalSection(&g_cs);
+            Sock* s = new Sock; s->udp = (SOCKET)v; s->stand_in = true;
+            g_socks[(SOCKET)v] = s;
+            LeaveCriticalSection(&g_cs);
+            session_net_opened();
+        }
+        return (SOCKET)v;
+    }
+    SOCKET r = my_socket(af, type, proto);
+    v = (uint32_t)r;
+    session_io(SK_NET_SOCKET, &v, sizeof v);
+    return r;
+}
+static int WINAPI s_bind(SOCKET so, const sockaddr* a, int len) {
+    Sock* s = find(so);
+    if (!s) return bind(so, a, len);
+    int32_t rc[2] = {0, 0};
+    if (replaying_net()) {
+        s->ipx_socket = ((const IpxAddr*)a)->socket;
+        session_io(SK_NET_BIND, rc, sizeof rc);
+        WSASetLastError(rc[1]);
+        return rc[0];
+    }
+    rc[0] = my_bind(so, a, len);
+    rc[1] = rc[0] ? WSAGetLastError() : 0;
+    session_io(SK_NET_BIND, rc, sizeof rc);
+    return rc[0];
+}
+#pragma pack(push, 1)
+struct AddrRec { int32_t rc, err, len; IpxAddr a; };
+struct WaitRec { int32_t rc, err; uint32_t n; };
+struct SendRec { int32_t rc, err; uint32_t print; };
+struct RecvRec { int32_t rc, err, n, fromlen; IpxAddr from; };
+#pragma pack(pop)
+static int WINAPI s_getsockname(SOCKET so, sockaddr* a, int* len) {
+    Sock* s = find(so);
+    if (!s) return getsockname(so, a, len);
+    AddrRec r = {};
+    if (replaying_net()) {
+        session_io(SK_NET_ADDR, &r, sizeof r);
+    } else {
+        r.len = *len;
+        r.rc = my_getsockname(so, (sockaddr*)&r.a, &r.len);
+        r.err = r.rc ? WSAGetLastError() : 0;
+        session_io(SK_NET_ADDR, &r, sizeof r);
+    }
+    if (r.rc == 0) { memcpy(a, &r.a, sizeof r.a); *len = r.len; }
+    WSASetLastError(r.err);
+    return r.rc;
+}
+static int WINAPI s_ioctlsocket(SOCKET so, long cmd, u_long* arg) {
+    Sock* s = find(so);
+    if (!s || cmd != FIONREAD) return s && s->stand_in ? (cmd == FIONBIO ? 0 : SOCKET_ERROR) : my_ioctlsocket(so, cmd, arg);
+    WaitRec r = {};
+    if (replaying_net()) {
+        session_io(SK_NET_WAITING, &r, sizeof r);
+    } else {
+        r.rc = my_ioctlsocket(so, cmd, arg);
+        r.err = r.rc ? WSAGetLastError() : 0;
+        r.n = r.rc ? 0 : (uint32_t)*arg;
+        session_io(SK_NET_WAITING, &r, sizeof r);
+    }
+    if (r.rc == 0) *arg = r.n;
+    WSASetLastError(r.err);
+    return r.rc;
+}
+// A send: its result and fingerprint, then (recordings since 2.7a) the bytes. The game sends fixed-size messages
+// it has only partly filled -- the rest is whatever its stack held (pointers, return addresses into Windows'
+// DLLs, which move every run) -- so a replay's bytes can't all match: a different length parts the replay; for
+// the bytes, a difference counts only where the recorded packet defines the byte (net_lib.h's per-message masks;
+// the 6-byte ipx_wire_header first): those are counted and the first few sends' offsets logged (net_report at exit).
+static uint64_t g_sends_checked, g_sends_differing, g_bytes_differing;
+static int WINAPI s_sendto(SOCKET so, const char* buf, int len, int flags, const sockaddr* to, int tolen) {
+    Sock* s = find(so);
+    if (!s) return sendto(so, buf, len, flags, to, tolen);
+    const uint32_t print = fingerprint(to, to && tolen > 0 ? (tolen < 14 ? tolen : 14) : 0, buf, len > 0 ? len : 0);
+    SendRec r = {};
+    if (replaying_net()) {
+        if (session_io(SK_NET_SEND, &r, sizeof r)) {
+            g_sends_checked++;
+            if (session_peek_kind() == SK_NET_SEND) {          // the bytes (a different length parts it)
+                std::vector<uint8_t> rec(len > 0 ? len : 0);
+                if (session_io(SK_NET_SEND, rec.data(), (uint32_t)rec.size()) && r.print != print) {
+                    auto differs = [&](int k) {
+                        return rec[k] != (uint8_t)buf[k] && (k < 6 ||
+                               net_packet_defined(rec.data() + 6, len - 6, k - 6));
+                    };
+                    int n = 0;
+                    for (int k = 0; k < len; k++) if (differs(k)) n++;
+                    if (n) {
+                        g_sends_differing++; g_bytes_differing += n;
+                        if (g_sends_differing <= 8) {
+                            std::string offs;
+                            for (int k = 0, m = 0; k < len && m < 12; k++)
+                                if (differs(k)) { offs += " +" + std::to_string(k); m++; }
+                            logf("net: a %d-byte send differs from the recording in %d byte(s):%s", len, n, offs.c_str());
+                        }
+                    }
+                }
+            } else if (r.print != print) {                     // (a recording from before the bytes were kept)
+                g_sends_differing++;
+            }
+        }
+        WSASetLastError(r.err);
+        return r.rc;
+    }
+    r.rc = my_sendto(so, buf, len, flags, to, tolen);
+    r.err = r.rc < 0 ? WSAGetLastError() : 0;
+    r.print = print;
+    session_io(SK_NET_SEND, &r, sizeof r);             // (both or neither: the same conditions)
+    session_io(SK_NET_SEND, (void*)buf, len > 0 ? (uint32_t)len : 0);
+    return r.rc;
+}
+void net_report() {
+    if (g_sends_checked)
+        logf("net: %llu sends checked against the recording, %llu with differing bytes (%llu bytes; the game's "
+             "uninitialised stack in partly filled messages masked)",
+             g_sends_checked, g_sends_differing, g_bytes_differing);
+}
+static int WINAPI s_recvfrom(SOCKET so, char* buf, int len, int flags, sockaddr* from, int* fromlen) {
+    Sock* s = find(so);
+    if (!s) return recvfrom(so, buf, len, flags, from, fromlen);
+    RecvRec r = {};
+    if (replaying_net()) {
+        if (!session_io(SK_NET_RECV, &r, sizeof r)) { WSASetLastError(WSAEWOULDBLOCK); return SOCKET_ERROR; }
+        if (r.n > 0 && r.n <= len) session_io(SK_NET_RECV, buf, (uint32_t)r.n);
+    } else {
+        r.fromlen = fromlen ? *fromlen : 0;
+        r.rc = my_recvfrom(so, buf, len, flags, from ? (sockaddr*)&r.from : 0, fromlen ? &r.fromlen : 0);
+        r.err = r.rc < 0 ? WSAGetLastError() : 0;
+        r.n = r.rc > 0 ? r.rc : (r.err == WSAEMSGSIZE ? len : 0);
+        session_io(SK_NET_RECV, &r, sizeof r);
+        if (r.n > 0) session_io(SK_NET_RECV, buf, (uint32_t)r.n);
+    }
+    if (from && fromlen && r.fromlen > 0 && r.fromlen <= *fromlen) { memcpy(from, &r.from, r.fromlen); *fromlen = r.fromlen; }
+    WSASetLastError(r.err);
+    return r.rc;
+}
+static int WINAPI s_closesocket(SOCKET so) {
+    Sock* s = find(so);
+    if (s && s->stand_in) {
+        EnterCriticalSection(&g_cs);
+        g_socks.erase(so);
+        delete s;
+        LeaveCriticalSection(&g_cs);
+        return 0;
+    }
+    return my_closesocket(so);
+}
+
 // ---- one copy per PC, lifted --------------------------------------------------------------------
 // GNW refuses to start while GNW95MUTEX exists, and a second named mutex (0x43e5cc) flags another copy
 // too. Every named mutex the game makes gets this process's id in its name, so two copies can run on one
@@ -426,12 +602,13 @@ void net_init() {
     }
 
     struct { int ord; void* fn; } hooks[] = {
-        {23, (void*)my_socket}, {2, (void*)my_bind}, {6, (void*)my_getsockname}, {21, (void*)my_setsockopt},
-        {12, (void*)my_ioctlsocket}, {20, (void*)my_sendto}, {17, (void*)my_recvfrom}, {3, (void*)my_closesocket},
+        {23, (void*)s_socket}, {2, (void*)s_bind}, {6, (void*)s_getsockname}, {21, (void*)my_setsockopt},
+        {12, (void*)s_ioctlsocket}, {20, (void*)s_sendto}, {17, (void*)s_recvfrom}, {3, (void*)s_closesocket},
     };
     int ok = 0;
     for (auto& h : hooks) ok += iat_patch_ordinal("wsock32.dll", h.ord, h.fn) != 0;
     real_CreateMutexA = (CreateMutexA_t)iat_patch("kernel32.dll", "CreateMutexA", (void*)my_CreateMutexA);
     logf("net: %d of 8 Winsock calls redirected (IPX over UDP %u)%s", ok, g_port,
          real_CreateMutexA ? "; more than one copy may run" : "");
+    os_replay_install_net();                           // (a shadow check replays them to the rewrite)
 }

@@ -302,6 +302,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         install();
     } else if (reason == DLL_PROCESS_DETACH) {
         session_exit();
+        net_report();
         port_report();
         logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
              rw_map_cell_calls(), rw_map_cell_off_grid(), g_frames);

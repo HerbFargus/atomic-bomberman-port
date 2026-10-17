@@ -38,12 +38,15 @@ uint64_t frame_count();          // passes through get_input so far
 
 // net.cpp: the game's IPX, carried over UDP.
 void net_init();
+void net_report();               // at exit: how the sends compared with a recording
+bool net_packet_defined(const uint8_t* pkt, int len, int off);   // net_lib.h's masks: a net1 packet byte the game wrote
 void net_pump();                 // read and pass on waiting datagrams (once a frame)
 
 // session.cpp: record a run of the game and replay it, checking every frame (M2's main check).
 enum SessionKind : uint8_t {
     SK_FRAME = 1, SK_TIME, SK_TICK, SK_LOCALTIME, SK_ASYNCKEY, SK_KEYSTATE,
-    SK_KBD_DATA, SK_KBD_STATE, SK_MOUSE, SK_JOY_NUM, SK_JOY_CAPS, SK_JOY_POS, SK_DS_STATUS, SK_DS_POS
+    SK_KBD_DATA, SK_KBD_STATE, SK_MOUSE, SK_JOY_NUM, SK_JOY_CAPS, SK_JOY_POS, SK_DS_STATUS, SK_DS_POS,
+    SK_NET_SOCKET, SK_NET_BIND, SK_NET_ADDR, SK_NET_WAITING, SK_NET_SEND, SK_NET_RECV, SK_KBD_ACQUIRE
 };
 void session_init(const char* game_dir);   // game_dir ends with a backslash
 bool session_recording();
@@ -54,6 +57,8 @@ bool session_io(uint8_t kind, void* data, uint32_t len);
 void session_frame();              // once per get_input pass
 void session_exit();
 void session_net_opened();
+void session_diverge(const char* why);
+uint8_t session_peek_kind();       // replaying: the kind of the next recorded value (0 if none, or not now)   // replaying: the game did something the recording says it didn't
 void session_messages(int delta);  // +1 / -1 around the window procedure
 
 // rw_*.cpp: the rewrites of the game's own functions (M2), one file per module, registered with

@@ -8,6 +8,7 @@ bits 32
 section .text
 global SYM(roulette_slot_x)
 global SYM(roulette_slot_y)
+global SYM(net1_shutdown)
 global SYM(misc_show_info)
 global SYM(sound_volume_to_directsound)
 global SYM(sound_get_volume)
@@ -2459,11 +2460,141 @@ L_413f9b:
     pop ebx                                  ; 413fb7
     ret                                      ; 413fb8
 
+SYM(net1_shutdown):                    ; 40c4db net1_shutdown
+    push ebx                                 ; 40c4db
+    push ecx                                 ; 40c4dc
+    push edx                                 ; 40c4dd
+    push esi                                 ; 40c4de
+    push edi                                 ; 40c4df
+    push ebp                                 ; 40c4e0
+    mov ebp, esp                             ; 40c4e1
+    db 0x81, 0xec, 0x18, 0x00, 0x00, 0x00    ; 40c4e3  sub esp, 0x18
+    call [X_40ec4c]                          ; 40c4e9 -> net1_send_game_closed2
+    cmp dword [0x460014], 0                  ; 40c4ee
+    je L_40c548                              ; 40c4f5
+    mov dword [ebp - 8], 0                   ; 40c4f7
+    mov eax, dword [0x460014]                ; 40c4fe
+    mov dword [ebp - 4], eax                 ; 40c503
+L_40c506:
+    cmp dword [ebp - 8], 0x1f4               ; 40c506
+    jl L_40c520                              ; 40c50d
+    jmp L_40c52a                             ; 40c50f
+L_40c511:
+    mov eax, dword [ebp - 8]                 ; 40c511
+    inc dword [ebp - 8]                      ; 40c514
+    mov eax, dword [ebp - 4]                 ; 40c517
+    add dword [ebp - 4], 0x1c                ; 40c51a
+    jmp L_40c506                             ; 40c51e
+L_40c520:
+    mov eax, dword [ebp - 4]                 ; 40c520
+    call [X_40c22f]                          ; 40c523 -> net1_free_resend
+    jmp L_40c511                             ; 40c528
+L_40c52a:
+    mov ebx, 0x17f                           ; 40c52a
+    mov edx, 0x458c2f                        ; 40c52f
+    mov eax, dword [0x460014]                ; 40c534
+    call [X_41863d]                          ; 40c539 -> mem_free
+    mov dword [0x460014], 0                  ; 40c53e
+L_40c548:
+    cmp dword [0x460024], 0                  ; 40c548
+    je L_40c56f                              ; 40c54f
+    mov ebx, 0x183                           ; 40c551
+    mov edx, 0x458c2f                        ; 40c556
+    mov eax, dword [0x460024]                ; 40c55b
+    call [X_41863d]                          ; 40c560 -> mem_free
+    mov dword [0x460024], 0                  ; 40c565
+L_40c56f:
+    call [X_40c140]                          ; 40c56f -> net1_save_node_name
+    mov dword [ebp - 0xc], 0                 ; 40c574
+L_40c57b:
+    cmp dword [ebp - 0xc], 0xa               ; 40c57b
+    jl L_40c58b                              ; 40c57f
+    jmp L_40c5b8                             ; 40c581
+L_40c583:
+    mov eax, dword [ebp - 0xc]               ; 40c583
+    inc dword [ebp - 0xc]                    ; 40c586
+    jmp L_40c57b                             ; 40c589
+L_40c58b:
+    mov ebx, 0x18b                           ; 40c58b
+    mov edx, 0x458c2f                        ; 40c590
+    mov eax, dword [ebp - 0xc]               ; 40c595
+    shl eax, 2                               ; 40c598
+    mov eax, dword [eax + 0x45ff04]          ; 40c59b
+    call [X_41863d]                          ; 40c5a1 -> mem_free
+    mov eax, dword [ebp - 0xc]               ; 40c5a6
+    shl eax, 2                               ; 40c5a9
+    mov dword [eax + 0x45ff04], 0            ; 40c5ac
+    jmp L_40c583                             ; 40c5b6
+L_40c5b8:
+    mov dword [ebp - 0x10], 0                ; 40c5b8
+L_40c5bf:
+    cmp dword [ebp - 0x10], 4                ; 40c5bf
+    jl L_40c5cf                              ; 40c5c3
+    jmp L_40c5fc                             ; 40c5c5
+L_40c5c7:
+    mov eax, dword [ebp - 0x10]              ; 40c5c7
+    inc dword [ebp - 0x10]                   ; 40c5ca
+    jmp L_40c5bf                             ; 40c5cd
+L_40c5cf:
+    mov ebx, 0x192                           ; 40c5cf
+    mov edx, 0x458c2f                        ; 40c5d4
+    mov eax, dword [ebp - 0x10]              ; 40c5d9
+    shl eax, 2                               ; 40c5dc
+    mov eax, dword [eax + 0x45fffc]          ; 40c5df
+    call [X_41863d]                          ; 40c5e5 -> mem_free
+    mov eax, dword [ebp - 0x10]              ; 40c5ea
+    shl eax, 2                               ; 40c5ed
+    mov dword [eax + 0x45fffc], 0            ; 40c5f0
+    jmp L_40c5c7                             ; 40c5fa
+L_40c5fc:
+    mov edx, 0x458c7d                        ; 40c5fc
+    mov eax, 0x458c80                        ; 40c601
+    call [X_4514fc]                          ; 40c606 -> fopen
+    mov dword [ebp - 0x14], eax              ; 40c60b
+    cmp dword [ebp - 0x14], 0                ; 40c60e
+    je L_40c66f                              ; 40c612
+    mov dword [ebp - 0x18], 0                ; 40c614
+    cmp dword [0x460018], 0                  ; 40c61b
+    je L_40c635                              ; 40c622
+    fild dword [0x46001c]                    ; 40c624
+    fild dword [0x460018]                    ; 40c62a
+    fdivp st1                                ; 40c630
+    fstp dword [ebp - 0x18]                  ; 40c632
+L_40c635:
+    push dword [0x46002c]                    ; 40c635
+    fld dword [ebp - 0x18]                   ; 40c63b
+    sub esp, 8                               ; 40c63e
+    fstp qword [esp]                         ; 40c641
+    push dword [0x460030]                    ; 40c644
+    mov eax, 0x3e8                           ; 40c64a
+    call [X_4124a4]                          ; 40c64f -> misc_get_message
+    push eax                                 ; 40c654
+    mov eax, 0x458c8c                        ; 40c655
+    push eax                                 ; 40c65a
+    mov eax, dword [ebp - 0x14]              ; 40c65b
+    push eax                                 ; 40c65e
+    call [X_451b3e]                          ; 40c65f -> fprintf
+    add esp, 0x1c                            ; 40c664
+    mov eax, dword [ebp - 0x14]              ; 40c667
+    call [X_45172e]                          ; 40c66a -> fclose
+L_40c66f:
+    mov esp, ebp                             ; 40c66f
+    pop ebp                                  ; 40c671
+    pop edi                                  ; 40c672
+    pop esi                                  ; 40c673
+    pop edx                                  ; 40c674
+    pop ecx                                  ; 40c675
+    pop ebx                                  ; 40c676
+    ret                                      ; 40c677
+
 section .data
 ; where branches out of the ranges go (the game's own code)
 X_405654: dd 0x405654                        ; extra_at_cell
 X_40c06a: dd 0x40c06a                        ; net1_get_mode
+X_40c140: dd 0x40c140                        ; net1_save_node_name
+X_40c22f: dd 0x40c22f                        ; net1_free_resend
 X_40ea1e: dd 0x40ea1e                        ; net1_service
+X_40ec4c: dd 0x40ec4c                        ; net1_send_game_closed2
 X_40f10f: dd 0x40f10f                        ; net1_send_bomb_update
 X_40f974: dd 0x40f974                        ; net1_send_bomb_move
 X_40fbfd: dd 0x40fbfd                        ; net1_get_my_node
@@ -2474,6 +2605,7 @@ X_4124a4: dd 0x4124a4                        ; misc_get_message
 X_415a9f: dd 0x415a9f                        ; graf_queue_frame_player
 X_41696c: dd 0x41696c                        ; graf_print
 X_41726b: dd 0x41726b                        ; graf_window_fill_frame
+X_41863d: dd 0x41863d                        ; mem_free
 X_418713: dd 0x418713                        ; mem_get_total
 X_41d957: dd 0x41d957                        ; ani_find_sequence
 X_41daa7: dd 0x41daa7                        ; ani_seqno_to_frameno
@@ -2520,9 +2652,12 @@ X_443fd4: dd 0x443fd4                        ; __pow_x87
 X_44412a: dd 0x44412a                        ; pow
 X_44489c: dd 0x44489c                        ; gnw_mouse_read
 X_444e74: dd 0x444e74                        ; gnw_vcr_stop
+X_4514fc: dd 0x4514fc                        ; fopen
+X_45172e: dd 0x45172e                        ; fclose
 X_4518d0: dd 0x4518d0                        ; sprintf
 X_45190a: dd 0x45190a                        ; rand
 X_451940: dd 0x451940                        ; memset
+X_451b3e: dd 0x451b3e                        ; fprintf
 X_451d78: dd 0x451d78                        ; strcat
 X_451e6d: dd 0x451e6d                        ; abs
 ; the jump table at 0x423491, pointing here

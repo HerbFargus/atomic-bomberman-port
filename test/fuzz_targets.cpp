@@ -6653,6 +6653,161 @@ static void make_menu_tile(Rng& r, FuzzCase& c) {           // editor_tile_frame
     c.args = {(uint32_t)r.range(0, 2), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.7: the network code in a snapshot ---------------------------------------------------------------------------
+// The menu worlds, then a network game's state: the mode (alone / client / host), our node and the host's, the
+// joined clients and the games seen, the reliability node table, a little already in the packet being built; the
+// snapshots' driver is the null one (local games), so a flush goes nowhere. A handler gets an incoming record
+// (sender, session, a payload of small values); a builder small arguments. The five messages the game only partly
+// fills (advert, join request, node list, powers, disease) carry its stack in the rest: those bytes of the message
+// a builder appended are cleared on both sides before the comparison (net_lib.h's per-message masks).
+static int32_t g_net_before;                                   // net1_out_len before the case
+static void net_normalize() {
+    if (const uint32_t tab = G(uint32_t, 0x460014))            // the resend copies (heap) of the reliable two:
+        for (uint32_t k = 0; k < 500; k++) {                   // {0 x 6, len, seq, type, payload}
+            uint8_t* copy = *(uint8_t**)(tab + 0x1c * k);
+            if (!copy) continue;
+            const int type = *(int16_t*)(copy + 0xa), n = *(int16_t*)(copy + 6);
+            if (type == 0x33 && n > 0x11) copy[0xc + 0x11] = 0;
+            if (type == 0x34 && n > 0x15) { copy[0xc + 0x14] = 0; copy[0xc + 0x15] = 0; }
+        }
+    uint8_t* out = (uint8_t*)0x45eff4;
+    const int32_t len = G(int32_t, 0x460010);
+    if (g_net_before < 0 || g_net_before >= len || len > 0x24e) return;
+    uint8_t* m = out + 10 + g_net_before;                     // the message appended: {size, type, seq} + payload
+    const int size = *(int16_t*)m, type = *(int16_t*)(m + 2);
+    uint8_t* p = m + 6;
+    const int n = size - 6;
+    if (n <= 0 || 10 + g_net_before + size > 0x258) return;
+    auto clear = [&](int from) { for (int k = from; k < n; k++) p[k] = 0; };
+    if (type == 0x00 || type == 0x03) {                        // [0,2) and the name with its NUL
+        int k = 2;
+        while (k < n && p[k]) k++;
+        clear(k + 1);
+    } else if (type == 0x0e) {                                 // [0, 2 + 2n)
+        const int cnt = *(int16_t*)p;
+        clear(cnt >= 0 && 2 + 2 * cnt < n ? 2 + 2 * cnt : n);
+    } else if (type == 0x33) {
+        if (n > 0x11) p[0x11] = 0;
+    } else if (type == 0x34) {
+        if (n > 0x15) { p[0x14] = 0; p[0x15] = 0; }
+    }
+}
+static uint32_t net_buf(Rng& r, FuzzCase& c, const char* name);
+static void net_setup(Rng& r, FuzzCase& c) {
+    menu_setup(r, c);
+    G(int32_t, 0x460058) = r.range(0, 2);                      // the mode
+    const int16_t me = (int16_t)r.range(1, 0x7fff);
+    G(int16_t, 0x46013e) = me;
+    const int32_t host = r.chance(70) ? (r.chance(50) ? me : r.range(1, 0x7fff)) : 0;
+    G(int32_t, 0x4600d4) = host;
+    int16_t* nodes = (int16_t*)0x460130;
+    const int nc = r.range(1, 5);
+    for (int i = 0; i < 5; i++) nodes[i] = (int16_t)(i < nc ? (i == 0 ? host : r.range(1, 0x7fff)) : 0);
+    G(int16_t, 0x46013c) = (int16_t)(r.chance(60) ? 1 : nc);  // (1: nothing reliable, no heap copies)
+    int16_t* clients = (int16_t*)0x45ffa4;
+    for (int i = 0; i < 4; i++) clients[i] = (int16_t)(r.chance(50) ? 0 : nodes[r.range(0, 4)]);
+    int16_t* games = (int16_t*)0x4600d8;
+    for (int i = 0; i < 10; i++) games[i] = (int16_t)(r.chance(60) ? 0 : r.range(1, 0x7fff));
+    G(int32_t, 0x460010) = g_net_before = r.chance(70) ? 0 : r.range(0, 0x80);
+    G(int32_t, 0x46000c) = r.range(0, 4);
+    G(int32_t, 0x460028) = 0;
+    G(int32_t, 0x460020) = 0;
+    if (r.chance(30)) G(int16_t, 0x46013a) = (int16_t)(r.chance(50) ? r.range(1995, 2000) : r.range(0x7ffd, 0x7fff));
+    fuzz_original_at(0x43b99c, 0, 0x4600f0, 0, 0, "netdrv_select");   // the null driver in the handle (as a
+                                                                       // local game opens it): flushes go nowhere
+    // The resend table as a game leaves it: a few reliable messages still waiting (sent by the original net1_send,
+    // so their heap copies are real), partly acked and retried; freed records keep their old size / acks / time.
+    if (const uint32_t tab = G(uint32_t, 0x460014)) {
+        if (G(int16_t, 0x46013c) > 1 && G(int32_t, 0x460058) != 0) {
+            const uint32_t seed = net_buf(r, c, "sent");
+            for (int k = 0, n = r.range(0, 6); k < n; k++)
+                fuzz_original_at(0x40ce27, (uint32_t)r.range(0x20, 0x3c), seed + (uint32_t)r.range(0, 0x100),
+                                 (uint32_t)r.range(0, 0x20), 0, "net1_send");
+        }
+        const int nodes_now = G(int16_t, 0x46013c);
+        for (uint32_t k = 0; k < 500; k++) {
+            uint8_t* rec = (uint8_t*)(tab + 0x1c * k);
+            if (*(uint32_t*)rec == 0) {
+                if (r.chance(k < 8 ? 60 : 10)) for (int b = 4; b < 0x1c; b++) rec[b] = (uint8_t)r.next();
+                continue;
+            }
+            int acks = 0;
+            for (int s = 0; s < 5; s++) { rec[8 + s] = (uint8_t)(r.chance(40) ? 1 : 0); acks += rec[8 + s]; }
+            *(int32_t*)(rec + 0x10) = r.chance(70) ? acks : r.range(0, nodes_now > 1 ? nodes_now - 1 : 1);
+            *(int32_t*)(rec + 0x14) = r.range(0, 30);
+        }
+    }
+    G(int32_t, 0x460010) = g_net_before = G(int32_t, 0x460010);   // (the sends appended to the packet)
+    c.normalize = net_normalize;
+}
+static uint32_t net_buf(Rng& r, FuzzCase& c, const char* name) {   // a buffer of small values
+    uint8_t* b = c.buffer(0x200, name);
+    for (int k = 0; k < 0x200; k++) b[k] = (uint8_t)(r.chance(70) ? r.range(0, 9) : r.next());
+    return (uint32_t)b;
+}
+static void make_net_p_edx(Rng& r, FuzzCase& c) {          // (type / index, data, length, n)
+    net_setup(r, c);
+    c.args = {(uint32_t)(r.chance(30) ? r.range(0x1e, 0x21) : r.range(0, 0x3c)), net_buf(r, c, "data"),
+              (uint32_t)r.range(0, 0x40), (uint32_t)r.range(0, 9), c.stack};
+}
+static void make_net_p_eax(Rng& r, FuzzCase& c) {          // (data, length)
+    net_setup(r, c);
+    char* b = (char*)net_buf(r, c, "data");
+    b[r.range(0, 0x3f)] = 0;
+    c.args = {(uint32_t)b, (uint32_t)r.range(0, 0x40), r.next(), r.next(), c.stack};
+}
+static void make_net_p_ecx(Rng& r, FuzzCase& c) {          // (i, ms, length, data)
+    net_setup(r, c);
+    c.args = {(uint32_t)r.range(-1, 9), (uint32_t)r.range(0, 20000), (uint32_t)r.range(0, 20000), net_buf(r, c, "data"), c.stack};
+}
+static void make_net_ps(Rng& r, FuzzCase& c) {             // net_get_player_state (i, &state, &x, &y; &dir, &anim)
+    net_setup(r, c);
+    auto out = [&](const char* n) { return r.chance(85) ? (uint32_t)c.buffer(4, n) : 0u; };
+    c.stack[0] = out("dir"); c.stack[1] = out("anim");
+    c.args = {(uint32_t)(r.chance(90) ? r.range(0, 9) : r.range(10, 12)), out("state"), out("x"), out("y"), c.stack};
+}
+static void make_net_resend(Rng& r, FuzzCase& c) {         // net1_free_resend (a record of the resend table)
+    net_setup(r, c);
+    const uint32_t tab = G(uint32_t, 0x460014);
+    c.args = {tab ? tab + 0x1c * (uint32_t)r.range(0, 499) : 0u, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_net_rec(Rng& r, FuzzCase& c);
+static void make_net_values(Rng& r, FuzzCase& c) {         // net1_on_values: a pair count that stays in the record
+    make_net_rec(r, c);
+    *(int16_t*)(c.args.eax + 0xc) = (int16_t)r.range(-1, 20);
+}
+static void make_net(Rng& r, FuzzCase& c) {                 // (small numbers; stack small numbers)
+    net_setup(r, c);
+    for (int i = 0; i < 8; i++) c.stack[i] = (uint32_t)r.range(-1, 9);
+    c.args = {(uint32_t)r.range(-1, 9), (uint32_t)r.range(-1, 9), (uint32_t)r.range(0, 9), (uint32_t)r.range(0, 9), c.stack};
+}
+static void make_net_rec(Rng& r, FuzzCase& c) {             // a handler (an incoming record)
+    net_setup(r, c);
+    uint8_t* rec = c.buffer(0x258, "record");
+    const int16_t* nodes = (const int16_t*)0x460130;
+    *(int16_t*)(rec + 2) = (int16_t)(r.chance(70) ? nodes[r.range(0, 4)] : r.range(1, 0x7fff));   // sender
+    *(int32_t*)(rec + 4) = r.chance(80) ? G(int32_t, 0x4600d4) : r.range(0, 0x7fff);              // session
+    for (int k = 0xc; k < 0x258; k += 4) *(int32_t*)(rec + k) = r.chance(70) ? r.range(-1, 9) : (int32_t)r.next();
+    if (r.chance(50)) *(int16_t*)(rec + 0xc) = G(int16_t, 0x46013e);                              // d0 = our node
+    if (const uint32_t tab = G(uint32_t, 0x460014); tab && r.chance(50)) {   // an ack of a waiting message
+        for (int tries = 0; tries < 40; tries++) {
+            const uint8_t* copy = *(const uint8_t**)(tab + 0x1c * (uint32_t)r.range(0, 7));
+            if (!copy) continue;
+            *(int16_t*)(rec + 0xc) = G(int16_t, 0x46013e);
+            *(int16_t*)(rec + 0xe) = *(const int16_t*)(copy + 8);
+            break;
+        }
+    }
+    const int size = r.range(0, 0x40);
+    c.args = {(uint32_t)rec, (uint32_t)(r.range(0, 0x31) * 4), (uint32_t)size, r.next(), c.stack};
+}
+static void make_net_drv(Rng& r, FuzzCase& c) {             // the driver layer: the handle, a row, an error number
+    net_setup(r, c);
+    c.args = {(uint32_t)(r.chance(50) ? r.range(0, 3) : r.range(0, 0x12)), 0x4600f0u, r.next(), r.next(), c.stack};
+    if (r.chance(30)) c.args.eax = 0x4600f0u;
+    if (r.chance(15)) c.args.eax = r.chance(50) ? 0xffffffffu : (r.next() | 0x80000000u);   // error_string: negative
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -7350,6 +7505,172 @@ static const FuzzTarget k_targets[] = {
     {"misc_debug_init", 0, make_menu_debug},
     {"cfg_get_info", 0, make_menu_cfg},
     {"editor_tile_frame", 0, make_menu_tile},
+    {"net1_stats_tick", 0, make_net},
+    {"net1_set_mode", 0, make_net},
+    {"net1_get_mode", 0, make_net},
+    {"net1_next_seq", 0, make_net},
+    {"net1_alloc_resend", 0, make_net},
+    {"net1_free_resend", 0, make_net_resend},
+    {"net1_reset_queues", 0, make_net},
+    {"net1_drop_resends_of_type", 0, make_net},
+    {"net1_remove_node", 0, make_net},
+    {"net1_is_our_session", 0, make_net_rec},
+    {"net1_reset_counters", 0, make_net},
+    {"net1_local_address", 0, make_net},
+    {"net1_clear_out_packet", 0, make_net},
+    {"net1_flush", 0, make_net},
+    {"net1_append_message", 0, make_net_p_edx},
+    {"net1_send", 0, make_net_p_edx},
+    {"net1_recv_nop", 0, make_net_rec},
+    {"net1_recv_invalid", 0, make_net_rec},
+    {"net1_set_handler", 0, make_net},
+    {"net1_init_handlers", 0, make_net},
+    {"net1_get_game_node", 0, make_net},
+    {"net1_get_game_name", 0, make_net},
+    {"net1_get_game_players", 0, make_net},
+    {"net1_get_client_node", 0, make_net},
+    {"net1_get_client_name", 0, make_net},
+    {"net1_clear_game_list", 0, make_net},
+    {"net1_clear_clients", 0, make_net},
+    {"net1_is_available", 0, make_net},
+    {"net1_get_info_buf", 0, make_net},
+    {"net1_set_joined", 0, make_net},
+    {"net1_get_joined", 0, make_net},
+    {"net1_set_host_node", 0, make_net},
+    {"net1_get_host_node", 0, make_net},
+    {"net1_clear_start_flag", 0, make_net},
+    {"net1_get_start_flag", 0, make_net},
+    {"net_get_player_state", 0, make_net_ps},
+    {"net1_set_player_state", 0, make_net},
+    {"net1_clear_ready", 0, make_net},
+    {"net1_all_clients_ready", 0, make_net},
+    {"net1_clear_go", 0, make_net},
+    {"net1_get_go", 0, make_net},
+    {"net1_set_scheme_choice", 0, make_net},
+    {"net1_get_scheme_choice", 0, make_net},
+    {"net1_set_win_count", 0, make_net},
+    {"net1_get_win_count", 0, make_net},
+    {"net1_get_my_node", 0, make_net},
+    {"net1_get_game_id", 0, make_net},
+    {"net1_draw_status", 0, make_net},
+    {"net1_get_player_name", 0, make_net},
+    {"net1_set_player_name", 0, make_net_p_eax},
+    {"net1_count_clients", 0, make_net},
+    {"net1_on_game_advert", 0, make_net_rec},
+    {"net1_on_host_gone", 0, make_net_rec},
+    {"net1_on_host_gone_msg", 0, make_net_rec},
+    {"net1_on_join_accepted", 0, make_net_rec},
+    {"net1_on_join_request", 0, make_net_rec},
+    {"net1_on_node_list", 0, make_net_rec},
+    {"net1_on_client_leave", 0, make_net_rec},
+    {"net1_player_intype", 0, make_net_rec},
+    {"net1_on_player_team", 0, make_net_rec},
+    {"net1_on_menu_key", 0, make_net_rec},
+    {"net1_on_client_notice", 0, make_net_rec},
+    {"net1_on_player_state", 0, make_net_rec},
+    {"net1_on_cell_raw", 0, make_net_rec},
+    {"net1_on_map_row_request", 0, make_net_rec},
+    {"net1_on_bomb_create", 0, make_net_rec},
+    {"net1_on_bomb_update", 0, make_net_rec},
+    {"net1_on_client_ready", 0, make_net_rec},
+    {"net1_on_powerup_set", 0, make_net_rec},
+    {"net1_on_powerup_row_request", 0, make_net_rec},
+    {"net1_on_extra", 0, make_net_rec},
+    {"net1_on_extra_block", 0, make_net_rec},
+    {"net1_on_extra_request", 0, make_net_rec},
+    {"net1_on_extra_end", 0, make_net_rec},
+    {"net1_on_bomb_position", 0, make_net_rec},
+    {"net1_on_host_alive", 0, make_net_rec},
+    {"net1_on_lobby_level", 0, make_net_rec},
+    {"net1_on_lobby_wins", 0, make_net_rec},
+    {"net1_on_game_state", 0, make_net_rec},
+    {"net1_on_match_decided", 0, make_net_rec},
+    {"net1_on_map_row", 0, make_net_rec},
+    {"net1_on_powerup_row", 0, make_net_rec},
+    {"net1_on_ack", 0, make_net_rec},
+    {"net1_on_set_clock", 0, make_net_rec},
+    {"net1_on_node_quit", 0, make_net_rec},
+    {"net1_on_powerup_destroy", 0, make_net_rec},
+    {"net1_on_set_cell", 0, make_net_rec},
+    {"net1_on_options", 0, make_net_rec},
+    {"net1_on_player_score", 0, make_net_rec},
+    {"net1_on_player_powers", 0, make_net_rec},
+    {"net1_on_player_disease", 0, make_net_rec},
+    {"net1_on_start_positions", 0, make_net_rec},
+    {"net1_on_bomb_punch", 0, make_net_rec},
+    {"net1_on_field", 0, make_net_rec},
+    {"net1_on_kface_player", 0, make_net_rec},
+    {"net1_on_values", 0, make_net_values},
+    {"net1_on_bomb_remove", 0, make_net_rec},
+    {"net1_send_game_advert", 0, make_net},
+    {"net1_send_game_closed", 0, make_net},
+    {"net1_send_game_closed2", 0, make_net},
+    {"net1_send_join_request", 0, make_net},
+    {"net1_send_join_accept", 0, make_net},
+    {"net1_send_node_list", 0, make_net},
+    {"net1_send_player_intype", 0, make_net},
+    {"net1_send_player_team", 0, make_net},
+    {"net1_send_player_state", 0, make_net},
+    {"net1_send_key", 0, make_net},
+    {"net1_send_bomb_drop", 0, make_net},
+    {"net1_send_bomb_update", 0, make_net},
+    {"net1_send_map_column", 0, make_net},
+    {"net1_send_map_cell", 0, make_net},
+    {"net1_send_map_request", 0, make_net},
+    {"net1_send_power_column", 0, make_net},
+    {"net1_send_power_place", 0, make_net},
+    {"net1_send_power_request", 0, make_net},
+    {"net1_send_extra", 0, make_net},
+    {"net1_send_extras_block", 0, make_net_p_eax},
+    {"net1_send_extras_request", 0, make_net},
+    {"net1_send_extras_count", 0, make_net},
+    {"net1_send_ready", 0, make_net},
+    {"net1_send_bomb_move", 0, make_net},
+    {"net1_send_player_killed", 0, make_net},
+    {"net1_send_go", 0, make_net},
+    {"net1_send_round_abort", 0, make_net},
+    {"net1_send_ack", 0, make_net},
+    {"net1_send_clock", 0, make_net},
+    {"net1_send_power_remove", 0, make_net},
+    {"net1_send_bomb_release", 0, make_net},
+    {"net1_send_map_set", 0, make_net},
+    {"net1_send_game_settings", 0, make_net},
+    {"net1_send_player_score", 0, make_net},
+    {"net1_send_player_powers", 0, make_net_p_edx},
+    {"net1_send_player_disease", 0, make_net_p_ecx},
+    {"net1_send_start_locations", 0, make_net},
+    {"net1_send_bomb_kick", 0, make_net},
+    {"net1_send_bomb_push", 0, make_net},
+    {"net1_send_level", 0, make_net},
+    {"net1_send_selected_player", 0, make_net},
+    {"net1_send_values", 0, make_net_p_eax},
+    {"netdrv_open", 0, make_net_drv},
+    {"netdrv_close", 0, make_net_drv},
+    {"netdrv_select", 0, make_net_drv},
+    {"netdrv_error_string", 0, make_net_drv},
+    {"netdrv_set_print_hook", 0, make_net_drv},
+    {"netdrv_null_init", 0, make_net_drv},
+    {"netdrv_null_unsupported", 0, make_net_drv},
+    {"netdrv_null_entry_1", 0, make_net_drv},
+    {"netdrv_null_entry_2", 0, make_net_drv},
+    {"netdrv_null_entry_3", 0, make_net_drv},
+    {"netdrv_null_entry_4", 0, make_net_drv},
+    {"netdrv_null_entry_5", 0, make_net_drv},
+    {"netdrv_null_entry_6", 0, make_net_drv},
+    {"netdrv_stub_zero", 0, make_net_drv},
+    {"netdrv_print_hook_set", 0, make_net_drv},
+    {"ipx_close", 0, make_net_drv},
+    {"ipx_send", 0, make_net_drv},
+    {"ipx_receive", 0, make_net_drv},
+    {"ipx_get_address", 0, make_net_drv},
+    {"ipx_get_local_address", 0, make_net_p_eax},
+    {"ipx_poll", 0, make_net_drv},
+    {"ipx_last_error", 0, make_net_drv},
+    {"ipx_setsockopt", 0, make_net_drv},
+    {"extra_send_block", 0, make_net},
+    {"extra_net_end", 0, make_net},
+    {"misc_net_start_delay", 0, make_net},
+    {"menu_request_player_resend", 0, make_net},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };

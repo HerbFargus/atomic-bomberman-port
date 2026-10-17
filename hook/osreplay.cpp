@@ -12,6 +12,10 @@
 //                        same bytes given -- and gets the recorded bytes, result and last error back
 //                        without anything happening. A different call is reported.
 //
+// The game's Winsock calls (imported by number from WSOCK32, answered by net.cpp) go through it too, installed
+// after net.cpp has taken them over (os_replay_install_net): a shadow check never sends a datagram twice, and the
+// rewrite gets the datagrams the original read.
+//
 // Two need more: VirtualAlloc's new region is zeroed again for the rewrite (as the OS handed it over) and
 // compared after it; VirtualFree is put off until the check is over (the original's results, copied back
 // into the region afterwards, still point into it). Calls outside a check, or from another thread, go
@@ -36,15 +40,18 @@ enum Kind : uint8_t {
     OUT_U32,    // a 32-bit value handed back (pointer may be null)
     INOUT_U32,  // a 32-bit value given and handed back (pointer may be null)
     OUT_U16,
+    OUT_RET,    // bytes handed back, as many as the call's result says (when it is above 0)
 };
 struct Arg { Kind kind; uint16_t aux; };
-enum { ZERO_NEW = 1, DEFER_FREE = 2, WINMM = 4 };   // WINMM: the import is winmm.dll's (else kernel32's)
+enum { ZERO_NEW = 1, DEFER_FREE = 2, WINMM = 4, WSOCK = 8 };   // WINMM: winmm.dll's; WSOCK: wsock32.dll's by
+                                                                 // number (`ordinal`); else kernel32's by name
 
 struct Import {
     const char* name;
     int nargs;
     Arg a[8];
     uint32_t flags;
+    int ordinal;
     void* real;
     uint64_t calls;
 };
@@ -76,6 +83,15 @@ Import g_imports[] = {
     {"VirtualAlloc", 4, {{VAL}, {VAL}, {VAL}, {VAL}}, ZERO_NEW},
     {"VirtualFree", 3, {{VAL}, {VAL}, {VAL}}, DEFER_FREE},
     {"timeGetTime", 0, {}, WINMM},             // GNW's clock (the session's recorder is under it)
+    // the IPX socket (net.cpp answers these; a session's recorder is inside them)
+    {"socket", 3, {{VAL}, {VAL}, {VAL}}, WSOCK, 23},
+    {"bind", 3, {{VAL}, {IN_N, 2}, {VAL}}, WSOCK, 2},
+    {"getsockname", 3, {{VAL}, {OUT_FIX, 14}, {INOUT_U32}}, WSOCK, 6},
+    {"setsockopt", 5, {{VAL}, {VAL}, {VAL}, {IN_N, 4}, {VAL}}, WSOCK, 21},
+    {"ioctlsocket", 3, {{VAL}, {VAL}, {INOUT_U32}}, WSOCK, 12},
+    {"sendto", 6, {{VAL}, {IN_N, 2}, {VAL}, {VAL}, {IN_N, 5}, {VAL}}, WSOCK, 20},
+    {"recvfrom", 6, {{VAL}, {OUT_RET}, {VAL}, {VAL}, {OUT_FIX, 14}, {INOUT_U32}}, WSOCK, 17},
+    {"closesocket", 1, {{VAL}}, WSOCK, 3},
 };
 const int k_imports = sizeof g_imports / sizeof g_imports[0];
 
@@ -93,6 +109,7 @@ int g_phase;                                   // 1 the original's turn, 2 the r
 bool g_bad;
 char g_bad_what[160];
 DWORD g_main_thread;
+uint8_t* g_stubs;                              // one 32-byte stub per import
 uint64_t g_checks, g_calls;
 
 inline uint32_t pages(uint32_t n) { return (n + 0xfff) & ~0xfffu; }
@@ -135,7 +152,7 @@ void gather_in(Import* imp, const uint32_t* v, std::vector<uint8_t>& out) {
     }
 }
 // the bytes it hands back
-void gather_out(Import* imp, const uint32_t* v, std::vector<uint8_t>& out) {
+void gather_out(Import* imp, const uint32_t* v, uint32_t result, std::vector<uint8_t>& out) {
     auto put = [&](const void* p, uint32_t n) {
         out.insert(out.end(), (const uint8_t*)&n, (const uint8_t*)&n + 4);
         if (p && n) out.insert(out.end(), (const uint8_t*)p, (const uint8_t*)p + n);
@@ -148,6 +165,7 @@ void gather_out(Import* imp, const uint32_t* v, std::vector<uint8_t>& out) {
         case OUT_READ: put(p, p && v[a.aux] ? *(const uint32_t*)v[a.aux] : 0); break;
         case OUT_U32: case INOUT_U32: put(p, p ? 4 : 0); break;
         case OUT_U16: put(p, p ? 2 : 0); break;
+        case OUT_RET: put(p, p && (int32_t)result > 0 ? result : 0); break;
         default: break;
         }
     }
@@ -155,7 +173,7 @@ void gather_out(Import* imp, const uint32_t* v, std::vector<uint8_t>& out) {
 void scatter_out(Import* imp, const uint32_t* v, const uint8_t* blob) {
     for (int i = 0; i < imp->nargs; i++) {
         Kind k = imp->a[i].kind;
-        if (k != OUT_FIX && k != OUT_READ && k != OUT_U32 && k != INOUT_U32 && k != OUT_U16) continue;
+        if (k != OUT_FIX && k != OUT_READ && k != OUT_U32 && k != INOUT_U32 && k != OUT_U16 && k != OUT_RET) continue;
         uint32_t n = *(const uint32_t*)blob;
         blob += 4;
         if (v[i] && n) memcpy((void*)v[i], blob, n);
@@ -187,7 +205,7 @@ extern "C" uint32_t __cdecl os_entry(Import* imp, uint32_t* args) {
         r.in_len = (uint32_t)in.size();
         g_blob.insert(g_blob.end(), in.begin(), in.end());
         std::vector<uint8_t> out;
-        gather_out(imp, args, out);
+        gather_out(imp, args, result, out);
         r.out_at = (uint32_t)g_blob.size();
         r.out_len = (uint32_t)out.size();
         g_blob.insert(g_blob.end(), out.begin(), out.end());
@@ -228,11 +246,25 @@ void os_replay_install() {
         s[11] = 0xE8; *(int32_t*)(s + 12) = (int32_t)((uint8_t*)os_entry - (s + 16));   // call os_entry
         s[16] = 0x83; s[17] = 0xC4; s[18] = 0x08;                              // add esp, 8
         s[19] = 0xC2; *(uint16_t*)(s + 20) = (uint16_t)(imp->nargs * 4);       // ret n*4
+        if (imp->flags & WSOCK) continue;      // (os_replay_install_net, once net.cpp has them)
         imp->real = iat_patch(imp->flags & WINMM ? "winmm.dll" : "kernel32.dll", imp->name, s);
         if (imp->real) n++;
     }
     FlushInstructionCache(GetCurrentProcess(), code, 32 * k_imports);
+    g_stubs = code;
     logf("port: %d of the game's OS calls are replayed to rewrites in shadow checks", n);
+}
+
+void os_replay_install_net() {
+    if (!g_stubs) return;                       // nothing shadowed
+    int n = 0;
+    for (int i = 0; i < k_imports; i++) {
+        Import* imp = &g_imports[i];
+        if (!(imp->flags & WSOCK)) continue;
+        imp->real = iat_patch_ordinal("wsock32.dll", imp->ordinal, g_stubs + 32 * i);
+        if (imp->real) n++;
+    }
+    logf("port: %d Winsock calls are replayed to rewrites in shadow checks", n);
 }
 
 void os_replay_original() {

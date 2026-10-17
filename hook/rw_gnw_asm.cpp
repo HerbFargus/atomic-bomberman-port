@@ -26,3 +26,6 @@ PORT_ASM(roulette_slot_y, 0x40341f, roulette_slot_y, 0x53, 0x51, 0x52, 0x56, 0x5
 
 // stage 2.6a: the info window (an x87 ratio passed to sprintf; tools/gnw_asm.spec)
 PORT_ASM(misc_show_info, 0x413d45, misc_show_info, 0x53, 0x51, 0x52, 0x56, 0x57)
+
+// stage 2.7c: the network's shutdown (an x87 ratio in its log; tools/gnw_asm.spec)
+PORT_ASM(net1_shutdown, 0x40c4db, net1_shutdown, 0x53, 0x51, 0x52, 0x56, 0x57)

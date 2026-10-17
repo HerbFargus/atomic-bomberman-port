@@ -349,6 +349,47 @@ editor saves even when the file-name box was cancelled; a long scheme name overr
 layouts are kept so it lands on the same locals); the options' item 18 can't be selected; `cfg_get_info` reads
 cfg.ini unbounded and exits without it. Fuzz tooling: the menu worlds plant cfg.ini as read and the editor's field.
 
+### 2.7 Network: the plan (the user, 2026-10-16)
+
+The game's network code: `net1_*` (153 functions, ~17 KB), `net_get_player_state`, the driver layer (`netdrv_*`,
+`ipx_*`: the IPX driver over Winsock, which the port already carries over UDP in hook/net.cpp) and the nine
+network screens and sync functions moved from 2.6 -- about 190 functions, ~23 KB.
+
+- **The serial / modem library is left out** (`comm_*`, `call_*`, `modem_*`, `serial_*`: ~116 functions, ~10 KB):
+  the Windows DLL keeps the original code, and the native engine reports serial and modem unavailable (the
+  decision of 2026-10-13 below).
+- **Network sessions, two copies on one PC over loopback**: the host with the user and AI players, the client
+  joining with AI players only. Each copy records its own session: what it receives (datagrams, the bytes-waiting
+  answers) and a fingerprint of what it sends, so each replays alone and its sends are checked. One LAN match of a
+  few rounds, then a short one where the host quits mid-match.
+- **Tooling first**: the recorder and replay for the network calls, a fake socket in the fuzz, and the network calls
+  replayed inside shadow checks (like the other OS calls) so a check never sends twice.
+
+| Sub-stage | What |
+|---|---|
+| 2.7a tooling | network sessions (record / replay / compare sends), the fuzz's fake socket, network calls in shadow checks |
+| 2.7b drivers | `netdrv_*`, `ipx_*`, `net_get_player_state` |
+| 2.7c protocol | `net1_*`: connecting, the message builders and sends, the handlers, the per-frame service |
+| 2.7d screens and sync | `menu_net_server` / `_client`, `options_modem_setup`, `options_choose_protocol`, `scheme_net_sync`, `extra_send_block`, `extra_net_end`, `menu_request_player_resend`, `misc_net_start_delay` |
+
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.7a tooling (2026-10-16) | `hook/net.cpp` (the Winsock calls under a session: socket, bind, getsockname, ioctlsocket, sendto, recvfrom, closesocket recorded and answered with a stand-in socket; every send's bytes kept and compared on replay, masked where the game never wrote them), `hook/osreplay.cpp` (the eight WSOCK32 ordinals replayed inside shadow checks, so a check never sends twice), `hook/session.cpp` (the network items, the keyboard's `Acquire` result: an unfocused copy can't acquire it, so the result is recorded (older recordings, all made in front, replay DI_OK), `trace=`), `hook/rw_misc.cpp` (`__CHK`'s stack probe: a naked `gro_touch` that touches from its own ESP; the C++ loop wrote over `chk_`'s saved registers, which hung the network replays on the rewrites) | four network sessions recorded on two copies over loopback: a LAN match (host 20261016-175553 with the user and AIs, client 20261016-175600 with AIs) and a short one the host quits mid-match (20261016-175941 / 175951) -- all replay IDENTICAL original and new |
+| 2.7b-d network (2026-10-16) | `hook/net_lib.h` (the wire format, every message and who fills which bytes, the resend / ack scheme, the driver table, the screens), `hook/rw_net_drv.cpp` (2.7b: `netdrv_*` and the null driver, `ipx_*` over Winsock, the hidden `netdrv_error_string`), `hook/rw_net_core.cpp` (2.7c: modes, sequence numbers, the resend table, connect / disconnect, packets, the dispatcher, the getters and setters), `hook/rw_net_msg.cpp` (2.7c: the 40-odd builders and handlers), `hook/rw_net_menus.cpp` (2.7d: the server / client screens, the protocol and modem pickers, the scheme sync); `net1_shutdown` (x87) whole in `hook/gnw_asm.asm` -- 191 functions, header and files by subagents | 1k fuzz cases for the 166 a snapshot can reach, all IDENTICAL (the network worlds: a mode, our node and the host's, clients, games, the null driver, a resend table with real waiting messages sent by the original `net1_send`, partly acked; the ipx_* reach Winsock and are left to the sessions); the fuzz found one real bug -- the row requests are (x, y) and the host sends row y, the rewrites sent row x; 14 of 16 planted bugs caught (the other two, a `> 0` for `!= 0` on node ids, can't differ: node ids are 15-bit rand values); the four network sessions plus the ten before, the four network sessions plus the ten before all IDENTICAL original and new; the 358 shadowable 2.5-2.7 rewrites shadowed with 0 differences on all fourteen (the network matches alone check 3.2M calls); the shadow check and the replay's send check skip the bytes the five partly-filled messages never write (`net_packet_byte_defined`), in the packet and in the resend copies of the two reliable ones |
+
+2.7 kept: five messages (game advert, join request, node list, player powers, disease) go out with the sender's stack in
+their unwritten bytes (the rewrites zero them: the masks in `net_lib.h` say which bytes count); a client's node list
+copies 10 bytes whatever the count; the receive loop re-counts the last datagram on its final pass and trusts every
+size; a map / power-up row request is (x, y) and the host sends row y; duplicates are acked again, unknown senders'
+reliable messages dropped un-acked, resends given up after 25 tries; the server screen restarts its start delay when
+the SUM of the client node ids changes; `ipx_open`'s FIONBIO argument is uninitialised stack; the ring of 64
+datagrams silently drops everything when full; netstats.txt's in / out columns are swapped; a client whose host
+quits mid-match waits for ever with no message (session B; the original code replays it the same). Left out (the user's call):
+the serial / modem library (`comm_*`, `call_*`, `modem_*`, `serial_*`) stays original. Not reached by any session:
+`options_modem_setup` and `options_choose_protocol` (modal pickers; their callees are fuzzed).
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

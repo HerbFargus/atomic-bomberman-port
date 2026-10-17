@@ -38,12 +38,14 @@
 
 enum Kind : uint8_t {                               // = SessionKind in bmport.h
     K_FRAME = SK_FRAME, K_TIME, K_TICK, K_LOCALTIME, K_ASYNCKEY, K_KEYSTATE,
-    K_KBD_DATA, K_KBD_STATE, K_MOUSE, K_JOY_NUM, K_JOY_CAPS, K_JOY_POS, K_DS_STATUS, K_DS_POS, K_COUNT
+    K_KBD_DATA, K_KBD_STATE, K_MOUSE, K_JOY_NUM, K_JOY_CAPS, K_JOY_POS, K_DS_STATUS, K_DS_POS,
+    K_NET_SOCKET, K_NET_BIND, K_NET_ADDR, K_NET_WAITING, K_NET_SEND, K_NET_RECV, K_KBD_ACQUIRE, K_COUNT
 };
 static const char* k_kind_name[K_COUNT] = {
     "?", "frame", "timeGetTime", "GetTickCount", "GetLocalTime", "GetAsyncKeyState", "GetKeyState",
     "keyboard events", "keyboard state", "mouse", "joyGetNumDevs", "joyGetDevCaps", "joyGetPosEx",
-    "sound status", "sound position"};
+    "sound status", "sound position", "socket", "bind", "socket address", "bytes waiting", "a send",
+    "a datagram", "keyboard acquire"};
 static const char k_magic[8] = {'B', 'M', 'S', 'E', 'S', 'S', '0', '1'};
 
 static int g_mode;                                  // 0 off, 1 recording, 2 replaying
@@ -55,6 +57,7 @@ static size_t g_at;                                 // read position in it
 static std::string g_dir;                           // the session folder (with a trailing backslash)
 static std::string g_work;                          // replay: where the game's own files are redirected
 static uint64_t g_frames, g_bad_frames, g_first_bad = UINT64_MAX;
+static int64_t g_trace_from = -1, g_trace_to = -1;   // [session] trace=<from>-<to>: each value asked for, logged
 static uint64_t g_rec_frames;                       // replay: how many frames the recording has
 static bool g_diverged, g_exit_at_end = true;
 static bool g_net_seen;
@@ -73,6 +76,8 @@ static void finish_replay(const char* why);
 // recorded one. The game's main thread only: other threads' reads (the sound timer) pass through.
 bool session_io(uint8_t kind, void* data, uint32_t len) {
     if (!g_mode || g_diverged || !on_main()) return false;
+    if ((int64_t)g_frames >= g_trace_from && (int64_t)g_frames <= g_trace_to)
+        logf("session: trace frame %llu: %s (%u bytes)", g_frames, kind < K_COUNT ? k_kind_name[kind] : "?", len);
     if (g_mode == 1) {
         uint8_t h[5] = {kind, (uint8_t)len, (uint8_t)(len >> 8), (uint8_t)(len >> 16), (uint8_t)(len >> 24)};
         fwrite(h, 1, 5, g_file);
@@ -124,7 +129,7 @@ static FrameRec frame_hash() {
 }
 
 // [session] shot=<frame>: that frame's screen to shot-<frame>.bmp in the session's folder (8-bit, its palette)
-static uint64_t g_shot = UINT64_MAX;
+static uint64_t g_shot = UINT64_MAX;
 static void shot(uint64_t frame) {
     int w = 0, h = 0;
     const PALETTEENTRY* pal = 0;
@@ -271,10 +276,25 @@ void session_exit() {
 }
 
 void session_net_opened() {
-    if (g_mode == 1 && !g_net_seen) {
+    if (g_mode && !g_net_seen) {
         g_net_seen = true;
-        logf("session: the game started network play: this recording won't replay (network sessions come later)");
+        logf("session: the game started network play: its socket calls are %s (net.cpp)",
+             g_mode == 1 ? "recorded" : "answered from the recording, nothing sent");
     }
+}
+
+uint8_t session_peek_kind() {
+    if (g_mode != 2 || g_diverged || !on_main() || g_at + 5 > g_play.size()) return 0;
+    return g_play[g_at];
+}
+
+// A replay where the game does something the recording doesn't have (net.cpp: a datagram sent with
+// different bytes): it parts there, like a value asked for out of turn.
+void session_diverge(const char* why) {
+    if (g_mode != 2 || g_diverged) return;
+    logf("session: DIVERGED at frame %llu: %s", g_frames, why);
+    g_diverged = true;
+    if (g_exit_at_end) { logf("session: quitting (exit=0 in [session] keeps the game running live)"); ExitProcess(3); }
 }
 
 // ---- the clocks and keys ---------------------------------------------------------------------------
@@ -403,6 +423,11 @@ void session_init(const char* game_dir) {
     bool record = ini_int("session", "record", 0) != 0;
     g_exit_at_end = ini_int("session", "exit", 1) != 0;
     g_shot = (uint64_t)ini_int("session", "shot", -1);
+    {
+        char tr[32];
+        ini_str("session", "trace", "", tr, sizeof tr);
+        if (tr[0] && sscanf(tr, "%lld-%lld", &g_trace_from, &g_trace_to) != 2) g_trace_from = g_trace_to = -1;
+    }
     if (!*play && !record) return;
 
     std::string sessions = g_game_dir + "sessions\\";
