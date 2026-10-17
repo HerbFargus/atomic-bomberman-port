@@ -8,6 +8,7 @@ bits 32
 section .text
 global SYM(roulette_slot_x)
 global SYM(roulette_slot_y)
+global SYM(misc_show_info)
 global SYM(sound_volume_to_directsound)
 global SYM(sound_get_volume)
 global SYM(bomb_update)
@@ -2261,14 +2262,219 @@ SYM(roulette_slot_y):                    ; 40341f roulette_slot_y
     pop ebx                                  ; 4034ba
     ret                                      ; 4034bb
 
+SYM(misc_show_info):                    ; 413d45 misc_show_info
+    push ebx                                 ; 413d45
+    push ecx                                 ; 413d46
+    push edx                                 ; 413d47
+    push esi                                 ; 413d48
+    push edi                                 ; 413d49
+    push ebp                                 ; 413d4a
+    mov ebp, esp                             ; 413d4b
+    db 0x81, 0xec, 0x7c, 0x00, 0x00, 0x00    ; 413d4d  sub esp, 0x7c
+    mov dword [ebp - 0xc], 0x1c2             ; 413d53
+    mov dword [ebp - 8], 0x190               ; 413d5a
+    mov eax, 1                               ; 413d61
+    call [X_42a16f]                          ; 413d66 -> arena_set_paused
+    push 4                                   ; 413d6b
+    push 0x100                               ; 413d6d
+    mov ecx, 0x12c                           ; 413d72
+    mov ebx, dword [ebp - 0xc]               ; 413d77
+    mov edx, 0x64                            ; 413d7a
+    mov eax, 0x64                            ; 413d7f
+    call [X_43c734]                          ; 413d84 -> gnw_window_create
+    mov dword [ebp - 0x10], eax              ; 413d89
+    mov eax, dword [ebp - 0x10]              ; 413d8c
+    call [X_41726b]                          ; 413d8f -> graf_window_fill_frame
+    xor eax, eax                             ; 413d94
+    mov al, byte [0x495390]                  ; 413d96
+    push eax                                 ; 413d9b
+    xor eax, eax                             ; 413d9c
+    mov al, byte [0x49d38f]                  ; 413d9e
+    push eax                                 ; 413da3
+    push 0x14                                ; 413da4
+    mov ecx, 0x14                            ; 413da6
+    mov ebx, dword [ebp - 8]                 ; 413dab
+    mov eax, 0x190                           ; 413dae
+    call [X_4124a4]                          ; 413db3 -> misc_get_message
+    mov esi, dword [ebp - 0x10]              ; 413db8
+    mov edx, eax                             ; 413dbb
+    mov eax, esi                             ; 413dbd
+    call [X_41696c]                          ; 413dbf -> graf_print
+    xor eax, eax                             ; 413dc4
+    mov al, byte [0x495390]                  ; 413dc6
+    push eax                                 ; 413dcb
+    xor eax, eax                             ; 413dcc
+    mov al, byte [0x49d38f]                  ; 413dce
+    push eax                                 ; 413dd3
+    push 0x28                                ; 413dd4
+    mov ecx, 0x14                            ; 413dd6
+    mov ebx, dword [ebp - 8]                 ; 413ddb
+    mov eax, 0x191                           ; 413dde
+    call [X_4124a4]                          ; 413de3 -> misc_get_message
+    mov edx, eax                             ; 413de8
+    mov eax, dword [ebp - 0x10]              ; 413dea
+    call [X_41696c]                          ; 413ded -> graf_print
+    call [X_428bcb]                          ; 413df2 -> tunes_cache_bytes
+    push eax                                 ; 413df7
+    call [X_418713]                          ; 413df8 -> mem_get_total
+    push eax                                 ; 413dfd
+    mov eax, 0x195                           ; 413dfe
+    call [X_4124a4]                          ; 413e03 -> misc_get_message
+    push eax                                 ; 413e08
+    lea eax, [ebp - 0x78]                    ; 413e09
+    push eax                                 ; 413e0c
+    call [X_4518d0]                          ; 413e0d -> sprintf
+    add esp, 0x10                            ; 413e12
+    xor eax, eax                             ; 413e15
+    mov al, byte [0x495390]                  ; 413e17
+    push eax                                 ; 413e1c
+    xor eax, eax                             ; 413e1d
+    mov al, byte [0x49d38f]                  ; 413e1f
+    push eax                                 ; 413e24
+    push 0x46                                ; 413e25
+    mov ecx, 0x14                            ; 413e27
+    mov ebx, dword [ebp - 8]                 ; 413e2c
+    lea edx, [ebp - 0x78]                    ; 413e2f
+    mov eax, dword [ebp - 0x10]              ; 413e32
+    call [X_41696c]                          ; 413e35 -> graf_print
+    call [X_40fbfd]                          ; 413e3a -> net1_get_my_node
+    push eax                                 ; 413e3f
+    mov eax, 0x19a                           ; 413e40
+    call [X_4124a4]                          ; 413e45 -> misc_get_message
+    push eax                                 ; 413e4a
+    lea eax, [ebp - 0x78]                    ; 413e4b
+    push eax                                 ; 413e4e
+    call [X_4518d0]                          ; 413e4f -> sprintf
+    add esp, 0xc                             ; 413e54
+    xor eax, eax                             ; 413e57
+    mov al, byte [0x495390]                  ; 413e59
+    push eax                                 ; 413e5e
+    xor eax, eax                             ; 413e5f
+    mov al, byte [0x49d38f]                  ; 413e61
+    push eax                                 ; 413e66
+    push 0x5a                                ; 413e67
+    mov ecx, 0x14                            ; 413e69
+    mov ebx, dword [ebp - 8]                 ; 413e6e
+    lea edx, [ebp - 0x78]                    ; 413e71
+    mov eax, dword [ebp - 0x10]              ; 413e74
+    call [X_41696c]                          ; 413e77 -> graf_print
+    call [X_40fc22]                          ; 413e7c -> net1_get_game_id
+    push eax                                 ; 413e81
+    mov eax, 0x19b                           ; 413e82
+    call [X_4124a4]                          ; 413e87 -> misc_get_message
+    push eax                                 ; 413e8c
+    lea eax, [ebp - 0x78]                    ; 413e8d
+    push eax                                 ; 413e90
+    call [X_4518d0]                          ; 413e91 -> sprintf
+    add esp, 0xc                             ; 413e96
+    xor eax, eax                             ; 413e99
+    mov al, byte [0x495390]                  ; 413e9b
+    push eax                                 ; 413ea0
+    xor eax, eax                             ; 413ea1
+    mov al, byte [0x49d38f]                  ; 413ea3
+    push eax                                 ; 413ea8
+    push 0x6e                                ; 413ea9
+    mov ecx, 0x14                            ; 413eab
+    mov ebx, dword [ebp - 8]                 ; 413eb0
+    lea edx, [ebp - 0x78]                    ; 413eb3
+    mov eax, dword [ebp - 0x10]              ; 413eb6
+    call [X_41696c]                          ; 413eb9 -> graf_print
+    mov dword [ebp - 0x7c], 0                ; 413ebe
+    cmp dword [0x46495c], 0                  ; 413ec5
+    je L_413edf                              ; 413ecc
+    fild dword [0x464950]                    ; 413ece
+    fild dword [0x46495c]                    ; 413ed4
+    fdivp st1                                ; 413eda
+    fstp dword [ebp - 0x7c]                  ; 413edc
+L_413edf:
+    fld dword [ebp - 0x7c]                   ; 413edf
+    sub esp, 8                               ; 413ee2
+    fstp qword [esp]                         ; 413ee5
+    mov eax, 0x19f                           ; 413ee8
+    call [X_4124a4]                          ; 413eed -> misc_get_message
+    push eax                                 ; 413ef2
+    lea eax, [ebp - 0x78]                    ; 413ef3
+    push eax                                 ; 413ef6
+    call [X_4518d0]                          ; 413ef7 -> sprintf
+    add esp, 0x10                            ; 413efc
+    xor eax, eax                             ; 413eff
+    mov al, byte [0x495390]                  ; 413f01
+    push eax                                 ; 413f06
+    xor eax, eax                             ; 413f07
+    mov al, byte [0x49d38f]                  ; 413f09
+    push eax                                 ; 413f0e
+    push 0x82                                ; 413f0f
+    mov ecx, 0x14                            ; 413f14
+    mov ebx, dword [ebp - 8]                 ; 413f19
+    lea edx, [ebp - 0x78]                    ; 413f1c
+    mov eax, dword [ebp - 0x10]              ; 413f1f
+    call [X_41696c]                          ; 413f22 -> graf_print
+    call [X_42717d]                          ; 413f27 -> tunes_cache_hits
+    push eax                                 ; 413f2c
+    mov eax, 0x1a4                           ; 413f2d
+    call [X_4124a4]                          ; 413f32 -> misc_get_message
+    push eax                                 ; 413f37
+    lea eax, [ebp - 0x78]                    ; 413f38
+    push eax                                 ; 413f3b
+    call [X_4518d0]                          ; 413f3c -> sprintf
+    add esp, 0xc                             ; 413f41
+    xor eax, eax                             ; 413f44
+    mov al, byte [0x495390]                  ; 413f46
+    push eax                                 ; 413f4b
+    xor eax, eax                             ; 413f4c
+    mov al, byte [0x49d38f]                  ; 413f4e
+    push eax                                 ; 413f53
+    push 0x96                                ; 413f54
+    mov ecx, 0x14                            ; 413f59
+    mov ebx, dword [ebp - 8]                 ; 413f5e
+    lea edx, [ebp - 0x78]                    ; 413f61
+    mov eax, dword [ebp - 0x10]              ; 413f64
+    call [X_41696c]                          ; 413f67 -> graf_print
+    mov eax, dword [ebp - 0x10]              ; 413f6c
+    call [X_43d454]                          ; 413f6f -> gnw_window_refresh
+    mov dword [ebp - 4], 0                   ; 413f74
+L_413f7b:
+    call [X_40ea1e]                          ; 413f7b -> net1_service
+    call [X_4102b7]                          ; 413f80 -> menu_get_key
+    mov dword [ebp - 0x14], eax              ; 413f85
+    cmp dword [ebp - 0x14], 0xd              ; 413f88
+    je L_413f94                              ; 413f8c
+    cmp dword [ebp - 0x14], 0x1b             ; 413f8e
+    jne L_413f9b                             ; 413f92
+L_413f94:
+    mov dword [ebp - 4], 1                   ; 413f94
+L_413f9b:
+    cmp dword [ebp - 4], 0                   ; 413f9b
+    je L_413f7b                              ; 413f9f
+    mov eax, dword [ebp - 0x10]              ; 413fa1
+    call [X_43c960]                          ; 413fa4 -> gnw_window_destroy
+    xor eax, eax                             ; 413fa9
+    call [X_42a16f]                          ; 413fab -> arena_set_paused
+    mov esp, ebp                             ; 413fb0
+    pop ebp                                  ; 413fb2
+    pop edi                                  ; 413fb3
+    pop esi                                  ; 413fb4
+    pop edx                                  ; 413fb5
+    pop ecx                                  ; 413fb6
+    pop ebx                                  ; 413fb7
+    ret                                      ; 413fb8
+
 section .data
 ; where branches out of the ranges go (the game's own code)
 X_405654: dd 0x405654                        ; extra_at_cell
 X_40c06a: dd 0x40c06a                        ; net1_get_mode
+X_40ea1e: dd 0x40ea1e                        ; net1_service
 X_40f10f: dd 0x40f10f                        ; net1_send_bomb_update
 X_40f974: dd 0x40f974                        ; net1_send_bomb_move
+X_40fbfd: dd 0x40fbfd                        ; net1_get_my_node
+X_40fc22: dd 0x40fc22                        ; net1_get_game_id
+X_4102b7: dd 0x4102b7                        ; menu_get_key
 X_412135: dd 0x412135                        ; value_get
+X_4124a4: dd 0x4124a4                        ; misc_get_message
 X_415a9f: dd 0x415a9f                        ; graf_queue_frame_player
+X_41696c: dd 0x41696c                        ; graf_print
+X_41726b: dd 0x41726b                        ; graf_window_fill_frame
+X_418713: dd 0x418713                        ; mem_get_total
 X_41d957: dd 0x41d957                        ; ani_find_sequence
 X_41daa7: dd 0x41daa7                        ; ani_seqno_to_frameno
 X_421969: dd 0x421969                        ; you_get_alive_count
@@ -2293,8 +2499,11 @@ X_42665c: dd 0x42665c                        ; map_px_to_col
 X_4266a3: dd 0x4266a3                        ; map_px_to_row
 X_426fcc: dd 0x426fcc                        ; flame_add
 X_42708d: dd 0x42708d                        ; flame_at
+X_42717d: dd 0x42717d                        ; tunes_cache_hits
 X_427961: dd 0x427961                        ; tunes_play
 X_427abb: dd 0x427abb                        ; tunes_play_throttled
+X_428bcb: dd 0x428bcb                        ; tunes_cache_bytes
+X_42a16f: dd 0x42a16f                        ; arena_set_paused
 X_42c0c8: dd 0x42c0c8                        ; gnw_debug_print
 X_42c434: dd 0x42c434                        ; gnw_calculate_color
 X_42c460: dd 0x42c460                        ; gnw_color_to_rgb
@@ -2303,6 +2512,9 @@ X_4314c0: dd 0x4314c0                        ; gnw_mouse_simulate_input
 X_433aff: dd 0x433aff                        ; x87_cos
 X_433b0b: dd 0x433b0b                        ; x87_sin
 X_433b38: dd 0x433b38                        ; x87_round
+X_43c734: dd 0x43c734                        ; gnw_window_create
+X_43c960: dd 0x43c960                        ; gnw_window_destroy
+X_43d454: dd 0x43d454                        ; gnw_window_refresh
 X_443faf: dd 0x443faf                        ; log
 X_443fd4: dd 0x443fd4                        ; __pow_x87
 X_44412a: dd 0x44412a                        ; pow

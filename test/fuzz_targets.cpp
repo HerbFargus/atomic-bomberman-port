@@ -6576,6 +6576,83 @@ static void make_flow_slot(Rng& r, FuzzCase& c) {           // roulette_slot_x /
     c.x87.eax = (uint32_t)(r.chance(90) ? r.range(0, 120) : r.range(-20, 1000));
 }
 
+// ---- 2.6: the menus' pieces a snapshot can reach ------------------------------------------------------------------
+// The modal screens (menus, option screens, dialogs, the editor's loops) are the sessions'; here the helpers they
+// draw and compute with, in the flow worlds: the key queue, data paths, the progress window, the debug set-up,
+// the blinking cursor, the watermark, the field preview, the play-time ladder, the saved settings, the cfg.ini
+// lines (planted: loaded), the editor's grid and tiles.
+static void menu_setup(Rng& r, FuzzCase& c) {
+    flow_setup(r, c);
+    if (r.chance(50)) G(int32_t, 0x46019c) = r.chance(90) ? r.range(0, 10) : r.range(-1, 12);
+    if (r.chance(50)) G(int32_t, 0x4604e8) = r.range(0, 4);
+    if (r.chance(50)) G(int32_t, 0x45bcc0) = -1;              // (no progress window: it makes one)
+    G(uint32_t, 0x46055d) = r.chance(50) ? 0xffffffffu : 0;    // the cursor's next blink (0: now, which reads time)
+    if (r.chance(50)) G(int32_t, 0x460559) = r.range(0, 6);
+    G(int32_t, 0x45b7b8) = 0;                                 // the editor's field (-1 never ends a lookup)
+    if (r.chance(50)) G(int32_t, 0x45e0b8) = r.range(-1, 9);
+    int32_t* clk = (int32_t*)0x4601a0;
+    if (r.chance(50)) { static const int32_t pt[] = {60, 90, 120, 150, 180, 240, 300, 600, 1001, 45, 0, -30}; clk[2] = pt[r.range(0, 11)]; }
+    // cfg.ini as read: a few lines (keys with '=' values), loaded
+    G(int32_t, 0x460c04) = 1;
+    const int n = r.range(0, 6);
+    static const char* const lines[] = {"hdhome=c:\\bm\\", "cdhome=d:\\", "debug=2", "net=1", "modem=COM2", "sound=on",
+                                        "hdhomex=no", "deb=1"};
+    char (*cl)[0x64] = (char(*)[0x64])0x460cd4;
+    for (int i = 0; i < n; i++) strcpy(cl[i], lines[r.range(0, 7)]);
+    G(int32_t, 0x460c08) = n;
+    G(char, 0x460c70) = (char)(r.chance(50) ? 0 : '~');
+    G(char, 0x460c0c) = (char)(r.chance(50) ? ' ' : '_');
+    if (r.chance(30)) {                                       // the watermark text (empty in retail)
+        G(int32_t, 0x464af8) = r.range(0, 1);
+        G(char, 0x45bf06) = (char)(r.chance(50) ? 0 : 'z');
+        G(char, 0x45bf07) = 0;
+    }
+    if (r.chance(50)) G(int32_t, 0x464994) = r.range(0, 0x100);
+}
+static void make_menu(Rng& r, FuzzCase& c) {                // (a small number)
+    menu_setup(r, c);
+    c.args = {(uint32_t)r.range(-5, 120), (uint32_t)r.range(0, 639), (uint32_t)r.range(0, 479), r.next(), c.stack};
+}
+static void make_menu_key(Rng& r, FuzzCase& c) {            // menu_queue_key (a key)
+    menu_setup(r, c);
+    c.args = {(uint32_t)(r.chance(80) ? r.range(0, 0x150) : -1), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_menu_path(Rng& r, FuzzCase& c) {           // misc_data_path (a file name)
+    menu_setup(r, c);
+    static const char* const names[] = {"field3.plt", "glue2.pcx", "bwalk.ani", "xx.ali", "kick.but", "tunes.res",
+                                        "crouton.cam", "4corners.sch", "readme", "a.b.ani", "long.abcdefghij",
+                                        "sub\\file.ani", "*.SCH", "music.hds", "music.cds", "UPPER.ANI", ""};
+    char* s = (char*)c.buffer(64, "name", false);
+    strcpy(s, names[r.range(0, 16)]);
+    c.args = {(uint32_t)s, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_menu_title(Rng& r, FuzzCase& c) {          // misc_progress_title (a title)
+    menu_setup(r, c);
+    char* s = (char*)c.buffer(0x70, "title", false);
+    const int n = r.chance(90) ? r.range(0, 40) : r.range(90, 99);
+    for (int i = 0; i < n; i++) s[i] = (char)r.range('a', 'z');
+    s[n] = 0;
+    c.args = {(uint32_t)s, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_menu_debug(Rng& r, FuzzCase& c) {          // misc_debug_init: the cfg "debug" setting
+    menu_setup(r, c);
+    static const char* const s[] = {"0", "1", "2", "9", "", "2x"};
+    strcpy((char*)0x464a04, s[r.range(0, 5)]);
+    G(int32_t, 0x45bcd4) = r.range(0, 1);
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_menu_cfg(Rng& r, FuzzCase& c) {            // cfg_get_info (key, out)
+    menu_setup(r, c);
+    static const char* const keys[] = {"hdhome", "cdhome", "debug", "net", "modem", "missing", "hd", ""};
+    char* k = (char*)c.buffer(16, "key", false);
+    strcpy(k, keys[r.range(0, 7)]);
+    c.args = {r.chance(90) ? (uint32_t)k : 0u, r.chance(85) ? (uint32_t)c.buffer(0x64, "out") : 0u, r.next(), r.next(), c.stack};
+}
+static void make_menu_tile(Rng& r, FuzzCase& c) {           // editor_tile_frame (a type 0..2)
+    menu_setup(r, c);
+    c.args = {(uint32_t)r.range(0, 2), r.next(), r.next(), r.next(), c.stack};
+}
+
 static const FuzzTarget k_targets[] = {
     {"gnw_kb_map_ascii_english_us", 0, make_kb},
     {"gnw_kb_map_ascii_french", 0, make_kb},
@@ -7245,6 +7322,34 @@ static const FuzzTarget k_targets[] = {
     {"debug_hex_dump", 0, make_flow_hex},
     {"roulette_slot_x", 0, make_flow_slot},
     {"roulette_slot_y", 0, make_flow_slot},
+    {"menu_flush_input", 0, make_menu},
+    {"misc_progress", 0, make_menu},
+    {"misc_debug_reset", 0, make_menu},
+    {"misc_draw_cursor", 0, make_menu},
+    {"misc_delay", 0, make_menu},
+    {"misc_draw_help_hint", 0, make_menu},
+    {"misc_team_color", 0, make_menu},
+    {"misc_load_glue_background", 0, make_menu},
+    {"misc_draw_watermark", 0, make_menu},
+    {"misc_draw_watermark_now", 0, make_menu},
+    {"misc_noop", 0, make_menu},
+    {"options_draw_field_preview", 0, make_menu},
+    {"options_cycle_playtime", 0, make_menu},
+    {"options_playtime_text", 0, make_menu},
+    {"game_settings_save", 0, make_menu},
+    {"game_settings_restore", 0, make_menu},
+    {"editor_shutdown", 0, make_menu},
+    {"editor_init", 0, make_menu},
+    {"editor_enter", 0, make_menu},
+    {"editor_leave", 0, make_menu},
+    {"editor_draw_grid", 0, make_menu},
+    {"editor_draw_title", 0, make_menu},
+    {"menu_queue_key", 0, make_menu_key},
+    {"misc_data_path", 0, make_menu_path},
+    {"misc_progress_title", 0, make_menu_title},
+    {"misc_debug_init", 0, make_menu_debug},
+    {"cfg_get_info", 0, make_menu_cfg},
+    {"editor_tile_frame", 0, make_menu_tile},
     {"ani_frame_info", 0, make_ani_frame_info},
     {0},
 };

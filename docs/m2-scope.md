@@ -310,6 +310,45 @@ Shadow tooling: a check saved and compared only the first 256 heap regions, and 
 flame grid fell past them, so it wasn't restored between the original's run and the rewrite's); the cap is now
 4096 and reaching it is logged.
 
+### 2.6 Menus: the plan (the user, 2026-10-16)
+
+The menus, dialogs, option screens and the scheme editor: about 56 functions, ~26 KB, all local.
+
+- **The network screens and sync go to 2.7** (`menu_net_server` / `_client`, `options_modem_setup`,
+  `options_choose_protocol`, `scheme_net_sync`, `extra_send_block`, `extra_net_end`, `menu_request_player_resend`,
+  `misc_net_start_delay`): only network sessions can check them.
+- **The text-console installer goes to 2.8** (`install_main` and its ten console helpers): nothing in the EXE calls
+  it, and its console calls are the platform layer's. Rewritten there, fuzz-checked against a fake console.
+- **The fourth session's editor gap is solved** (2026-10-16): no input was missing. That session was recorded
+  before the recorder kept the schemes, and the snapshot added afterwards was the install's -- but three short
+  attempts just before it (072444, 072658, 072739) had edited and saved 4CORNERS.SCH, so the session opened a
+  changed file. Replaying the attempts in order rebuilt it; with it as the session's start\schemes, the ORIGINAL
+  recording replays IDENTICAL (the rebased one is kept as session.rebased.bin). 072444 (6481 frames, editing)
+  joins the session set. Then **two new sessions** are recorded on the original: a menu tour (every options screen, the key setup, help, info, the scheme chooser,
+  the quit confirm) and a scheme-editor session (edit a scheme and its power-ups, save), each from a checklist.
+- Most of 2.6 is modal (it waits on keys): the sessions check it; the fuzz takes the pieces it can reach.
+
+| Sub-stage | What |
+|---|---|
+| 2.6a input + dialogs | `menu_get_key` / queue / flush, the message / yes-no / list boxes, the progress bar, the text viewer, help, info, the cursor and hint drawing, `misc_data_path`, the delay, the debug init |
+| 2.6b option screens | `options_*` (match setup, keyboard config, scheme chooser, play time, memory, info, `options_menu`), the settings save / restore, `cfg_get_info` |
+| 2.6c menus | `menu_main`, `menu_player_setup`, the splash, the intro, `game_main` |
+| 2.6d scheme editor | the twelve `editor_*` |
+
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.6 menus (2026-10-16) | `hook/menu_lib.h` (the menu flow and its hidden keys, every screen's layout and keys, the dialogs, the settings and where they live, the editor and its stack frame), `hook/rw_menu_dialogs.cpp` (2.6a: the key queue, data paths, progress, the message / yes-no / list boxes, help, the cursor, the delay, the watermark), `hook/rw_menu_options.cpp` (2.6b: the option screens, the match setup, the key layouts, the scheme picker, the play-time ladder, the saved settings, `cfg_get_info`), `hook/rw_menu_main.cpp` (2.6c: `menu_main`, `menu_player_setup`, the splash, the intro, `game_main`, the text viewer), `hook/rw_menu_editor.cpp` (2.6d: the scheme editor); `misc_show_info` (an x87 ratio) whole in `hook/gnw_asm.asm` -- 54 functions, header and files by five subagents | 1k fuzz cases for the 28 a snapshot can reach (the key queue, paths, progress, debug set-up, cursor, watermark, field preview, play time, settings, cfg lines, the editor's grid and tiles), planted bugs caught; the modal rest by the sessions: ten now -- the eight before (the fourth now on its original recording), a menu tour (20261016-145204) and a scheme-editor session (20261016-153931) -- all IDENTICAL original and new; the 193 shadowable 2.5 + 2.6 rewrites shadowed with 0 differences on all ten |
+
+2.6 kept: `menu_main` never returns (quitting exits through `misc_confirm_quit`); every GNW window costs two `rand`
+calls; `menu_get_key` stays the port's own (input.cpp: gamepads become keys); `misc_data_path` bumps its slot
+before use and drops unknown extensions; `menu_player_setup` returns three ways that skip `campaign_end`; the
+editor's '0' key (and a start on team 2 or more) asks for an animation that doesn't exist and hangs; quitting the
+editor saves even when the file-name box was cancelled; a long scheme name overruns the editor's frame (the frame
+layouts are kept so it lands on the same locals); the options' item 18 can't be selected; `cfg_get_info` reads
+cfg.ini unbounded and exits without it. Fuzz tooling: the menu worlds plant cfg.ini as read and the editor's field.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

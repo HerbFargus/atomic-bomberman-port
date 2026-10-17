@@ -41,3 +41,8 @@ table 423491 4
 range 403382 4034bc
 entry 403382 roulette_slot_x
 entry 40341f roulette_slot_y
+
+# the info window (stage 2.6a): frames, time and memory figures, one of them a ratio worked out on the x87 and
+# handed to sprintf as a double -- whole
+range 413d45 413fb9
+entry 413d45 misc_show_info

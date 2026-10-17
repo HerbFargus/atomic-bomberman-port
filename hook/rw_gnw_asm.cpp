@@ -23,3 +23,6 @@ PORT_ASM(bomb_update, 0x42331c, bomb_update, 0x53, 0x51, 0x52, 0x56, 0x57)
 // stage 2.5e: the roulette wheel's slot positions (x87; tools/gnw_asm.spec)
 PORT_ASM(roulette_slot_x, 0x403382, roulette_slot_x, 0x53, 0x51, 0x52, 0x56, 0x57)
 PORT_ASM(roulette_slot_y, 0x40341f, roulette_slot_y, 0x53, 0x51, 0x52, 0x56, 0x57)
+
+// stage 2.6a: the info window (an x87 ratio passed to sprintf; tools/gnw_asm.spec)
+PORT_ASM(misc_show_info, 0x413d45, misc_show_info, 0x53, 0x51, 0x52, 0x56, 0x57)
