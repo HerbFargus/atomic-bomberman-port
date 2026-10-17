@@ -437,6 +437,31 @@ trampoline's 5 bytes run into the next instruction. Fuzz tooling: `fuzz_end_case
 that runs out ends a case as a finish, compared), cdecl originals entered with the case's EAX (`cdecl_call_eax` in
 watcom.h, also what `gnw_show_rect_8to16_stack` needed: it hands its callee argument 2 in EAX).
 
+### 2.8b The platform API: the plan (the user, 2026-10-17)
+
+The rewrites reach 67 imports: kernel32 28 (files, directories, time, memory, the mutex, the console), user32 15
+(the window, the message pump, the keyboard hook, the cursor), winmm 9 (the timer, the multimedia timer, the
+joysticks), wsock32 12 (IPX over UDP), and DirectDrawCreate / DirectSoundCreate / DirectInputCreateA. The rest of
+the import table is reached only by the original start-up and the serial code, which the native `main` replaces.
+
+- **Win32-shaped shims.** The platform API is those 67 functions themselves, written portably (SDL2, C++17,
+  POSIX) with the Win32 behaviour the game relies on (results, last-error codes, handles, flags), and the IAT
+  pointed at them. The rewrites don't change (still the bit-for-bit checked code), the sessions keep recording at
+  the same boundary (all 14 stay valid), and the Linux build compiles the same shims.
+- **One SDL path on Windows too.** The window, keyboard and mouse come from SDL everywhere: a fake HWND, window
+  messages synthesised from SDL events for the game's window procedure, a DirectInput fed by SDL key and mouse
+  events, display.cpp's OpenGL on an SDL context instead of WGL. Windows becomes the test bed for exactly what
+  Linux runs.
+- The sessions can't check live input (a replay hands back the recorded input), so the input and window steps end
+  with a play test by the user: keys and layouts, mouse, gamepads, focus / Alt-Tab, fullscreen, a network match.
+
+| Step | What | Checked by |
+|---|---|---|
+| 2.8b1 kernel32 | files and directories (case-insensitive paths for Linux), time and time zone, memory, the mutex, the console | a test program comparing each shim with real Windows on the same calls; all sessions IDENTICAL |
+| 2.8b2 winmm | timeGetTime and the periods, the multimedia timer (a thread), the joysticks over SDL | sessions IDENTICAL |
+| 2.8b3 sockets | net.cpp over portable BSD sockets (Winsock on Windows, POSIX on Linux) | the four network sessions IDENTICAL; a live LAN match |
+| 2.8b4 window + input | user32 over SDL (the window, synthesised messages, cursor, title, hook no-ops), DirectInput over SDL events, display.cpp on SDL's GL context | sessions IDENTICAL; the user's play test |
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
