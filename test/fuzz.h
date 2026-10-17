@@ -124,6 +124,9 @@ uint32_t __stdcall fake_joyGetPosEx(uint32_t id, uint32_t* info);
 void fuzz_use_rewrite(const char* name);
 // for this case only, an original's entry jumps to `to` (a stub of the generator's), on both sides
 void fuzz_patch_jmp(uint32_t addr, const void* to);
+// ends the side running now as a normal finish (its state is compared): for stubs of calls that never return
+// (exit), or input that has run out; `why` is noted in the case's log by the caller
+[[noreturn]] void fuzz_end_case();
 // a setup call to an original by address with `n` stack arguments (stack[0] pushed last)
 uint32_t fuzz_original_stack(uint32_t addr, int n, const uint32_t* stack, uint32_t eax, uint32_t edx, uint32_t ebx,
                              uint32_t ecx, const char* name);

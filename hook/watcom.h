@@ -89,6 +89,27 @@ static __declspec(noinline) uint32_t watcall_stack(uint32_t fn, int n, const uin
 
 // Calling a __cdecl original (Watcom's varargs functions: sprintf, printf...): every argument on the stack,
 // the caller pops them. n words from args are pushed, last to first.
+// cdecl_call entered with a given EAX (a caller that leaves a value there for a callee that hands back its entry EAX)
+static __declspec(noinline) uint32_t cdecl_call_eax(uint32_t fn, int n, const uint32_t* args, uint32_t eax_in) {
+    uint32_t r;
+    __asm {
+        mov esi, args
+        mov edi, n
+        mov ebx, edi
+    push_next:
+        test edi, edi
+        jz pushed
+        dec edi
+        push dword ptr [esi + edi * 4]
+        jmp push_next
+    pushed:
+        mov eax, eax_in
+        call dword ptr [fn]
+        lea esp, [esp + ebx * 4]
+        mov r, eax
+    }
+    return r;
+}
 static __declspec(noinline) uint32_t cdecl_call(uint32_t fn, int n, const uint32_t* args) {
     uint32_t r;
     __asm {

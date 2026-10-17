@@ -615,9 +615,14 @@ static DWORD WINAPI watchdog(void*) {
 static void watch_arm() { g_watch_start = GetTickCount(); g_watch_armed = 1; }
 static void watch_disarm() { g_watch_armed = 0; }
 
-// Both sides run under one handler: a trapped import or a fault ends the run, named in g_trap_name.
+// Both sides run under one handler: a trapped import or a fault ends the run, named in g_trap_name; a stub's
+// fuzz_end_case ends it as a finish.
+static const DWORD k_end_code = 0xE0F00002;
+static bool g_case_ended;
+[[noreturn]] void fuzz_end_case() { RaiseException(k_end_code, 0, 0, 0); for (;;) {} }
 static int caught(EXCEPTION_POINTERS* e) {
     DWORD code = e->ExceptionRecord->ExceptionCode;
+    if (code == k_end_code) { g_case_ended = true; return EXCEPTION_EXECUTE_HANDLER; }
     if (code == k_hang_code) sprintf(g_trap_name, "a hang (stopped %s)", g_hang_where);
     else if (code != k_trap_code) sprintf(g_trap_name, "a fault (0x%08lx at 0x%p)", code, e->ExceptionRecord->ExceptionAddress);
     {
@@ -632,17 +637,23 @@ static int caught(EXCEPTION_POINTERS* e) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 static uint32_t call_original_raw(PortFn* f, const WatcomArgs& a) {
-    if (f->flags & PORT_CDECL) return cdecl_call(f->addr, k_cdecl_words, a.stack);
+    if (f->flags & PORT_CDECL) return cdecl_call_eax(f->addr, k_cdecl_words, a.stack, a.eax);
     return f->pops ? watcall_stack(f->addr, f->pops / 4, a.stack, a.eax, a.edx, a.ebx, a.ecx)
                    : watcall(f->addr, a.eax, a.edx, a.ebx, a.ecx);
 }
+static bool ended(uint32_t* ret) {                         // (a stub's end: a finish, returning nothing)
+    if (!g_case_ended) return false;
+    g_case_ended = false;
+    *ret = 0;
+    return true;
+}
 static bool run_original(PortFn* f, const WatcomArgs& a, uint32_t* ret) {
     __try { *ret = call_original_raw(f, a); return true; }
-    __except (caught(GetExceptionInformation())) { return false; }
+    __except (caught(GetExceptionInformation())) { return ended(ret); }
 }
 static bool run_rewrite(PortFn* f, const WatcomArgs& a, uint32_t* ret) {
     __try { *ret = f->impl(a); return true; }
-    __except (caught(GetExceptionInformation())) { return false; }
+    __except (caught(GetExceptionInformation())) { return ended(ret); }
 }
 // an assembly rewrite: the same call shim for both, to the original's address or the rewrite's symbol
 static bool run_x87(X87Io* io, uint32_t target) {

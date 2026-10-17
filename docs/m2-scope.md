@@ -421,6 +421,22 @@ functions.
 | 2.8c standalone Windows | `bmport.exe`: map + patch BM95.EXE, a native `main`, a trap on any original code | all sessions IDENTICAL in the exe, 0 traps |
 | 2.8d native Linux | i386 build, asm ported, the tarball | all sessions IDENTICAL under WSL2 (same frame hashes) |
 
+Done:
+
+| Sub-stage | Files | Checked by |
+|---|---|---|
+| 2.8a last rewrites (2026-10-17) | `hook/gnw_platform_lib.h` (the window, video mode, DirectDraw and DirectInput as GNW uses them: every global, the COM vtable offsets, the IAT slots each call goes through so the port's replacements still answer, the normalized key table), `hook/rw_gnw_dd.cpp` (16: the window and its procedure, the video mode, DirectDraw set-up and palette, the four show-rects), `hook/rw_gnw_dinput.cpp` (23: input set-up, DirectInput devices, the key table, the keyboard hook, the timer resolution, the message pump), `hook/install_lib.h` + `hook/rw_install.cpp` (11: the dead installer -- a GNW window, not a console) -- 50 functions (1304 rewrites in all), by four subagents | 1k fuzz cases for the 21 that run without Windows (the key table, the mask shift, the 16-bit and fake-palette paths, the show-rects against a fake DirectDraw surface, the installer with its outside calls stubbed and logged -- `system`, `chdir`, `exit`, the files, the keys, the boxes), all IDENTICAL; 17 of 19 planted bugs caught (the other two can't differ); all 14 sessions IDENTICAL original and new, 371 shadowable rewrites shadowed with 0 differences on all fourteen |
+
+2.8a kept: the hidden dead functions beside the layer (focus / idle getters, a VESA stub, the palette-update callback
+setter, a keyed row converter) stay out; `gnw_hook_input` installs a global keyboard hook with module handle 0 (likely
+to fail on NT, kept); the 16-bit palette read shifts right by 2 twice; the 16-bit show-rects count `h` down in their
+own argument slot; `gnw_dinput_init` fails if DirectInput exists; `gnw_create_window` asks for the screen height
+before the width; failed set-ups clean nothing up; the installer's picture goes at buffer + x * 641, it is never
+checked or freed, and its writable-cfg.ini check is dead. `gnw_get_start_mode` (one `ret`) can't be shadowed: a
+trampoline's 5 bytes run into the next instruction. Fuzz tooling: `fuzz_end_case` (a stub of `exit` or of input
+that runs out ends a case as a finish, compared), cdecl originals entered with the case's EAX (`cdecl_call_eax` in
+watcom.h, also what `gnw_show_rect_8to16_stack` needed: it hands its callee argument 2 in EAX).
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdarg.h>
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <unordered_map>
 #include <unordered_set>
 #include "fuzz.h"
@@ -6653,6 +6657,333 @@ static void make_menu_tile(Rng& r, FuzzCase& c) {           // editor_tile_frame
     c.args = {(uint32_t)r.range(0, 2), r.next(), r.next(), r.next(), c.stack};
 }
 
+// ---- 2.8a: GNW's platform layer -- the pieces that run without Windows -------------------------------------------
+// The key table, the mask shift, the 16-bit palette paths, and the show-rects against a fake DirectDraw surface /
+// palette: COM objects whose methods log their calls (a compared log) and answer from the case's script -- Lock
+// fills the descriptor with a canvas and its pitch, or says the surface is lost (a bounded number of times),
+// Restore succeeds or fails, GetEntries fills the entries or fails. The rest of the layer (window, devices,
+// message pump) is checked by the sessions.
+static uint32_t g_dd_log[64];                                  // {method, arg, arg} per call
+static struct DdScript {
+    int lost, restore_fail, lock_err, get_fail;                // Lock: `lost` times SURFACELOST, then lock_err (0 ok)
+    uint32_t canvas; int32_t pitch;
+    uint8_t ent[1024];                                        // GetEntries' answer
+    int n_log;
+} g_dd;
+static void dd_note(uint32_t m, uint32_t a, uint32_t b) {
+    if (g_dd.n_log < 21) { g_dd_log[g_dd.n_log * 3] = m; g_dd_log[g_dd.n_log * 3 + 1] = a; g_dd_log[g_dd.n_log * 3 + 2] = b; }
+    g_dd.n_log++;
+}
+static HRESULT __stdcall dd_release(void*) { dd_note(1, 0, 0); return 0; }
+static HRESULT __stdcall dd_lock(void*, RECT* rc, uint8_t* desc, uint32_t flags, HANDLE ev) {
+    dd_note(2, (uint32_t)rc, flags | ((uint32_t)ev << 8));
+    if (g_dd.lost > 0) { g_dd.lost--; return (HRESULT)0x887601c2; }
+    if (g_dd.lock_err) return (HRESULT)g_dd.lock_err;
+    *(uint32_t*)(desc + 0x24) = g_dd.canvas;
+    *(int32_t*)(desc + 0x10) = g_dd.pitch;
+    return 0;
+}
+static HRESULT __stdcall dd_unlock(void*, void* p) { dd_note(3, (uint32_t)p, 0); return 0; }
+static HRESULT __stdcall dd_restore(void*) { dd_note(4, 0, 0); return g_dd.restore_fail ? (HRESULT)0x88760096 : 0; }
+static HRESULT __stdcall dd_get_entries(void*, uint32_t flags, uint32_t start, uint32_t n, uint8_t* ent) {
+    dd_note(5, flags, start | (n << 16));
+    if (g_dd.get_fail) return (HRESULT)0x88760096;
+    if (ent && n <= 256) memcpy(ent, g_dd.ent, n * 4);
+    return 0;
+}
+static HRESULT __stdcall dd_set_entries(void*, uint32_t flags, uint32_t start, uint32_t n, uint8_t* ent) {
+    uint32_t sum = 0;
+    for (uint32_t k = 0; ent && k < n * 4 && k < 1024; k++) sum = sum * 31 + ent[k];
+    dd_note(6, flags, start | (n << 16));
+    dd_note(7, sum, 0);
+    return 0;
+}
+static void* g_dd_surface_vt[0x90 / 4], *g_dd_palette_vt[0x20 / 4];
+static void* g_dd_surface_obj[1] = {g_dd_surface_vt}, *g_dd_palette_obj[1] = {g_dd_palette_vt};
+static void dd_fakes(Rng& r, FuzzCase& c) {
+    g_dd_surface_vt[0x08 / 4] = (void*)dd_release;
+    g_dd_surface_vt[0x64 / 4] = (void*)dd_lock;
+    g_dd_surface_vt[0x6c / 4] = (void*)dd_restore;
+    g_dd_surface_vt[0x80 / 4] = (void*)dd_unlock;
+    g_dd_palette_vt[0x08 / 4] = (void*)dd_release;
+    g_dd_palette_vt[0x10 / 4] = (void*)dd_get_entries;
+    g_dd_palette_vt[0x18 / 4] = (void*)dd_set_entries;
+    memset(g_dd_log, 0, sizeof g_dd_log);
+    memset(&g_dd, 0, sizeof g_dd);
+    g_dd.lost = r.chance(80) ? 0 : r.range(1, 3);
+    g_dd.restore_fail = r.chance(10);
+    g_dd.lock_err = r.chance(90) ? 0 : (r.chance(50) ? 0x88760096 : 1);   // an error, or S_FALSE-like 1
+    g_dd.get_fail = r.chance(10);
+    for (int k = 0; k < 1024; k++) g_dd.ent[k] = (uint8_t)r.next();
+    c.regions.push_back({g_dd_log, sizeof g_dd_log});
+    c.region_names.push_back("the DirectDraw calls");
+    c.regions.push_back({&g_dd, sizeof g_dd});
+    c.region_names.push_back("the DirectDraw script");
+    G(uint32_t, 0x45c4b4) = (uint32_t)g_dd_surface_obj;       // gnw_dd_surface, _surface2
+    G(uint32_t, 0x45c4b8) = (uint32_t)g_dd_surface_obj;
+    // the three originals gnw_stub_platform turns into `ret` (other setups): their first byte back (push ebx)
+    *(uint8_t*)0x443608 = 0x53; *(uint8_t*)0x44372c = 0x53; *(uint8_t*)0x44495c = 0x53;
+}
+static void make_plat_keys(Rng& r, FuzzCase& c) {              // gnw_build_normalized_keys: any layout, old table
+    G(uint32_t, 0x4a2ca4) = r.chance(80) ? (uint32_t)r.range(-1, 7) : r.next();
+    for (int k = 0; k < 256; k++) G(uint8_t, 0x4a2cb0 + k) = (uint8_t)r.next();
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+static void make_plat_mask(Rng& r, FuzzCase& c) {              // a bit mask: none, one bit, runs, all, random
+    uint32_t m;
+    switch (r.range(0, 4)) {
+    case 0: m = 0; break;
+    case 1: m = 1u << r.range(0, 31); break;
+    case 2: { const int lo = r.range(0, 31), n = r.range(1, 32 - lo); m = (uint32_t)(((1ull << n) - 1) << lo); break; }
+    case 3: m = r.chance(50) ? 0xffffffffu : 0x80000000u; break;
+    default: m = r.next();
+    }
+    c.args = {m, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_plat_any(Rng& r, FuzzCase& c) { c.args = {r.next(), r.next(), r.next(), r.next(), c.stack}; }
+static void plat_masks(Rng& r) {                               // 16-bit masks and shifts, some wild
+    static const uint32_t masks[3][2] = {{0x7c00, 0xf800}, {0x3e0, 0x7e0}, {0x1f, 0x1f}};
+    const int fmt = r.range(0, 1);
+    G(uint32_t, 0x4a3bf8) = r.chance(90) ? masks[0][fmt] : r.next();   // red, green, blue masks
+    G(uint32_t, 0x4a3bf4) = r.chance(90) ? masks[1][fmt] : r.next();
+    G(uint32_t, 0x4a3bf0) = r.chance(90) ? masks[2][fmt] : r.next();
+    for (uint32_t a : {0x4a3bfcu, 0x4a3c00u, 0x4a3c04u}) G(int32_t, a) = r.chance(80) ? r.range(-8, 8) : r.range(-40, 40);
+    for (int k = 0; k < 256; k++) G(uint16_t, 0x4a39e0 + 2 * k) = (uint16_t)r.next();
+}
+static void make_plat_palette(Rng& r, FuzzCase& c) {           // gnw_dd_set / get_palette: 16-bit, or a fake palette
+    win_setup(r, c);                                           // (16-bit set_palette refreshes every window)
+    dd_fakes(r, c);
+    plat_masks(r);
+    G(uint32_t, 0x45c4bc) = r.chance(50) ? 0 : (uint32_t)g_dd_palette_obj;   // gnw_dd_palette
+    G(uint32_t, 0x45c4c4) = 0;                                 // the update callback (its setter is dead)
+    uint8_t* pal = c.buffer(768, "palette");
+    for (int k = 0; k < 768; k++) pal[k] = (uint8_t)(r.chance(90) ? r.range(0, 63) : r.next());
+    c.args = {(uint32_t)pal, r.next(), r.next(), r.next(), c.stack};
+}
+static void make_plat_rect(Rng& r, FuzzCase& c) {              // the show-rects: (src, pitch, -, sx, sy, w, h, dx, dy[, key])
+    dd_fakes(r, c);
+    plat_masks(r);
+    G(int32_t, 0x45c4e0) = r.chance(90) ? 1 : 0;               // gnw_program_active
+    const int sw = r.range(1, 48), sh = r.range(1, 40), sp = sw + (r.chance(50) ? 0 : r.range(1, 8));
+    uint8_t* src = c.buffer((uint32_t)(sp * sh), "source");
+    for (int k = 0; k < sp * sh; k++) src[k] = (uint8_t)(r.chance(60) ? r.range(0, 3) : r.next());
+    const int sx = r.range(0, sw - 1), sy = r.range(0, sh - 1);
+    const int w = r.chance(5) ? 0 : r.range(1, sw - sx), h = r.chance(5) ? 0 : r.range(1, sh - sy);
+    const int cw = 64, chh = 48, bpp = 2;                      // the canvas: room for either depth
+    g_dd.pitch = cw * bpp + (r.chance(50) ? 0 : 2 * r.range(1, 8));
+    uint8_t* canvas = c.buffer((uint32_t)(g_dd.pitch * chh), "the surface");
+    for (int k = 0; k < g_dd.pitch * chh; k++) canvas[k] = (uint8_t)r.next();
+    g_dd.canvas = (uint32_t)canvas;
+    const int dx = r.range(0, cw - w), dy = r.range(0, chh - h);
+    const uint32_t a[10] = {(uint32_t)src, (uint32_t)sp, r.next(), (uint32_t)sx, (uint32_t)sy, (uint32_t)w, (uint32_t)h,
+                            (uint32_t)dx, (uint32_t)dy, r.chance(70) ? (uint32_t)r.range(0, 3) : r.next()};
+    for (int k = 0; k < 10; k++) c.stack[k] = a[k];
+    // (h counts down in its own argument slot: the original's is a copy on the real stack, the rewrite's the
+    // case's array -- not compared here; the shadow footprint covers it in the game)
+    c.args = {r.next(), r.next(), r.next(), r.next(), c.stack};
+}
+
+// ---- 2.8a: the installer (dead code: nothing calls install_main) ---------------------------------------------------
+// A GNW window, not a console: it draws through GNW (run for real on win_setup's windows) and reaches the outside
+// world through a few calls, stubbed here. Each stub writes a line to a compared log -- the call, its arguments (the
+// strings, not their stack addresses) -- and answers from the case's script: the files cfg.ini opens as (by mode),
+// the keys, the directory typed, yes or no, the picture's size. exit() and running out of keys end the case as a
+// finish (fuzz_end_case), so every path compares to its end.
+static char g_inst_log[0x3000];
+static struct InstScript {
+    int open_rt, open_ab, open_wt;                             // fopen(cfg.ini, mode) succeeds?
+    uint32_t keys[12]; int n_keys, next_key;
+    char dir[0x40]; int get_str_ret;
+    int yes_no[4], next_yes_no;
+    int pic_w, pic_h; uint32_t pic;
+    int log_len;                                               // (restored with it between the sides)
+} g_inst;
+#define g_inst_len g_inst.log_len
+static void inst_note(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    const int room = (int)sizeof g_inst_log - g_inst_len - 1;
+    if (room > 0) {
+        const int n = _vsnprintf(g_inst_log + g_inst_len, (size_t)room, fmt, ap);
+        g_inst_len += n < 0 ? room : n;
+    }
+    va_end(ap);
+}
+static const char* inst_str(uint32_t p) {                   // a string argument, safely
+    static char s[4][0x110];
+    static int k;
+    char* o = s[k++ & 3];
+    if (!p) return "(null)";
+    __try { strncpy(o, (const char*)p, 0x100); o[0x100] = 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { strcpy(o, "(bad)"); }
+    return o;
+}
+enum { IS_SYSTEM, IS_CHDIR, IS_EXIT, IS_FOPEN, IS_FCLOSE, IS_FFLUSH, IS_PRINTF, IS_FPRINTF, IS_KEY, IS_GET_STR, IS_YES_NO,
+       IS_VIEWER, IS_DELAY, IS_PIC, IS_WIN_INIT, IS_WIN_EXIT, IS_CFG_INFO };
+static const uint32_t k_inst_file = 0x0f11e000;             // (the FILE pointers handed out: tokens, never used)
+// r = {eax, edx, ebx, ecx}; s = the caller's stack arguments (s[0] the first)
+static uint32_t __cdecl inst_call(int id, uint32_t* r, uint32_t* s) {
+    char out[0x200];
+    switch (id) {
+    case IS_SYSTEM: inst_note("system(%s)\n", inst_str(r[0])); return 0;
+    case IS_CHDIR: inst_note("chdir(%s)\n", inst_str(r[0])); return 0;
+    case IS_EXIT: inst_note("exit(%d)\n", (int)r[0]); fuzz_end_case();
+    case IS_FOPEN: {
+        const char* mode = inst_str(r[1]);
+        const int ok = mode[0] == 'r' ? g_inst.open_rt : mode[0] == 'a' ? g_inst.open_ab : g_inst.open_wt;
+        inst_note("fopen(%s, %s) -> %d\n", inst_str(r[0]), mode, ok);
+        return ok ? k_inst_file + (uint32_t)mode[0] : 0;
+    }
+    case IS_FCLOSE: inst_note("fclose(%x)\n", r[0]); return 0;
+    case IS_FFLUSH: inst_note("fflush(%x)\n", r[0]); return 0;
+    case IS_PRINTF:
+        _vsnprintf(out, sizeof out - 1, inst_str(s[0]), (va_list)(s + 1)); out[sizeof out - 1] = 0;
+        inst_note("printf[%s]\n", out); return 0;
+    case IS_FPRINTF:
+        _vsnprintf(out, sizeof out - 1, inst_str(s[1]), (va_list)(s + 2)); out[sizeof out - 1] = 0;
+        inst_note("fprintf(%x)[%s]\n", s[0], out); return 0;
+    case IS_KEY:
+        if (g_inst.next_key >= g_inst.n_keys) { inst_note("(no more keys)\n"); fuzz_end_case(); }
+        inst_note("key %x\n", g_inst.keys[g_inst.next_key]);
+        return g_inst.keys[g_inst.next_key++];
+    case IS_GET_STR:                                        // (buf, max, x, y; colour)
+        inst_note("get_str(%s, %d, %d, %d; %x) -> %d\n", inst_str(r[0]), (int)r[1], (int)r[2], (int)r[3], s[0], g_inst.get_str_ret);
+        if (g_inst.get_str_ret == 0 && r[0] && (int)r[1] > 0) {
+            strncpy((char*)r[0], g_inst.dir, (size_t)r[1] - 1);
+            ((char*)r[0])[r[1] - 1] = 0;
+        }
+        return (uint32_t)g_inst.get_str_ret;
+    case IS_YES_NO: {
+        const int a = g_inst.yes_no[g_inst.next_yes_no++ & 3];
+        inst_note("yes_no(%s, %d, %d, %d) -> %d\n", inst_str(r[0]), (int)r[1], (int)r[2], (int)r[3], a);
+        return (uint32_t)a;
+    }
+    case IS_VIEWER: inst_note("text_viewer(%s)\n", inst_str(r[0])); return 0;
+    case IS_DELAY: inst_note("delay(%d)\n", (int)r[0]); return r[0];
+    case IS_PIC:
+        inst_note("datafile_read(%s)\n", inst_str(r[0]));
+        if (r[1]) *(int32_t*)r[1] = g_inst.pic_w;
+        if (r[2]) *(int32_t*)r[2] = g_inst.pic_h;
+        return g_inst.pic;
+    case IS_WIN_INIT: inst_note("win_init(%x, %x, %x)\n", r[0], r[1], r[2]); return 0;
+    case IS_WIN_EXIT: inst_note("win_exit(%x)\n", r[0]); return 0;
+    case IS_CFG_INFO: inst_note("cfg_get_info(%x, %x)\n", r[0], r[1]); return 0;
+    }
+    return 0;
+}
+// A Watcom-convention stub: every register kept but EAX (the answer); `pops` bytes of stack arguments popped
+#define INST_STUB(fn, id, pops)                                                                                 \
+    static __declspec(naked) void fn() {                                                                     \
+        __asm push ecx __asm push ebx __asm push edx __asm push eax                                          \
+        __asm mov eax, esp __asm lea edx, [esp + 20]                                                          \
+        __asm push edx __asm push eax __asm push id __asm call inst_call __asm add esp, 12                   \
+        __asm add esp, 4 __asm pop edx __asm pop ebx __asm pop ecx                                           \
+        __asm ret pops                                                                                        \
+    }
+INST_STUB(inst_system, IS_SYSTEM, 0)
+INST_STUB(inst_chdir, IS_CHDIR, 0)
+INST_STUB(inst_exit, IS_EXIT, 0)
+INST_STUB(inst_fopen, IS_FOPEN, 0)
+INST_STUB(inst_fclose, IS_FCLOSE, 0)
+INST_STUB(inst_fflush, IS_FFLUSH, 0)
+INST_STUB(inst_printf, IS_PRINTF, 0)
+INST_STUB(inst_fprintf, IS_FPRINTF, 0)
+INST_STUB(inst_key, IS_KEY, 0)
+INST_STUB(inst_get_str, IS_GET_STR, 4)
+INST_STUB(inst_yes_no, IS_YES_NO, 0)
+INST_STUB(inst_viewer, IS_VIEWER, 0)
+INST_STUB(inst_delay, IS_DELAY, 0)
+INST_STUB(inst_pic, IS_PIC, 0)
+INST_STUB(inst_win_init, IS_WIN_INIT, 0)
+INST_STUB(inst_win_exit, IS_WIN_EXIT, 0)
+INST_STUB(inst_cfg_info, IS_CFG_INFO, 0)
+static void inst_setup(Rng& r, FuzzCase& c) {
+    win_setup(r, c);
+    memset(g_inst_log, 0, sizeof g_inst_log);
+    memset(&g_inst, 0, sizeof g_inst);
+    c.regions.push_back({g_inst_log, sizeof g_inst_log});
+    c.region_names.push_back("the outside calls");
+    G(int32_t, 0x460bf0) = g_n_wins ? g_win_ids[r.range(0, g_n_wins - 1)] : 1;   // install_win: a live window
+}
+static uint32_t inst_text(Rng& r, FuzzCase& c, const char* name, int max) {   // text with \n \r \t, some empty
+    char* s = (char*)c.buffer((uint32_t)max + 1, name);
+    const int n = r.chance(10) ? 0 : r.range(1, max);
+    static const char pick[] = "abcXYZ 019.:\\\n\n\r\t";
+    for (int k = 0; k < n; k++) s[k] = pick[r.range(0, (int)sizeof pick - 2)];
+    s[n] = 0;
+    return (uint32_t)s;
+}
+static void make_install_set(Rng& r, FuzzCase& c) {           // the cursor / colour / window setters and getters
+    inst_setup(r, c);
+    c.regions.push_back({&g_inst, sizeof g_inst});
+    c.region_names.push_back("the log length");
+    G(int32_t, 0x45bd46) = r.range(-10, 300);                 // home x, y
+    G(int32_t, 0x45bd4a) = r.range(-10, 200);
+    G(int32_t, 0x460bf4) = r.range(0, 255);                    // colour
+    G(int32_t, 0x460bf8) = r.range(-10, 300);                  // cursor x, y
+    G(int32_t, 0x460bfc) = r.range(-10, 200);
+    c.args = {(uint32_t)r.range(-10, 700), (uint32_t)r.range(-10, 500), r.next(), r.next(), c.stack};
+}
+static void make_install_printf(Rng& r, FuzzCase& c) {        // install_printf(fmt, ...): text into the window
+    make_install_set(r, c);
+    char* f = (char*)inst_text(r, c, "format", 60);
+    const int len = (int)strlen(f);
+    int words = 1;
+    if (r.chance(60) && len < 50) {                            // a %d and a %s in it
+        strcat(f, r.chance(50) ? "%d" : "%s|%d");
+        c.stack[words++] = inst_text(r, c, "arg", 40);
+        c.stack[words++] = (uint32_t)r.range(-99999, 99999);
+        if (strstr(f, "%d") && !strstr(f, "%s")) c.stack[1] = (uint32_t)r.range(-5, 5);
+    }
+    c.stack[0] = (uint32_t)f;
+}
+static void make_install_main(Rng& r, FuzzCase& c) {          // install_main(path): every path, scripted
+    inst_setup(r, c);
+    int32_t* scr = (int32_t*)0x4a3be0;                         // a 640x480 screen: its window and picture fit
+    scr[0] = 0; scr[1] = 0; scr[2] = 639; scr[3] = 479;
+    G(uint32_t, 0x45c484) = 0;                                 // (no background image of the old screen's size)
+    G(uint32_t, 0x4a399c) = 0;
+    g_inst.open_rt = r.chance(85);
+    g_inst.open_ab = r.chance(30);
+    g_inst.open_wt = r.chance(85);
+    static const uint32_t keys[] = {0x2711, 0x2713, 0x0d, 0x2714, 0x13b, 0x2715, 0x1b, 'a', 0x148, 0};
+    g_inst.n_keys = r.range(0, 12);
+    for (int k = 0; k < g_inst.n_keys; k++) g_inst.keys[k] = keys[r.range(0, (int)(sizeof keys / 4) - 1)];
+    static const char* const dirs[] = {"C:\\BOMBER", "D:\\GAMES\\AB\\", "", "\\", "E:", "C:\\A\\B\\C\\D\\E\\F"};
+    strcpy(g_inst.dir, dirs[r.range(0, 5)]);
+    g_inst.get_str_ret = r.chance(70) ? 0 : -1;
+    for (int k = 0; k < 4; k++) g_inst.yes_no[k] = r.range(-1, 1);
+    g_inst.pic_w = r.range(1, 40);
+    g_inst.pic_h = r.range(1, 40);
+    uint8_t* pic = c.buffer((uint32_t)(g_inst.pic_w * g_inst.pic_h), "picture");
+    for (int k = 0; k < g_inst.pic_w * g_inst.pic_h; k++) pic[k] = (uint8_t)r.next();
+    g_inst.pic = (uint32_t)pic;
+    c.regions.push_back({&g_inst, sizeof g_inst});
+    c.region_names.push_back("the script used");
+    // the two path buffers (0x460c0c, 0x460c70): empty or a path
+    G(uint8_t, 0x460c0c) = 0;
+    if (r.chance(40)) strcpy((char*)0x460c0c, "C:\\BOMBER");
+    fuzz_patch_jmp(0x452953, (const void*)inst_system);
+    fuzz_patch_jmp(0x4529b3, (const void*)inst_chdir);
+    fuzz_patch_jmp(0x44c98b, (const void*)inst_exit);
+    fuzz_patch_jmp(0x4514fc, (const void*)inst_fopen);
+    fuzz_patch_jmp(0x45172e, (const void*)inst_fclose);
+    fuzz_patch_jmp(0x452943, (const void*)inst_fflush);
+    fuzz_patch_jmp(0x4528a6, (const void*)inst_printf);
+    fuzz_patch_jmp(0x451b3e, (const void*)inst_fprintf);
+    fuzz_patch_jmp(0x4102b7, (const void*)inst_key);
+    fuzz_patch_jmp(0x42e938, (const void*)inst_get_str);
+    fuzz_patch_jmp(0x42ede0, (const void*)inst_yes_no);
+    fuzz_patch_jmp(0x41302d, (const void*)inst_viewer);
+    fuzz_patch_jmp(0x413cb0, (const void*)inst_delay);
+    fuzz_patch_jmp(0x41be63, (const void*)inst_pic);
+    fuzz_patch_jmp(0x43c150, (const void*)inst_win_init);
+    fuzz_patch_jmp(0x43c668, (const void*)inst_win_exit);
+    fuzz_patch_jmp(0x41739c, (const void*)inst_cfg_info);
+    c.args = {inst_text(r, c, "path", 20), r.next(), r.next(), r.next(), c.stack};
+    if (r.chance(50)) strcpy((char*)c.args.eax, r.chance(50) ? "D:\\" : "E:\\SETUP");
+}
+
 // ---- 2.7: the network code in a snapshot ---------------------------------------------------------------------------
 // The menu worlds, then a network game's state: the mode (alone / client / host), our node and the host's, the
 // joined clients and the games seen, the reliability node table, a little already in the packet being built; the
@@ -7505,6 +7836,27 @@ static const FuzzTarget k_targets[] = {
     {"misc_debug_init", 0, make_menu_debug},
     {"cfg_get_info", 0, make_menu_cfg},
     {"editor_tile_frame", 0, make_menu_tile},
+    {"gnw_build_normalized_keys", 0, make_plat_keys},
+    {"gnw_get_shift_for_bit_mask", 0, make_plat_mask},
+    {"gnw_set_focus_func", 0, make_plat_any},
+    {"gnw_get_start_mode", 0, make_plat_any},
+    {"gnw_dd_set_palette", 0, make_plat_palette},
+    {"gnw_dd_get_palette", 0, make_plat_palette},
+    {"gnw_show_rect_8", 0, make_plat_rect},
+    {"gnw_show_rect_8to16", 0, make_plat_rect},
+    {"gnw_show_rect_8to16_stack", 0, make_plat_rect},
+    {"gnw_show_rect_8to16_key", 0, make_plat_rect},
+    {"install_set_cursor", 0, make_install_set},
+    {"install_cursor_home", 0, make_install_set},
+    {"install_set_home", 0, make_install_set},
+    {"install_set_color", 0, make_install_set},
+    {"install_set_window", 0, make_install_set},
+    {"install_set_cursor_x", 0, make_install_set},
+    {"install_set_cursor_y", 0, make_install_set},
+    {"install_get_cursor_x", 0, make_install_set},
+    {"install_get_cursor_y", 0, make_install_set},
+    {"install_printf", 0, make_install_printf},
+    {"install_main", 0, make_install_main},
     {"net1_stats_tick", 0, make_net},
     {"net1_set_mode", 0, make_net},
     {"net1_get_mode", 0, make_net},
