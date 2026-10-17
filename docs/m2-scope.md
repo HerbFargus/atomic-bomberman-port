@@ -390,6 +390,37 @@ quits mid-match waits for ever with no message (session B; the original code rep
 the serial / modem library (`comm_*`, `call_*`, `modem_*`, `serial_*`) stays original. Not reached by any session:
 `options_modem_setup` and `options_choose_protocol` (modal pickers; their callees are fuzzed).
 
+### 2.8 Standalone and Linux: the plan (the user, 2026-10-17)
+
+What is left of BM95.EXE: 540 functions, ~62 KB. Rewritten here: the GNW platform layer (38: the window,
+DirectDraw, DirectInput, the message pump, the timer), the dead text-console installer (11, against a fake
+console) and the float formatting the rewrites still reach (`_FtoS`, `__CvtDbl`, `__fp_binexp` and their
+helpers: x87, whole in the NASM file). Replaced, not transcribed: the runtime's start-up, threads, console
+input, `system` / spawn and the MBCS helpers (a native `main` and the platform API take their place). Left
+out: the serial / modem library (the native engine reports it unavailable) and the 146 unreachable GNW
+functions.
+
+- **The standalone engine maps BM95.EXE and patches it**: every function entry becomes a jump to its
+  rewrite, and anything else that tries to run original code is trapped and reported. The rewrites keep
+  calling through game addresses, so the DLL's shadow and fuzz checks keep working unchanged; the user's
+  EXE supplies the data tables and starting globals, its code bytes are loaded but never run.
+- **A platform API** under the rewrites: the Win32, DirectX and Winsock calls they make go through one
+  interface backed by SDL2 (window, OpenGL, audio, input, timer) and BSD sockets -- what display.cpp,
+  audio.cpp, input.cpp and net.cpp already do behind fake COM objects.
+- **Windows players get a standalone `bmport.exe`** pointed at their game folder; the dinput.dll stays as
+  the verification build (shadow checks and the fuzz need the original code beside the rewrites).
+- **Linux: a native i386 build**, tested under WSL2 on this PC (WSLg for the window and GL; 32-bit SDL2
+  installed there -- ask first). MSVC `__asm` blocks (~50, mostly watcom.h / port.h) are ported, NASM builds
+  elf32, the EXE image is mapped at 0x400000. The bar: the sessions replay with the same frame hashes on
+  Linux as on Windows. Packaged as a tarball with its 32-bit libraries bundled and a launcher.
+
+| Sub-stage | What | Checked by |
+|---|---|---|
+| 2.8a last rewrites | the platform layer, the installer (fake console), the float formatting | sessions, shadow where it can't draw twice, fuzz |
+| 2.8b platform API | the OS calls behind one interface, SDL2 / sockets backends; the DLL uses it too | all sessions IDENTICAL |
+| 2.8c standalone Windows | `bmport.exe`: map + patch BM95.EXE, a native `main`, a trap on any original code | all sessions IDENTICAL in the exe, 0 traps |
+| 2.8d native Linux | i386 build, asm ported, the tarball | all sessions IDENTICAL under WSL2 (same frame hashes) |
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
