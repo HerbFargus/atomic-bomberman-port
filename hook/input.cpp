@@ -14,7 +14,8 @@
 //    button 2 is the special. Here SDL2's game controllers answer those three calls: each controller
 //    (Xbox, PlayStation, Switch... hot-plugged) takes the first free of the 10 slots; the left stick or
 //    the d-pad steers, A/Cross = button 1, B/Circle = button 2, then X, Y, LB, RB, Back, Start.
-//    SDL2.dll is delay-loaded: without it there are just no gamepads.
+//    SDL2.dll is delay-loaded: without it there are just no gamepads. Those three calls are the platform
+//    API's (plat_winmm.cpp, stage 2.8b2); this file records them to the session, on top.
 #define _CRT_SECURE_NO_WARNINGS
 #define DIRECTINPUT_VERSION 0x0300
 #include "bmport.h"
@@ -25,6 +26,7 @@
 #include "SDL.h"
 #include "game_api.h"
 #include "port.h"
+#include "plat.h"
 
 // ---- the mouse -----------------------------------------------------------------------------------
 #define mouse_x       G(int, 0x49d7cc)
@@ -191,128 +193,38 @@ static int WINAPI my_ShowCursor(BOOL show) { return show ? 0 : -1; }
 static HCURSOR WINAPI my_SetCursor(HCURSOR) { return 0; }
 
 // ---- gamepads ------------------------------------------------------------------------------------
-static const int k_slots = 10;                                  // the game reads at most 10 joysticks
-static SDL_GameController* g_pad[k_slots];
-static SDL_JoystickID g_pad_id[k_slots];
-static bool g_sdl;                                              // SDL2 loaded and the controllers up
-static uint64_t g_pumped_at;                                    // game frame of the last event pump
+// The joystick imports are the platform API's (hook/plat_winmm.cpp: SDL2 game controllers in 10 slots,
+// installed first by plat_install_winmm). These wrappers go on top of them and record each answer to the
+// session; a replay hands back the recorded answers and never reaches the pads.
+static const int k_slots = plat::PAD_SLOTS;
 
 // SDL2.dll is delay-loaded: is it there (next to the game)?
-bool sdl_available() {
-    static int have = -1;
-    if (have < 0) have = LoadLibraryA("SDL2.dll") != 0;
-    return have == 1;
-}
+bool sdl_available() { return plat::os::sdl_available(); }
 
-static void pads_init() {
-    static bool tried;
-    if (tried) return;
-    tried = true;
-    if (!sdl_available()) { logf("input: no SDL2.dll next to the game, so no gamepads"); return; }
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { logf("input: SDL_Init failed: %s", SDL_GetError()); return; }
-    SDL_version v; SDL_GetVersion(&v);
-    logf("input: SDL %d.%d.%d game controllers ready", v.major, v.minor, v.patch);
-    g_sdl = true;
-}
-
-// Open new controllers into free slots and close removed ones; at most once per game frame.
-static void pads_pump() {
-    if (!g_sdl) return;
-    uint64_t f = frame_count();
-    if (f == g_pumped_at && f) return;
-    g_pumped_at = f;
-    SDL_Event e;
-    SDL_PumpEvents();
-    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_CONTROLLERDEVICEADDED, SDL_CONTROLLERDEVICEREMOVED) > 0) {
-        if (e.type == SDL_CONTROLLERDEVICEADDED) {
-            SDL_GameController* c = SDL_GameControllerOpen(e.cdevice.which);
-            if (!c) continue;
-            SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c));
-            bool have = false;
-            for (int i = 0; i < k_slots; i++) if (g_pad[i] && g_pad_id[i] == id) have = true;
-            int slot = -1;
-            for (int i = 0; i < k_slots && slot < 0 && !have; i++) if (!g_pad[i]) slot = i;
-            if (slot < 0) { SDL_GameControllerClose(c); continue; }
-            g_pad[slot] = c; g_pad_id[slot] = id;
-            logf("input: gamepad '%s' is joystick %d", SDL_GameControllerName(c), slot + 1);
-        } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
-            for (int i = 0; i < k_slots; i++)
-                if (g_pad[i] && g_pad_id[i] == e.cdevice.which) {
-                    logf("input: joystick %d ('%s') unplugged", i + 1, SDL_GameControllerName(g_pad[i]));
-                    SDL_GameControllerClose(g_pad[i]);
-                    g_pad[i] = 0;
-                }
-        }
-    }
-    SDL_GameControllerUpdate();
-}
+typedef UINT(WINAPI* joyGetNumDevs_t)();
+typedef MMRESULT(WINAPI* joyGetDevCapsA_t)(UINT_PTR, LPJOYCAPSA, UINT);
+typedef MMRESULT(WINAPI* joyGetPosEx_t)(UINT, LPJOYINFOEX);
+static joyGetNumDevs_t real_joyGetNumDevs;
+static joyGetDevCapsA_t real_joyGetDevCapsA;
+static joyGetPosEx_t real_joyGetPosEx;
 
 static UINT WINAPI my_joyGetNumDevs() {
-    UINT n = k_slots;
-    if (!session_replaying()) { pads_init(); pads_pump(); }
+    UINT n = session_replaying() ? (UINT)k_slots : real_joyGetNumDevs();
     session_io(SK_JOY_NUM, &n, sizeof n);
     return n;
 }
-
-static MMRESULT joy_caps(UINT_PTR id, LPJOYCAPSA caps, UINT size);
 static MMRESULT WINAPI my_joyGetDevCapsA(UINT_PTR id, LPJOYCAPSA caps, UINT size) {
-    MMRESULT r = session_replaying() ? JOYERR_NOERROR : joy_caps(id, caps, size);
+    MMRESULT r = session_replaying() ? JOYERR_NOERROR : real_joyGetDevCapsA(id, caps, size);
     session_io(SK_JOY_CAPS, &r, sizeof r);
     session_io(SK_JOY_CAPS, caps, size);
     return r;
 }
-static MMRESULT joy_caps(UINT_PTR id, LPJOYCAPSA caps, UINT size) {
-    pads_init(); pads_pump();
-    if (id >= k_slots || !g_pad[id]) return JOYERR_UNPLUGGED;
-    JOYCAPSA c = {};
-    c.wMid = 1; c.wPid = 1;
-    lstrcpynA(c.szPname, SDL_GameControllerName(g_pad[id]) ? SDL_GameControllerName(g_pad[id]) : "Gamepad", MAXPNAMELEN);
-    c.wXmax = c.wYmax = 65535;
-    c.wNumButtons = c.wMaxButtons = 8;
-    c.wNumAxes = c.wMaxAxes = 2;
-    c.wPeriodMin = 10; c.wPeriodMax = 1000;
-    memcpy(caps, &c, size < sizeof c ? size : sizeof c);
-    return JOYERR_NOERROR;
-}
-
-static MMRESULT joy_pos(UINT id, LPJOYINFOEX info);
 static MMRESULT WINAPI my_joyGetPosEx(UINT id, LPJOYINFOEX info) {
     DWORD size = info->dwSize;
-    MMRESULT r = session_replaying() ? JOYERR_NOERROR : joy_pos(id, info);
+    MMRESULT r = session_replaying() ? JOYERR_NOERROR : real_joyGetPosEx(id, info);
     session_io(SK_JOY_POS, &r, sizeof r);
     session_io(SK_JOY_POS, info, size);
     return r;
-}
-static MMRESULT joy_pos(UINT id, LPJOYINFOEX info) {
-    pads_init(); pads_pump();
-    if (id >= k_slots || !g_pad[id]) return JOYERR_UNPLUGGED;
-    SDL_GameController* c = g_pad[id];
-    bool in_front = display_in_front();               // the game runs on in the background: pads don't
-    // the left stick, as winmm's 0..65535; the d-pad, when held, wins
-    int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX) + 32768;
-    int y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY) + 32768;
-    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) x = 0;
-    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) x = 65535;
-    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_UP)) y = 0;
-    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) y = 65535;
-    if (!in_front) x = y = 32768;
-    static const SDL_GameControllerButton order[8] = {
-        SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
-        SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
-        SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START};
-    DWORD buttons = 0, count = 0;
-    for (int b = 0; b < 8; b++)
-        if (in_front && SDL_GameControllerGetButton(c, order[b])) { buttons |= 1u << b; count++; }
-    DWORD size = info->dwSize;
-    memset(info, 0, size);
-    info->dwSize = size;
-    info->dwFlags = JOY_RETURNX | JOY_RETURNY | JOY_RETURNBUTTONS;
-    info->dwXpos = (DWORD)(x > 65535 ? 65535 : x);
-    info->dwYpos = (DWORD)(y > 65535 ? 65535 : y);
-    info->dwButtons = buttons;
-    info->dwButtonNumber = count;
-    return JOYERR_NOERROR;
 }
 
 // ---- gamepads in the menus -----------------------------------------------------------------------
@@ -352,8 +264,7 @@ static bool g_held[K_COUNT];                                    // what we have 
 static DWORD g_inject_seq = 0x40000000;
 
 static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room) {
-    pads_init();
-    pads_pump();
+    plat::pads_update();
     static int seen_frame_no;
     static ULONGLONG frame_moved_at;
     ULONGLONG now = GetTickCount64();
@@ -362,7 +273,7 @@ static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room) {
 
     bool want[K_COUNT] = {};
     for (int i = 0; i < k_slots; i++) {
-        SDL_GameController* c = g_pad[i];
+        SDL_GameController* c = plat::pad(i);
         if (!c) continue;
         bool start = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_START) != 0;
         if (in_match) {
@@ -395,11 +306,12 @@ static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room) {
 }
 
 void input_init() {
-    bool ok = iat_patch("winmm.dll", "joyGetNumDevs", (void*)my_joyGetNumDevs) &&
-              iat_patch("winmm.dll", "joyGetDevCapsA", (void*)my_joyGetDevCapsA) &&
-              iat_patch("winmm.dll", "joyGetPosEx", (void*)my_joyGetPosEx);
+    real_joyGetNumDevs = (joyGetNumDevs_t)iat_patch("winmm.dll", "joyGetNumDevs", (void*)my_joyGetNumDevs);
+    real_joyGetDevCapsA = (joyGetDevCapsA_t)iat_patch("winmm.dll", "joyGetDevCapsA", (void*)my_joyGetDevCapsA);
+    real_joyGetPosEx = (joyGetPosEx_t)iat_patch("winmm.dll", "joyGetPosEx", (void*)my_joyGetPosEx);
+    bool ok = real_joyGetNumDevs && real_joyGetDevCapsA && real_joyGetPosEx;
     bool cur = iat_patch("user32.dll", "ShowCursor", (void*)my_ShowCursor) &&
                iat_patch("user32.dll", "SetCursor", (void*)my_SetCursor);
-    logf("input: joysticks %s, cursor calls %s", ok ? "redirected to SDL2 gamepads" : "NOT redirected",
+    logf("input: joysticks %s, cursor calls %s", ok ? "recorded (SDL2 gamepads: the platform API)" : "NOT recorded",
          cur ? "redirected" : "NOT redirected");
 }

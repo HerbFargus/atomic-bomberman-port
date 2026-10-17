@@ -16,6 +16,10 @@
 // after net.cpp has taken them over (os_replay_install_net): a shadow check never sends a datagram twice, and the
 // rewrite gets the datagrams the original read.
 //
+// The last error a call leaves is the platform API's (plat::GetLastError / plat::SetLastError: the thread's error
+// the kernel32 shim keeps, which the game reads through GetLastError and, the same one, WSAGetLastError), not the
+// OS's: every import listed here ends in a shim.
+//
 // Two need more: VirtualAlloc's new region is zeroed again for the rewrite (as the OS handed it over) and
 // compared after it; VirtualFree is put off until the check is over (the original's results, copied back
 // into the region afterwards, still point into it). Calls outside a check, or from another thread, go
@@ -23,6 +27,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
 #include "osreplay.h"
+#include "plat.h"
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -197,9 +202,9 @@ extern "C" uint32_t __cdecl os_entry(Import* imp, uint32_t* args) {
         std::vector<uint8_t> in;
         gather_in(imp, args, in);
         uint32_t result;
-        if (imp->flags & DEFER_FREE) { result = TRUE; SetLastError(0); }
+        if (imp->flags & DEFER_FREE) result = TRUE;   // (a successful VirtualFree leaves the error alone)
         else result = stdcall_call(imp->real, imp->nargs, args);
-        r.error = GetLastError();
+        r.error = plat::GetLastError();
         r.result = result;
         r.in_at = (uint32_t)g_blob.size();
         r.in_len = (uint32_t)in.size();
@@ -210,7 +215,7 @@ extern "C" uint32_t __cdecl os_entry(Import* imp, uint32_t* args) {
         r.out_len = (uint32_t)out.size();
         g_blob.insert(g_blob.end(), out.begin(), out.end());
         g_recs.push_back(r);
-        SetLastError(r.error);
+        plat::SetLastError(r.error);
         return result;
     }
     // the rewrite's turn
@@ -228,7 +233,7 @@ extern "C" uint32_t __cdecl os_entry(Import* imp, uint32_t* args) {
     g_next++;
     scatter_out(imp, args, g_blob.data() + r.out_at);
     if ((imp->flags & ZERO_NEW) && r.result) memset((void*)r.result, 0, pages(r.v[1]));
-    SetLastError(r.error);
+    plat::SetLastError(r.error);
     return r.result;
 }
 
