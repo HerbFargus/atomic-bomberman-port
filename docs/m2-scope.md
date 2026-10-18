@@ -503,6 +503,25 @@ in the game's folder as for the DLL; `tools/replay.py --exe` (or `BMPORT_EXE`) r
   start-up on the mapped code against the native one under the trap: static data, thread data, heap, WinMain's
   arguments and the FPU control word identical.
 
+### 2.8d Native Linux: done (2026-10-18)
+
+`hook/build_linux.sh` (under WSL) builds `hook/build/linux/bmport`, an i386 ELF, from the same sources as the
+Windows DLL and exe: every MSVC `__asm` site keeps its block under `_MSC_VER` beside a GCC equivalent (the Watcom
+thunks in `watcom_gcc.h`), `hook/linux/` holds the Win32 / DirectX subset the host code needs, x87 only, no PIC.
+The loader maps BM95.EXE at 0x400000 and traps original code as on Windows (signal handlers instead of the
+vectored one); the game runs on a 3 MB stack below the image. The Windows builds are unchanged (the DLL's code and
+data byte-identical). Nothing was installed in WSL: Ubuntu already had the 32-bit SDL2, Mesa and multilib
+compilers, and the Windows NASM assembles elf32.
+
+Checked: `bmport --check` passes on Linux (the original start-up compared with the native one); **all 14 sessions
+replay IDENTICAL under WSLg** (`tools/replay.py --linux`), 0 traps -- the same frame hashes as the Windows
+recordings, the four network sessions included. One Linux-only fix on the way: OpenGL's `APIENTRY` is cdecl on
+Linux (it had been defined as Win32's stdcall, which broke the shader set-up).
+
+`hook/package_linux.sh` makes `dist/atomic-bomberman-port-linux-i386.tar.gz` (11 MB): the binary, a launcher
+(`./bomberman <game folder>`), a readme, and every library it needs but the C library, the loader and the OpenGL
+stack (those must match the system and its GPU driver). Tested from a clean extract. Nothing from the game is in it.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

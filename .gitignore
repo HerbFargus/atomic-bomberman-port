@@ -9,3 +9,4 @@ __pycache__/
 *.exp
 *.obj
 test/build/
+dist/

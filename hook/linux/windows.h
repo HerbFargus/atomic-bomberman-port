@@ -31,7 +31,7 @@
 #define __fastcall __attribute__((fastcall))
 #define WINAPI __stdcall
 #define CALLBACK __stdcall
-#define APIENTRY __stdcall
+#define APIENTRY            // OpenGL's convention (display.cpp's GL pointers): cdecl on Linux, unlike Win32's stdcall
 #define NTAPI __stdcall
 #define STDMETHODCALLTYPE __stdcall
 #define STDAPI extern "C" HRESULT __stdcall
