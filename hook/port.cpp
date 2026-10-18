@@ -233,6 +233,17 @@ void port_install_all() {
         char mode[32], key[96];
         ini_str("port", f->name, def, mode, sizeof mode);
         f->mode = !_stricmp(mode, "original") ? 0 : !_stricmp(mode, "shadow") ? 2 : 1;
+#ifdef BMPORT_STANDALONE
+        // the standalone exe runs no original code: nothing to run as `original`, nothing to shadow against
+        if (f->mode != 1) {
+            static int told;
+            if (told++ < 20)
+                logf("port: %s = %s ignored: the standalone exe has no original code to run or shadow (new)", f->name, mode);
+            else if (told == 21)
+                logf("port: more [port] original / shadow settings ignored");
+            f->mode = 1;
+        }
+#endif
         if (f->mode == 2 && (f->flags & PORT_NO_SHADOW)) {
             logf("port: %s can't be shadowed (%s): new instead", f->name, f->flags & PORT_ASM ? "assembly, no adapter" : "outside effects");
             f->mode = 1;

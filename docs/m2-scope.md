@@ -470,6 +470,39 @@ Done (2026-10-17): all 75 imports on the platform API -- kernel32 30, winmm 9, w
 IDENTICAL original and new, 371 shadowed rewrites with 0 differences; the user's play test passed (keys, mouse,
 pads, window, network). Device names (COMn) are refused, so serial play is off in the DLL too.
 
+### 2.8c The standalone Windows exe (built 2026-10-17; the sessions in the exe are the user's to run)
+
+`hook/build_exe.bat` -> `hook/build/bmport.exe`: the DLL's sources plus `hook/standalone.cpp`, compiled with
+`BMPORT_STANDALONE`, linked fixed at 0x20000000, GUI subsystem, 1 MB stack committed. `bmport.exe [--game <folder>]`
+(else `[standalone] game=` in a bmport.ini next to it, else the current folder, else its own); bmport.ini / bmport.log
+in the game's folder as for the DLL; `tools/replay.py --exe` (or `BMPORT_EXE`) runs it instead of BM95.EXE.
+
+- **Shared code, five `#ifdef`s**: bmport.cpp (`game_image()` = 0x400000 instead of `GetModuleHandleA(0)`; DllMain
+  only in the DLL, the attach / detach bodies shared as `bmport_attach` / `bmport_detach`; the program path for the
+  GetModuleFileNameA shim set by whichever mapped the game; the get_input pacing hook impossible in the exe), port.cpp
+  (`original` / `shadow` refused: the exe has no original code).
+- **The loader** maps the file's headers and sections (not .bss's bogus raw data), points every import slot at a trap
+  that names it, then `install()` as in the DLL fills the platform API's 77 (kernel32 32: + GetModuleFileNameA and
+  GetVersionExA for WinMain's rewrite; winmm 9; wsock32 12; user32 23 + gdi32 1) and the three DirectX creators.
+  Windows usually has something at 0x400000 at start, so bmport.exe starts itself again suspended with the range
+  reserved (as the fuzz does), in a job that dies with it.
+- **No original instruction runs**: after the hooks are in, the code section is int 3 but for the 1,310 hook jumps,
+  the import thunks (`jmp [IAT]`, checked), 7 data ranges the rewrites read (the baud list, GNW's font manager, the
+  IPX broadcast node, utoa's two digit strings, `__fp_binexp`'s powers of ten, DirectInput's data formats) and the
+  loader's 12 stubs (4 one-byte `ret` null routines, 2 jumps to hooked entries, 6 native routines: `__CloseSemaphore`,
+  the stream and semaphore fini routines, sscanf's string uncget, matherr, `__STKOVERFLOW`). A vectored handler names
+  any original function reached (`hook/game_functions.inc`, `tools/gen_functions.py`) and stops with a message box.
+- **WinMain rewritten** (`hook/rw_gnw_winmain.cpp`: gnw_winmain, gnw_register_class, gnw_check_windows_version,
+  gnw_argv_clear / build / free), shared with the DLL, whose sessions check it. argv_build's one-`movsd` copy is kept.
+- **The native start-up** (`native_start`) replaces _wstart_ / __WinMainStartup / __NTMainInit / __NTInit /
+  __InitRtns statement for statement, calling the rewritten pieces through their addresses (memset, strdup,
+  __initPOSIXHandles, __setenvp, __setEFGfmt, __init_amblksiz, stackavail, exit) and doing the rest natively (the
+  thread data, the FPU detection -> control word 0x127f, the FDIV check, __mbinit, the stream list, the signal table).
+  Not installed: the runtime's SEH filter (thread data +0x54 stays 0; the exe's handler reports faults).
+- `bmport.exe --check [BM95.EXE] [-v]`: maps, traps and verifies without starting the game, and runs the ORIGINAL
+  start-up on the mapped code against the native one under the trap: static data, thread data, heap, WinMain's
+  arguments and the FPU control word identical.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and

@@ -1331,6 +1331,48 @@ static DWORD run_child(const char* args, HANDLE out_handle, bool detached) {
     ::CloseHandle(pi.hThread);
     return code;
 }
+// ---- the program (2.8c): GetModuleFileNameA, its path set to this program's (as the hook sets BM95.EXE's), and
+// GetVersionExA (this test, like BM95.EXE and bmport.exe, has no manifest naming Windows 10: NT 6.2.9200)
+#pragma warning(disable : 4996)   // (GetVersionExA: deprecated)
+static std::string program_side(const Api& k, bool shim) {
+    std::string out;
+    char me[MAX_PATH];
+    const DWORD len = ::GetModuleFileNameA(0, me, MAX_PATH);
+    const DWORD sizes[] = {0, 1, 5, len - 1, len, len + 1, len + 2, 0x104};
+    for (DWORD n : sizes) {
+        char buf[0x200];
+        memset(buf, 'x', sizeof buf);
+        arm(k);
+        const DWORD r = shim ? plat::GetModuleFileNameA(0, buf, n) : ::GetModuleFileNameA(0, buf, n);
+        out += fmt("[size %lu: %lu %s '%.*s' then %02x] ", n, r, err(k).c_str(), (int)(n < sizeof buf ? n : 0), buf,
+                   (uint8_t)buf[n < sizeof buf ? n : 0]);
+    }
+    arm(k);
+    char buf[64];
+    const DWORD r = shim ? plat::GetModuleFileNameA((plat::HANDLE)(uintptr_t)0x12340000, buf, sizeof buf)
+                         : ::GetModuleFileNameA((HMODULE)(uintptr_t)0x12340000, buf, sizeof buf);
+    out += fmt("[another module: %lu %s] ", r, err(k).c_str());
+    for (DWORD size : {0x94u, 0x9cu, 0x90u}) {
+        uint8_t vi[0x100];
+        memset(vi, 0xab, sizeof vi);
+        *(DWORD*)vi = size;
+        arm(k);
+        const BOOL ok = shim ? plat::GetVersionExA((plat::OSVERSIONINFOA*)vi) : ::GetVersionExA((OSVERSIONINFOA*)vi);
+        const DWORD* d = (const DWORD*)vi;
+        out += fmt("[version %lx: %d %s %lu.%lu.%lu platform %lu csd '%s'", size, ok, err(k).c_str(), d[1], d[2], d[3], d[4],
+                   ok ? (const char*)vi + 20 : "");
+        if (ok && size == 0x9c) out += fmt(" sp %u.%u type %u", *(WORD*)(vi + 0x94), *(WORD*)(vi + 0x96), vi[0x9a]);
+        out += "] ";
+    }
+    return out;
+}
+static void program() {
+    char me[MAX_PATH];
+    ::GetModuleFileNameA(0, me, MAX_PATH);
+    plat::set_program_path(me);
+    compare("the program's path and the version", program_side(k_real, false), program_side(k_shim, true));
+}
+
 static void children() {
     compare("ExitProcess(37) in a child", "37", fmt("%lu", run_child("--exit 37", 0, false)));
     SECURITY_ATTRIBUTES sa = {sizeof sa, 0, TRUE};
@@ -1394,6 +1436,7 @@ int main(int argc, char** argv) {
     printf("- memory, misc, children\n");
     compare("memory", memory(k_real), memory(k_shim));
     compare("mutex, Ctrl handler, process", misc(k_real, "r"), misc(k_shim, "s"));
+    program();
     children();
     printf("- edges\n");
     edges();

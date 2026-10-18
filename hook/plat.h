@@ -157,6 +157,16 @@ void* PLAT_API VirtualAlloc(void* at, SIZE_T size, DWORD type, DWORD protect);
 BOOL PLAT_API VirtualFree(void* at, SIZE_T size, DWORD type);
 HGLOBAL PLAT_API GlobalAlloc(UINT flags, SIZE_T size);
 HGLOBAL PLAT_API GlobalFree(HGLOBAL mem);
+// the program (2.8c: gnw_argv_build and gnw_check_windows_version, rewritten with WinMain)
+struct OSVERSIONINFOA {
+    DWORD dwOSVersionInfoSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformId;
+    char szCSDVersion[128];
+};
+static_assert(sizeof(OSVERSIONINFOA) == 0x94, "OSVERSIONINFOA");
+DWORD PLAT_API GetModuleFileNameA(HANDLE module, char* out, DWORD size);   // module 0 / 0x400000: the game's path
+BOOL PLAT_API GetVersionExA(OSVERSIONINFOA* vi);   // what Windows tells a program without a manifest: NT 6.2.9200
+void set_program_path(const char* path);   // the game's BM95.EXE, full path (the host sets it before the game runs)
+DWORD version_word();                      // GetVersion()'s value for the same version (0x23f00206)
 
 // ---- the shims (winmm) --------------------------------------------------------------------------------
 typedef UINT MMRESULT;

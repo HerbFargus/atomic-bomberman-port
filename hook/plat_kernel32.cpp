@@ -11,6 +11,7 @@
 //   the rest     GetLastError (rw_io / rw_dir / rw_gnw_dd), GetStdHandle SetStdHandle GetCurrentProcessId
 //                (rw_io), WriteFile ExitProcess SetConsoleCtrlHandler (rw_exit), Sleep (rw_misc),
 //                CreateMutexA (rw_gnw_dd) and CloseHandle (rw_gnw_win)
+//   2.8c         GetModuleFileNameA GetVersionExA (rw_gnw_winmain: WinMain's argv and version check) -- 32 now
 //
 // Everything below the "OS primitives" line is the only OS-specific code. Everything above it is shared and
 // runs on Windows too, so the Windows sessions exercise what Linux runs.
@@ -1070,6 +1071,50 @@ HGLOBAL PLAT_API GlobalFree(HGLOBAL mem) {
     return 0;
 }
 
+// ---- the program (2.8c) ---------------------------------------------------------------------------------
+// GetModuleFileNameA: the game's own module (0, or its base 0x400000) is BM95.EXE's full path, as the host set it
+// (the hook DLL: the real one; the standalone exe: the BM95.EXE it mapped). Windows' rules: the path and its 0 when
+// they fit (the length back, the last error 0); else size - 1 characters and a 0, size back, ERROR_INSUFFICIENT_BUFFER. Any other
+// module: 0, ERROR_MOD_NOT_FOUND.
+// GetVersionExA: Windows 8 (NT 6.2, build 9200), which is what Windows 8.1 and later report to a program whose
+// manifest doesn't name them -- BM95.EXE, and bmport.exe. A size other than OSVERSIONINFOA's (0x94) or
+// OSVERSIONINFOEXA's (0x9c): 0, ERROR_INSUFFICIENT_BUFFER.
+static std::string g_program_path;
+void set_program_path(const char* path) { Guard g(g_lock); g_program_path = path ? path : ""; }
+DWORD version_word() { return (9200u << 16) | (2u << 8) | 6u; }
+
+DWORD PLAT_API GetModuleFileNameA(HANDLE module, char* out, DWORD size) {
+    Guard g(g_lock);
+    if (module && (uintptr_t)module != 0x400000) { set_err(126); return 0; }   // ERROR_MOD_NOT_FOUND
+    const DWORD n = (DWORD)g_program_path.size();
+    if (n < size) {
+        memcpy(out, g_program_path.c_str(), n + 1);
+        set_err(PLAT_ERROR_SUCCESS);                                        // (Windows clears it)
+        return n;
+    }
+    if (size) {
+        memcpy(out, g_program_path.c_str(), size - 1);
+        out[size - 1] = 0;
+    }
+    set_err(122);                                                           // ERROR_INSUFFICIENT_BUFFER
+    return size;
+}
+
+BOOL PLAT_API GetVersionExA(OSVERSIONINFOA* vi) {
+    const DWORD n = vi->dwOSVersionInfoSize;
+    if (n != 0x94 && n != 0x9c) { set_err(122); return 0; }
+    memset((uint8_t*)vi + 4, 0, n - 4);
+    vi->dwMajorVersion = 6;
+    vi->dwMinorVersion = 2;
+    vi->dwBuildNumber = 9200;
+    vi->dwPlatformId = 2;                                                   // VER_PLATFORM_WIN32_NT
+    if (n == 0x9c) {
+        ((uint16_t*)((uint8_t*)vi + 0x98))[0] = 0x100;                    // wSuiteMask: VER_SUITE_SINGLEUSERTS
+        ((uint8_t*)vi)[0x9a] = 1;                                           // wProductType: VER_NT_WORKSTATION
+    }
+    return 1;
+}
+
 // ======================================================================================================
 // the OS primitives
 // ======================================================================================================
@@ -1337,8 +1382,10 @@ void plat_install_kernel32() {
         {"GetFileType", (void*)&plat::GetFileType},
         {"GetLastError", (void*)&plat::GetLastError},
         {"GetLocalTime", (void*)&plat::GetLocalTime},
+        {"GetModuleFileNameA", (void*)&plat::GetModuleFileNameA},
         {"GetStdHandle", (void*)&plat::GetStdHandle},
         {"GetTimeZoneInformation", (void*)&plat::GetTimeZoneInformation},
+        {"GetVersionExA", (void*)&plat::GetVersionExA},
         {"GlobalAlloc", (void*)&plat::GlobalAlloc},
         {"GlobalFree", (void*)&plat::GlobalFree},
         {"LocalFileTimeToFileTime", (void*)&plat::LocalFileTimeToFileTime},

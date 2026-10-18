@@ -11,7 +11,7 @@
 //     CallNextHookEx GetAsyncKeyState                          gnw_keyboard_hook (never called: see the hook)
 //     SetWindowTextA                                           gnw_win_set_minimized_title
 //     GetKeyState                                              gnw_kb_init_lock_status
-//   original code that still runs in the hook DLL (the start-up, replaced by the native main in 2.8c)
+//   WinMain and its helpers (rewritten in 2.8c: rw_gnw_winmain.cpp)
 //     ShowCursor                                               gnw_winmain (ShowCursor(0))
 //     RegisterClassA LoadIconA GetStockObject                  gnw_register_class
 //     MessageBoxA                                              gnw_check_windows_version (only on a too-old OS)

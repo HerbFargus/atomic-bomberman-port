@@ -28,6 +28,17 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <string>
+
+// ---- the game's image ----------------------------------------------------------------------------
+// BM95.EXE at 0x400000: the process's own exe for the hook DLL; mapped there by the standalone exe (standalone.cpp).
+uint8_t* game_image() {
+#ifdef BMPORT_STANDALONE
+    return (uint8_t*)0x400000;
+#else
+    return (uint8_t*)GetModuleHandleA(0);
+#endif
+}
 
 // ---- logging -------------------------------------------------------------------------------------
 static FILE* g_log;
@@ -51,7 +62,7 @@ void ini_str(const char* section, const char* key, const char* fallback, char* o
 // Point BM95.EXE's import of dll!function at a replacement; returns the original. The exe lists USER32
 // twice (once as USER32.dll, once as USER32.DLL), so every matching slot in every descriptor is patched.
 static void* iat_patch_where(const char* dll, const char* function, int ordinal, void* replacement) {
-    uint8_t* base = (uint8_t*)GetModuleHandleA(0);
+    uint8_t* base = game_image();
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     void* first = 0;
@@ -218,6 +229,11 @@ static void pacing_init() {
 }
 
 // ---- hooking -------------------------------------------------------------------------------------
+// Every entry jmp_hook has patched (the standalone exe keeps those 5 bytes when it traps the rest of the code).
+static uint32_t g_hooked[4096];
+static int g_nhooked;
+int jmp_hook_list(const uint32_t** at) { *at = g_hooked; return g_nhooked; }
+
 bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what) {
     if (memcmp((void*)at, expect, n) != 0) {
         logf("NOT hooking %s at %08x: its first bytes aren't the expected ones", what, at);
@@ -230,19 +246,31 @@ bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char
     *(int32_t*)(p + 1) = (int32_t)((uint8_t*)to - (p + 5));
     VirtualProtect(p, 5, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, 5);
+    if (g_nhooked < (int)(sizeof g_hooked / sizeof g_hooked[0])) g_hooked[g_nhooked++] = at;
     logf("hooked %s at %08x", what, at);
     return true;
 }
 
-static void install() {
-    uint8_t* base = (uint8_t*)GetModuleHandleA(0);
+// game_dir: the game's folder, ending with a backslash. check (the standalone exe's --check): no session, no frame
+// pacing -- only what patches the game's image and import table.
+static bool install(const char* game_dir, bool check) {
+    uint8_t* base = game_image();
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     if ((uint32_t)base != 0x400000 || nt->FileHeader.TimeDateStamp != k_timestamp) {
         logf("host is not the known BM95.EXE (timestamp %08x, base %p): nothing patched",
              nt->FileHeader.TimeDateStamp, base);
-        return;
+        return false;
     }
+#ifdef BMPORT_STANDALONE
+    logf("host is BM95.EXE 1.0 (timestamp %08x), mapped by bmport.exe", k_timestamp);
+#else
     logf("host is BM95.EXE 1.0 (timestamp %08x)", k_timestamp);
+    {
+        char exe[MAX_PATH];                       // (the standalone exe sets the path of the BM95.EXE it mapped)
+        GetModuleFileNameA(0, exe, MAX_PATH);
+        plat::set_program_path(exe);
+    }
+#endif
     // The platform API's kernel32, winmm, wsock32 and user32 shims first: every later patch of those imports
     // (session.cpp, net.cpp's session recorder, osreplay.cpp, input.cpp's joystick recorder and cursor no-ops,
     // display.cpp's window, port.cpp's timer lock) then wraps a shim as "the real" function.
@@ -252,21 +280,27 @@ static void install() {
     plat_install_user32();
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
-    char dir[MAX_PATH];
-    GetModuleFileNameA(0, dir, MAX_PATH);
-    if (char* slash = strrchr(dir, '\\')) slash[1] = 0;
-    session_init(dir);
-    pacing_init();
+    if (!check) {
+        session_init(game_dir);
+        pacing_init();
+    }
     display_init();
     input_init();
     audio_init();
     port_install_all();
     net_init();
     // (get_input's rewrite paces the frame itself)
-    if (port_mode("gnw_get_input") != 1)
-        jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
-    else
+    if (port_mode("gnw_get_input") == 1)
         logf("get_input: rewritten (stage 2.2c), paces the frame itself");
+#ifdef BMPORT_STANDALONE
+    else                                          // (port.cpp makes every rewrite new in the exe)
+        logf("get_input: NOT rewritten -- impossible in the standalone exe");
+    (void)get_input_prologue;
+#else
+    else
+        jmp_hook(0x43a508, get_input_prologue, sizeof get_input_prologue, (void*)get_input_hook, "get_input (frame pacing)");
+#endif
+    return true;
 }
 
 // The game going down: what, where, and which shadow check was running -- to bmport.log.
@@ -294,27 +328,54 @@ static LONG WINAPI crash_report(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// ---- the start and the end -----------------------------------------------------------------------
+// game_dir: the game's folder, ending with a backslash; bmport.ini and bmport.log are there (BMPORT_LOG names another
+// log in it: a second copy in the same folder logs elsewhere). log_to: an open stream to log to instead (the
+// standalone exe's --check logs to %TEMP%, so nothing is written into the game's folder).
+bool bmport_attach(const char* game_dir, bool check, FILE* log_to) {
+    std::string dir = game_dir;
+    strcpy(g_ini, (dir + "bmport.ini").c_str());
+    if (log_to) {
+        g_log = log_to;
+    } else {
+        char env[MAX_PATH];
+        std::string log = dir + (GetEnvironmentVariableA("BMPORT_LOG", env, MAX_PATH) ? env : "bmport.log");
+        g_log = fopen(log.c_str(), "w");
+    }
+    SetUnhandledExceptionFilter(crash_report);
+    return install(game_dir, check);
+}
+
+// the reports at exit (the DLL: DLL_PROCESS_DETACH; the standalone exe: its TLS callback at the same point, or a
+// trap's report); once
+void bmport_detach() {
+    static bool done;
+    if (done) return;
+    done = true;
+    session_exit();
+    net_report();
+    port_report();
+    logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
+         rw_map_cell_calls(), rw_map_cell_off_grid(), g_frames);
+    if (g_log && g_log != stdout && g_log != stderr) fclose(g_log);
+    g_log = 0;
+}
+
+void log_flush() { if (g_log) fflush(g_log); }
+
+#ifndef BMPORT_STANDALONE
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
-        char path[MAX_PATH];
-        GetModuleFileNameA(0, path, MAX_PATH);
-        char* slash = strrchr(path, '\\');
-        strcpy(slash ? slash + 1 : path, "bmport.ini");
-        strcpy(g_ini, path);
-        strcpy(slash ? slash + 1 : path, "bmport.log");
-        char env[MAX_PATH];                           // a second copy in the same folder logs elsewhere
-        if (GetEnvironmentVariableA("BMPORT_LOG", env, MAX_PATH)) strcpy(slash ? slash + 1 : path, env);
-        g_log = fopen(path, "w");
-        SetUnhandledExceptionFilter(crash_report);
-        install();
+        char dir[MAX_PATH];
+        GetModuleFileNameA(0, dir, MAX_PATH);
+        char* slash = strrchr(dir, '\\');
+        if (slash) slash[1] = 0;
+        else dir[0] = 0;
+        bmport_attach(dir, false, 0);
     } else if (reason == DLL_PROCESS_DETACH) {
-        session_exit();
-        net_report();
-        port_report();
-        logf("exit: %ld cell lookups through the new code (%ld off the grid), %ld paced frames",
-             rw_map_cell_calls(), rw_map_cell_off_grid(), g_frames);
-        if (g_log) fclose(g_log);
+        bmport_detach();
     }
     return TRUE;
 }
+#endif

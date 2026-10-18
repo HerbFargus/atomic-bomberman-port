@@ -2,6 +2,7 @@
 #pragma once
 #include <windows.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define G(type, addr) (*(type*)(addr))
 
@@ -11,6 +12,15 @@ void ini_str(const char* section, const char* key, const char* fallback, char* o
 
 // Replace the function at `at` (whose first bytes must be `expect`) with a jump to `to`.
 bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char* what);
+int jmp_hook_list(const uint32_t** at);   // the entries jmp_hook has patched so far
+
+// BM95.EXE's image at 0x400000 (the hook DLL: the process's exe; the standalone exe: the one it mapped)
+uint8_t* game_image();
+// The start (the DLL's DllMain, the standalone exe's main) and the end; game_dir ends with a backslash. check: the
+// standalone exe's --check (no session, no pacing). log_to: log there instead of game_dir\bmport.log.
+bool bmport_attach(const char* game_dir, bool check, FILE* log_to);
+void bmport_detach();
+void log_flush();
 
 // Point one of BM95.EXE's imports (dll!function) at a replacement; returns the original, or 0.
 void* iat_patch(const char* dll, const char* function, void* replacement);
