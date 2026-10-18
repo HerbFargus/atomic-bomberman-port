@@ -462,6 +462,14 @@ the import table is reached only by the original start-up and the serial code, w
 | 2.8b3 sockets | net.cpp over portable BSD sockets (Winsock on Windows, POSIX on Linux) | the four network sessions IDENTICAL; a live LAN match |
 | 2.8b4 window + input | user32 over SDL (the window, synthesised messages, cursor, title, hook no-ops), DirectInput over SDL events, display.cpp on SDL's GL context | sessions IDENTICAL; the user's play test |
 
+Done (2026-10-17): all 75 imports on the platform API -- kernel32 30, winmm 9, wsock32 12, user32 + gdi32 24
+(`hook/plat.h`, `plat_kernel32.cpp`, `plat_winmm.cpp`, `plat_net.cpp`, `plat_user32.cpp`; commits eb658d4, bdb6b36).
+`test/plat_test.exe` compares the kernel32 and winmm shims with real Windows (120k checks, 0 mismatches),
+`test/net_test.exe` the sockets with real Winsock and between two processes (also native i386 under WSL2),
+`test/sdl_input_test.exe` the window messages, the SDL -> DIK table and DirectInput (632 checks). All 14 sessions
+IDENTICAL original and new, 371 shadowed rewrites with 0 differences; the user's play test passed (keys, mouse,
+pads, window, network). Device names (COMn) are refused, so serial play is off in the DLL too.
+
 ## Decisions (the user, 2026-10-13)
 
 1. **The bar: bit for bit.** Same state and output as the original, proven by session replays and
