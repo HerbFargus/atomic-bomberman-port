@@ -16,18 +16,19 @@ bool jmp_hook(uint32_t at, const uint8_t* expect, size_t n, void* to, const char
 void* iat_patch(const char* dll, const char* function, void* replacement);
 void* iat_patch_ordinal(const char* dll, int ordinal, void* replacement);   // imported by number
 
-// display.cpp: the game's DirectDraw, presented through OpenGL on a render thread.
+// display.cpp: the game's DirectDraw, presented through OpenGL (SDL's context on the platform API's SDL window) on a
+// render thread.
 void display_init();             // patches the imports; call before the game runs
 bool display_paces();            // is the render thread pacing frames (vsync)?
 void display_frame_done();       // the game finished a frame: hand it to the render thread
 void display_wait_frame();       // wait until the render thread has shown it (one per refresh)
-// Where the Windows pointer is in the game's 640x480 picture (clamped to it over the black bars);
+// Where the system pointer is in the game's 640x480 picture (clamped to it over the black bars);
 // false when the game isn't in front or the pointer is outside its window.
 bool display_pointer(int* x, int* y);
 bool display_in_front();
 const uint8_t* display_screen(int* w, int* h, const PALETTEENTRY** pal);   // the game's 8-bit screen         // the game's window has the focus (pads and mouse only work then)
 
-// input.cpp: the mouse follows the Windows pointer; gamepads come from SDL2.
+// input.cpp: DirectInput over SDL's events (plat_user32.cpp); the mouse follows the pointer; gamepads from SDL2.
 void input_init();
 bool sdl_available();            // SDL2.dll (delay-loaded) is next to the game
 

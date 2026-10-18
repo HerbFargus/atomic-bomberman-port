@@ -10,8 +10,9 @@
 //   IDirectDrawPalette  GetEntries, SetEntries
 //
 // Here DirectDrawCreate hands out objects that keep the screen in memory (8-bit pixels + palette) and
-// never touch the display mode. The window becomes an ordinary resizable one (Alt+Enter: borderless
-// fullscreen), and a render thread owns an OpenGL context on it: each time the game hands it a frame it
+// never touch the display mode. The window is the platform API's (stage 2.8b4, plat_user32.cpp: an SDL window
+// behind a fake HWND); display.cpp asks for an ordinary resizable one instead of the popup (Alt+Enter: borderless
+// fullscreen), and a render thread owns an OpenGL context on it (SDL's): each time the game hands it a frame it
 // converts it through the palette, scales it to the window (aspect kept, sharp-bilinear so pixels stay
 // crisp at any size) and presents with vsync.
 //
@@ -21,10 +22,12 @@
 // display's refresh rate.
 #define _CRT_SECURE_NO_WARNINGS
 #include "bmport.h"
+#include "plat.h"
 #include <ddraw.h>
-#include <GL/gl.h>
 #include <stdio.h>
 #include <string.h>
+#include "SDL.h"
+#include "SDL_opengl.h"
 
 // ---- the screen: what the game draws into, and the copy the render thread shows ------------------
 static int g_w = 640, g_h = 480;
@@ -226,13 +229,12 @@ static HRESULT WINAPI my_DirectDrawCreate(GUID*, LPDIRECTDRAW* out, IUnknown*) {
 }
 
 // ---- OpenGL --------------------------------------------------------------------------------------
-typedef char GLchar;
-#define GL_FRAGMENT_SHADER 0x8B30
-#define GL_VERTEX_SHADER 0x8B31
-#define GL_COMPILE_STATUS 0x8B81
-#define GL_LINK_STATUS 0x8B82
-#define GL_BGRA_EXT 0x80E1
-#define GL_CLAMP_TO_EDGE 0x812F
+// The SDL window the platform API made for the game (plat_user32.cpp) and an OpenGL context on it (SDL's): made on
+// the main thread with the window, then handed to the render thread, the only one that uses it.
+static SDL_Window* g_window;
+static SDL_GLContext g_gl;
+
+// (GLchar and the GL 2 constants: SDL_opengl.h's glext part)
 static GLuint(APIENTRY* glCreateShader_)(GLenum);
 static void(APIENTRY* glShaderSource_)(GLuint, GLsizei, const GLchar* const*, const GLint*);
 static void(APIENTRY* glCompileShader_)(GLuint);
@@ -246,10 +248,9 @@ static void(APIENTRY* glUseProgram_)(GLuint);
 static GLint(APIENTRY* glGetUniformLocation_)(GLuint, const GLchar*);
 static void(APIENTRY* glUniform2f_)(GLint, GLfloat, GLfloat);
 static void(APIENTRY* glUniform1i_)(GLint, GLint);
-static BOOL(WINAPI* wglSwapIntervalEXT_)(int);
 
 template <class F> static bool gl_proc(F& f, const char* name) {
-    f = (F)wglGetProcAddress(name);
+    f = (F)SDL_GL_GetProcAddress(name);
     return f != 0;
 }
 
@@ -283,15 +284,10 @@ static GLuint compile(GLenum kind, const char* src) {
     return s;
 }
 
-static HWND g_hwnd;
 static DWORD WINAPI render_thread(LPVOID) {
-    HDC dc = GetDC(g_hwnd);
-    PIXELFORMATDESCRIPTOR pfd = {sizeof pfd, 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
-                                 PFD_TYPE_RGBA, 32};
-    int pf = ChoosePixelFormat(dc, &pfd);
-    HGLRC rc = 0;
-    if (!pf || !SetPixelFormat(dc, pf, &pfd) || !(rc = wglCreateContext(dc)) || !wglMakeCurrent(dc, rc)) {
-        logf("display: no OpenGL context (error %lu): the game will show nothing", GetLastError());
+    if (SDL_GL_MakeCurrent(g_window, g_gl) != 0) {
+        logf("display: the OpenGL context won't go current on the render thread (%s): the game will show nothing",
+             SDL_GetError());
         return 1;
     }
     logf("display: OpenGL %s on %s", (const char*)glGetString(GL_VERSION), (const char*)glGetString(GL_RENDERER));
@@ -319,7 +315,7 @@ static DWORD WINAPI render_thread(LPVOID) {
             }
         }
     }
-    g_vsync_ok = gl_proc(wglSwapIntervalEXT_, "wglSwapIntervalEXT") && wglSwapIntervalEXT_(1);
+    g_vsync_ok = SDL_GL_SetSwapInterval(1) == 0 && SDL_GL_GetSwapInterval() == 1;
     logf("display: %s scaling, vsync %s", prog ? "sharp-bilinear" : "bilinear", g_vsync_ok ? "on" : "unavailable");
 
     GLuint tex;
@@ -360,8 +356,10 @@ static DWORD WINAPI render_thread(LPVOID) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA_EXT, GL_UNSIGNED_BYTE, bgra);
         }
 
-        RECT cr; GetClientRect(g_hwnd, &cr);
-        int cw = cr.right > 0 ? cr.right : 1, ch = cr.bottom > 0 ? cr.bottom : 1;
+        int cw = 0, ch = 0;
+        SDL_GL_GetDrawableSize(g_window, &cw, &ch);   // (pixels: more than the window's size on high-DPI Wayland)
+        if (cw <= 0) cw = 1;
+        if (ch <= 0) ch = 1;
         // the largest 4:3 (the game's own aspect) rectangle that fits, centred
         RECT v = picture(cw, ch);
         int vw = v.right - v.left, vh = v.bottom - v.top;
@@ -381,7 +379,7 @@ static DWORD WINAPI render_thread(LPVOID) {
         glTexCoord2f(1, 0); glVertex2f(1, 1);
         glTexCoord2f(0, 0); glVertex2f(-1, 1);
         glEnd();
-        SwapBuffers(dc);                           // with vsync: returns at the next refresh
+        SDL_GL_SwapWindow(g_window);               // with vsync: returns at the next refresh
 
         AcquireSRWLockExclusive(&g_lock);
         g_shown_seq = seq;
@@ -404,7 +402,10 @@ static DWORD WINAPI render_thread(LPVOID) {
 }
 
 // ---- the window ----------------------------------------------------------------------------------
-static HWND g_hwnd_for_pointer;
+// The window is the platform API's (an SDL window behind a fake HWND); display.cpp sizes it, puts its OpenGL on
+// it, and subclasses its procedure (plat::window_set_proc) for the fullscreen key, the cursor and the focus.
+static plat::HWND g_hwnd;
+
 // the 4:3 picture inside a client area of cw x ch
 static RECT picture(int cw, int ch) {
     int vw = cw, vh = cw * g_h / g_w;
@@ -413,75 +414,64 @@ static RECT picture(int cw, int ch) {
     return r;
 }
 
-static bool pointer_in_client(POINT* p) {
-    HWND w = g_hwnd_for_pointer;
-    if (!w || GetForegroundWindow() != w) return false;
-    GetCursorPos(p);
-    ScreenToClient(w, p);
-    RECT cr; GetClientRect(w, &cr);
-    return p->x >= 0 && p->y >= 0 && p->x < cr.right && p->y < cr.bottom;
+bool display_in_front() { return g_hwnd && plat::window_focused(g_hwnd); }
+
+// the pointer in the window (window coordinates) and the window's size, when it is over the window in front
+static bool pointer_in_client(int* x, int* y, int* cw, int* ch) {
+    if (!display_in_front() || !plat::mouse_position(g_hwnd, x, y)) return false;
+    SDL_GetWindowSize(g_window, cw, ch);
+    return *x >= 0 && *y >= 0 && *x < *cw && *y < *ch;
 }
 
-bool display_in_front() { return g_hwnd_for_pointer && GetForegroundWindow() == g_hwnd_for_pointer; }
-
 bool display_pointer(int* x, int* y) {
-    POINT p;
-    if (!pointer_in_client(&p)) return false;
-    RECT cr; GetClientRect(g_hwnd_for_pointer, &cr);
-    RECT v = picture(cr.right, cr.bottom);
-    int gx = (int)((p.x - v.left) * (int64_t)g_w / (v.right - v.left));
-    int gy = (int)((p.y - v.top) * (int64_t)g_h / (v.bottom - v.top));
+    int px, py, cw, ch;
+    if (!pointer_in_client(&px, &py, &cw, &ch)) return false;
+    RECT v = picture(cw, ch);
+    int gx = (int)((px - v.left) * (int64_t)g_w / (v.right - v.left));
+    int gy = (int)((py - v.top) * (int64_t)g_h / (v.bottom - v.top));
     *x = gx < 0 ? 0 : gx >= g_w ? g_w - 1 : gx;
     *y = gy < 0 ? 0 : gy >= g_h ? g_h - 1 : gy;
     return true;
 }
 
-static WNDPROC g_game_wndproc;
+static plat::WNDPROC g_game_wndproc;
 static bool g_fullscreen;
-static WINDOWPLACEMENT g_windowed_place = {sizeof g_windowed_place};
-static const DWORD k_windowed_style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
 
+// Alt+Enter: borderless fullscreen on the window's monitor (SDL's "fullscreen desktop"), and back to the window as
+// it was. On the main thread (the window procedure's).
 static void set_fullscreen(bool on) {
     if (on == g_fullscreen) return;
-    if (on) {
-        GetWindowPlacement(g_hwnd, &g_windowed_place);
-        MONITORINFO mi = {sizeof mi};
-        GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi);
-        SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(g_hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-    } else {
-        SetWindowLongA(g_hwnd, GWL_STYLE, k_windowed_style);
-        SetWindowPlacement(g_hwnd, &g_windowed_place);
-        SetWindowPos(g_hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    if (SDL_SetWindowFullscreen(g_window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+        logf("display: fullscreen %s failed: %s", on ? "on" : "off", SDL_GetError());
+        return;
     }
     g_fullscreen = on;
     SetEvent(g_new_frame);
 }
 
-static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp);
-// Everything the window procedure does happens when Windows says, so a session leaves it out.
-static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+static plat::LRESULT PLAT_API wndproc_inner(plat::HWND w, plat::UINT msg, plat::WPARAM wp, plat::LPARAM lp);
+// Everything the window procedure does happens when the window system says, so a session leaves it out.
+static plat::LRESULT PLAT_API wndproc(plat::HWND w, plat::UINT msg, plat::WPARAM wp, plat::LPARAM lp) {
     session_messages(1);
-    LRESULT r = wndproc_inner(w, msg, wp, lp);
+    plat::LRESULT r = wndproc_inner(w, msg, wp, lp);
     session_messages(-1);
     return r;
 }
 
-static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+static plat::LRESULT PLAT_API wndproc_inner(plat::HWND w, plat::UINT msg, plat::WPARAM wp, plat::LPARAM lp) {
     switch (msg) {
-    case WM_SYSKEYDOWN:
-        if (wp == VK_RETURN && (lp & (1 << 29))) {    // Alt+Enter
-            set_fullscreen(!g_fullscreen);
+    case plat::PLAT_WM_SYSKEYDOWN:
+        if (wp == plat::PLAT_VK_RETURN && (lp & (1 << 29))) {      // Alt+Enter
+            if (!(lp & (1 << 30))) set_fullscreen(!g_fullscreen);   // (not again on the key's auto-repeat)
             return 0;
         }
         break;
-    case WM_SYSCHAR:
-        if (wp == VK_RETURN) return 0;                // no beep for the Alt+Enter
+    case plat::PLAT_WM_SYSCHAR:
+        if (wp == plat::PLAT_VK_RETURN) return 0;
         break;
-    case WM_ERASEBKGND:
+    case plat::PLAT_WM_ERASEBKGND:
         return 1;                                    // OpenGL covers the client area
-    case WM_ACTIVATEAPP:
+    case plat::PLAT_WM_ACTIVATEAPP:
         // A replay keeps focus changes from the game: GNW's handling of them (letting go of the input
         // devices, taking them back, reading the lock keys) makes calls the recording was made without, and
         // whether the window is in front during a replay is up to whatever else is running.
@@ -490,79 +480,103 @@ static LRESULT CALLBACK wndproc_inner(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         // that froze a player who switched away, and the host's relaying with them. It still does its
         // own switching out (lets go of the keyboard, unhooks it); then the game is set running again.
         if (!wp) {
-            LRESULT r = CallWindowProcA(g_game_wndproc, w, msg, wp, lp);
+            plat::LRESULT r = plat::CallWindowProcA(g_game_wndproc, w, msg, wp, lp);
             G(int, 0x45c4e0) = 1;
             return r;
         }
         break;
-    case WM_SETCURSOR:
-        // the game draws its own cursor over the picture; elsewhere (bars, frame) the Windows one shows
-        if (LOWORD(lp) == HTCLIENT) {
-            POINT p;
-            RECT cr; GetClientRect(w, &cr);
-            RECT v = picture(cr.right, cr.bottom);
-            bool over = pointer_in_client(&p) && PtInRect(&v, p);
-            SetCursor(over ? 0 : LoadCursor(0, IDC_ARROW));
-            return TRUE;
+    case plat::PLAT_WM_SETCURSOR:
+        // the game draws its own cursor over the picture; over the black bars the system arrow shows
+        if ((lp & 0xffff) == plat::PLAT_HTCLIENT) {
+            int px, py, cw, ch;
+            bool over = false;
+            if (pointer_in_client(&px, &py, &cw, &ch)) {
+                RECT v = picture(cw, ch);
+                over = px >= v.left && px < v.right && py >= v.top && py < v.bottom;
+            }
+            plat::SetCursor(over ? 0 : plat::LoadCursorA(0, (const char*)(uintptr_t)plat::PLAT_IDC_ARROW));
+            return 1;
         }
-        return DefWindowProcA(w, msg, wp, lp);
-    case WM_SIZE:
-    case WM_MOVE:
+        return plat::DefWindowProcA(w, msg, wp, lp);
+    case plat::PLAT_WM_SIZE:
+    case plat::PLAT_WM_MOVE:
         SetEvent(g_new_frame);
         break;
     }
-    return CallWindowProcA(g_game_wndproc, w, msg, wp, lp);
+    return plat::CallWindowProcA(g_game_wndproc, w, msg, wp, lp);
 }
 
-typedef ATOM(WINAPI* RegisterClassA_t)(const WNDCLASSA*);
-static RegisterClassA_t real_RegisterClassA;
-static ATOM WINAPI my_RegisterClassA(const WNDCLASSA* wc) {
-    WNDCLASSA c = *wc;
-    c.style |= CS_OWNDC;                             // OpenGL keeps the window's DC
-    c.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    return real_RegisterClassA(&c);
-}
-
-typedef HWND(WINAPI* CreateWindowExA_t)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+// The game asks for a topmost popup the size of the screen; it gets an ordinary resizable window, the largest whole
+// multiple of its 640x480 that fits the monitor's work area, frame included, with an OpenGL context for the
+// render thread.
+typedef plat::HWND(PLAT_API* CreateWindowExA_t)(plat::DWORD, plat::LPCSTR, plat::LPCSTR, plat::DWORD, int, int, int,
+                                                int, plat::HWND, plat::HMENU, plat::HINSTANCE, void*);
 static CreateWindowExA_t real_CreateWindowExA;
-static HWND WINAPI my_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int w, int h,
-                                      HWND parent, HMENU menu, HINSTANCE inst, LPVOID param) {
-    if (g_hwnd || parent) return real_CreateWindowExA(ex, cls, title, style, x, y, w, h, parent, menu, inst, param);
-    // the largest whole multiple of the game's 640x480 that fits the work area, frame included
-    RECT work; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+
+static int fit_scale(const SDL_Rect& work, int top, int left, int bottom, int right) {
     int k = 1;
     for (int t = 2; t < 16; t++) {
-        RECT r = {0, 0, 640 * t, 480 * t};
-        AdjustWindowRectEx(&r, k_windowed_style, FALSE, 0);
-        if (r.right - r.left > work.right - work.left || r.bottom - r.top > work.bottom - work.top) break;
+        if (640 * t + left + right > work.w || 480 * t + top + bottom > work.h) break;
         k = t;
     }
-    RECT r = {0, 0, 640 * k, 480 * k};
-    AdjustWindowRectEx(&r, k_windowed_style, FALSE, 0);
-    int ww = r.right - r.left, wh = r.bottom - r.top;
-    int wx = work.left + (work.right - work.left - ww) / 2, wy = work.top + (work.bottom - work.top - wh) / 2;
-    HWND hwnd = real_CreateWindowExA(0, cls, title, k_windowed_style, wx, wy, ww, wh, parent, menu, inst, param);
+    return k;
+}
+
+static plat::HWND PLAT_API my_CreateWindowExA(plat::DWORD ex, plat::LPCSTR cls, plat::LPCSTR title, plat::DWORD style,
+                                              int x, int y, int w, int h, plat::HWND parent, plat::HMENU menu,
+                                              plat::HINSTANCE inst, void* param) {
+    if (g_hwnd || parent || !plat::video_init())
+        return real_CreateWindowExA(ex, cls, title, style, x, y, w, h, parent, menu, inst, param);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    // a first guess (the primary monitor, a typical frame), then exactly (the monitor it opened on, its frame)
+    SDL_Rect work = {0, 0, 640, 480};
+    SDL_GetDisplayUsableBounds(0, &work);
+    int k = fit_scale(work, 40, 8, 8, 8);
+    const plat::DWORD windowed = plat::PLAT_WS_OVERLAPPEDWINDOW | plat::PLAT_WS_VISIBLE;
+    plat::window_use_opengl(true);
+    plat::HWND hwnd = real_CreateWindowExA(0, cls, title, windowed, plat::PLAT_CW_USEDEFAULT, plat::PLAT_CW_USEDEFAULT,
+                                           640 * k, 480 * k, parent, menu, inst, param);
+    plat::window_use_opengl(false);
     if (!hwnd) return hwnd;
-    logf("display: the game's window is %dx%d (%dx the game's 640x480), was a %dx%d topmost popup", 640 * k, 480 * k, k, w, h);
-    g_hwnd = g_hwnd_for_pointer = hwnd;
-    g_game_wndproc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)wndproc);
-    CloseHandle(CreateThread(0, 0, render_thread, 0, 0, 0));
+    g_window = plat::window_sdl(hwnd);
+    int top = 0, left = 0, bottom = 0, right = 0;
+    int display = SDL_GetWindowDisplayIndex(g_window);
+    if (display < 0) display = 0;
+    if (SDL_GetDisplayUsableBounds(display, &work) == 0 &&
+        SDL_GetWindowBordersSize(g_window, &top, &left, &bottom, &right) == 0) {
+        const int exact = fit_scale(work, top, left, bottom, right);
+        if (exact != k) {
+            k = exact;
+            SDL_SetWindowSize(g_window, 640 * k, 480 * k);
+            SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+            plat::pump_events();                    // (its exposure merges into the window's first paint)
+        }
+    }
+    logf("display: the game's window is %dx%d (%dx the game's 640x480), was a %dx%d topmost popup", 640 * k, 480 * k, k,
+         w, h);
+    g_hwnd = hwnd;
+    g_game_wndproc = plat::window_set_proc(hwnd, wndproc);
+    g_gl = SDL_GL_CreateContext(g_window);
+    if (!g_gl) {
+        logf("display: no OpenGL context (%s): the game will show nothing", SDL_GetError());
+    } else {
+        SDL_GL_MakeCurrent(g_window, 0);             // the render thread takes it
+        CloseHandle(CreateThread(0, 0, render_thread, 0, 0, 0));
+    }
     if (ini_int("display", "fullscreen", 0)) set_fullscreen(true);
     return hwnd;
 }
 
 void display_init() {
-    // real pixels on high-DPI screens: without this, Windows bitmap-stretches the window (blurry)
-    typedef BOOL(WINAPI* SetDpiCtx_t)(HANDLE);
-    if (SetDpiCtx_t set = (SetDpiCtx_t)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext"))
-        set((HANDLE)-4);                              // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     g_new_frame = CreateEventA(0, FALSE, FALSE, 0);
     bool ok = iat_patch("ddraw.dll", "DirectDrawCreate", (void*)my_DirectDrawCreate) != 0;
-    real_RegisterClassA = (RegisterClassA_t)iat_patch("user32.dll", "RegisterClassA", (void*)my_RegisterClassA);
     real_CreateWindowExA = (CreateWindowExA_t)iat_patch("user32.dll", "CreateWindowExA", (void*)my_CreateWindowExA);
-    if (!ok || !real_RegisterClassA || !real_CreateWindowExA)
-        logf("display: couldn't patch the game's imports (ddraw %d, RegisterClassA %d, CreateWindowExA %d)",
-             ok, real_RegisterClassA != 0, real_CreateWindowExA != 0);
+    if (!ok || !real_CreateWindowExA)
+        logf("display: couldn't patch the game's imports (ddraw %d, CreateWindowExA %d)", ok, real_CreateWindowExA != 0);
     else
-        logf("display: DirectDraw, RegisterClassA and CreateWindowExA redirected");
+        logf("display: DirectDraw and CreateWindowExA redirected (the window: SDL, through the platform API)");
 }

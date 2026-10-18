@@ -1,14 +1,19 @@
-// bmport -- input: the mouse follows the Windows pointer, and gamepads come from SDL2.
+// bmport -- input: DirectInput over SDL's key and mouse events; the mouse follows the system pointer, and gamepads
+// come from SDL2.
 //
 // The game reads three devices:
-//  - the keyboard: a DirectInput device (non-exclusive, buffered) that GNW turns into key events, and a
-//    scancode state table (0x4a2ba0) the player controls test. It works as is and is passed through.
+//  - the keyboard: a DirectInput device (non-exclusive, foreground, buffered: 32 events) that GNW turns into key
+//    events, and a scancode state table (0x4a2ba0) the player controls test. Since stage 2.8b4 there is no real
+//    DirectInput: DirectInputCreateA (this DLL's export) hands out a DirectInput of our own whose keyboard is fed
+//    by SDL's key events (plat_user32.cpp: DIK codes, the buffer, acquiring with the focus), wrapped here by the
+//    session recorder.
 //  - the mouse: a DirectInput device in exclusive+foreground mode -- it captured the pointer whenever
 //    the game was in front. GNW adds each reading's deltas, times a sensitivity (a double at 0x45c360,
 //    1.0), to its cursor (top-left 0x49d7cc/0x49d7c8, hotspot 0x49d7f0/0x49d7ec) and draws the cursor
 //    itself. Here the mouse is a device of our own: each reading reports exactly the movement that puts
-//    GNW's hotspot under the Windows pointer, mapped into the game's 4:3 picture, plus the real buttons.
-//    Nothing is captured; the Windows arrow is hidden only over the picture (display.cpp).
+//    GNW's hotspot under the system pointer, mapped into the game's 4:3 picture, plus SDL's buttons (a click
+//    between two readings still counts). Nothing is captured; the system arrow is hidden only over the picture
+//    (display.cpp).
 //  - joysticks: winmm joyGetNumDevs/joyGetDevCapsA/joyGetPosEx, up to 10. The game scales X/Y to
 //    0..100 through each device's caps (under 30 / over 70 is a direction); button 1 drops a bomb and
 //    button 2 is the special. Here SDL2's game controllers answer those three calls: each controller
@@ -58,9 +63,10 @@ struct Mouse : IDirectInputDeviceA {
         double sens = mouse_sens > 0.01 ? mouse_sens : 1.0;
         s->lX = (LONG)lround((gx - (mouse_x + mouse_hot_x)) / sens);
         s->lY = (LONG)lround((gy - (mouse_y + mouse_hot_y)) / sens);
-        bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;      // GetAsyncKeyState reads physical buttons
-        if (GetAsyncKeyState(swap ? VK_RBUTTON : VK_LBUTTON) & 0x8000) s->rgbButtons[0] = 0x80;
-        if (GetAsyncKeyState(swap ? VK_LBUTTON : VK_RBUTTON) & 0x8000) s->rgbButtons[1] = 0x80;
+        plat::MouseState m;
+        plat::mouse_read(&m);                                   // (SDL's buttons are the logical ones)
+        s->rgbButtons[0] = m.buttons[0];
+        s->rgbButtons[1] = m.buttons[1];
     }
     HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD, LPDIDEVICEOBJECTDATA, LPDWORD n, DWORD) override {
         if (n) *n = 0;
@@ -76,9 +82,40 @@ struct Mouse : IDirectInputDeviceA {
 };
 static Mouse g_mouse;
 
-// ---- the keyboard: the real one, plus key events from the gamepads in menus ---------------------
+// ---- the keyboard: SDL's keys, plus key events from the gamepads in menus ----------------------
 // GNW reads the keyboard as buffered events (GetDeviceData); gamepad menu keys are appended to them.
 static DWORD menu_inject(uint8_t* out, DWORD stride, DWORD room);
+
+// The device: the platform API's keyboard (plat_user32.cpp), as DirectInput's COM object.
+struct SdlKeyboard : IDirectInputDeviceA {
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, LPVOID* o) override { *o = 0; return E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 0; }
+    HRESULT STDMETHODCALLTYPE GetCapabilities(LPDIDEVCAPS) override { return DIERR_UNSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumObjects(LPDIENUMDEVICEOBJECTSCALLBACKA, LPVOID, DWORD) override { return DIERR_UNSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE GetProperty(REFGUID, LPDIPROPHEADER) override { return DIERR_UNSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE SetProperty(REFGUID g, LPCDIPROPHEADER p) override {
+        if (&g == &DIPROP_BUFFERSIZE && p && p->dwSize >= sizeof(DIPROPDWORD))
+            return (HRESULT)plat::kbd_set_buffer_size(((const DIPROPDWORD*)p)->dwData);
+        return DI_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Acquire() override { return (HRESULT)plat::kbd_acquire(); }
+    HRESULT STDMETHODCALLTYPE Unacquire() override { return (HRESULT)plat::kbd_unacquire(); }
+    HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD n, LPVOID s) override { return (HRESULT)plat::kbd_get_state(n, s); }
+    HRESULT STDMETHODCALLTYPE GetDeviceData(DWORD stride, LPDIDEVICEOBJECTDATA data, LPDWORD n, DWORD flags) override {
+        return (HRESULT)plat::kbd_get_data(stride, data, (plat::DWORD*)n, flags);   // (DWORD: 32 bits either way)
+    }
+    HRESULT STDMETHODCALLTYPE SetDataFormat(LPCDIDATAFORMAT) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE SetEventNotification(HANDLE) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE SetCooperativeLevel(HWND, DWORD) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE GetObjectInfo(LPDIDEVICEOBJECTINSTANCEA, DWORD, DWORD) override { return DIERR_UNSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE GetDeviceInfo(LPDIDEVICEINSTANCEA) override { return DIERR_UNSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE RunControlPanel(HWND, DWORD) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE Initialize(HINSTANCE, DWORD, REFGUID) override { return DI_OK; }
+};
+static SdlKeyboard g_sdl_keyboard;
+
+// The session recorder's wrapper around it (as it wrapped the real DirectInput keyboard before 2.8b4).
 
 struct Keyboard : IDirectInputDeviceA {
     IDirectInputDeviceA* real;
@@ -140,55 +177,46 @@ struct Keyboard : IDirectInputDeviceA {
 };
 static Keyboard g_keyboard;
 
-// The game's DirectInput: the real one, except that the system mouse is ours and the keyboard wrapped.
+// The game's DirectInput: ours. The system mouse follows the pointer, the keyboard is SDL's (wrapped by the
+// session recorder); there are no other devices (the game asks for none: its joysticks are winmm's).
 struct DirectInput : IDirectInputA {
-    IDirectInputA* real;
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, LPVOID* o) override { return real->QueryInterface(r, o); }
-    ULONG STDMETHODCALLTYPE AddRef() override { return real->AddRef(); }
-    ULONG STDMETHODCALLTYPE Release() override { return real->Release(); }
-    HRESULT STDMETHODCALLTYPE CreateDevice(REFGUID g, LPDIRECTINPUTDEVICEA* out, LPUNKNOWN outer) override {
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, LPVOID* o) override { *o = 0; return E_NOINTERFACE; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+    ULONG STDMETHODCALLTYPE Release() override { return 0; }
+    HRESULT STDMETHODCALLTYPE CreateDevice(REFGUID g, LPDIRECTINPUTDEVICEA* out, LPUNKNOWN) override {
+        if (!out) return DIERR_INVALIDPARAM;
+        *out = 0;
         if (g == GUID_SysMouse) {
-            logf("input: the game's mouse is the Windows pointer (not captured)");
+            logf("input: the game's mouse is the system pointer (not captured)");
             *out = &g_mouse;
             return DI_OK;
         }
         if (g == GUID_SysKeyboard) {
-            HRESULT hr = real->CreateDevice(g, &g_keyboard.real, outer);
-            if (FAILED(hr)) return hr;
+            logf("input: the game's keyboard is SDL's key events");
+            g_keyboard.real = &g_sdl_keyboard;
             *out = &g_keyboard;
-            return hr;
+            return DI_OK;
         }
-        return real->CreateDevice(g, out, outer);
+        return DIERR_DEVICENOTREG;
     }
-    HRESULT STDMETHODCALLTYPE EnumDevices(DWORD t, LPDIENUMDEVICESCALLBACKA cb, LPVOID ref, DWORD f) override {
-        return real->EnumDevices(t, cb, ref, f);
+    HRESULT STDMETHODCALLTYPE EnumDevices(DWORD, LPDIENUMDEVICESCALLBACKA, LPVOID, DWORD) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE GetDeviceStatus(REFGUID g) override {
+        return g == GUID_SysMouse || g == GUID_SysKeyboard ? DI_OK : DIERR_DEVICENOTREG;
     }
-    HRESULT STDMETHODCALLTYPE GetDeviceStatus(REFGUID g) override { return real->GetDeviceStatus(g); }
-    HRESULT STDMETHODCALLTYPE RunControlPanel(HWND w, DWORD f) override { return real->RunControlPanel(w, f); }
-    HRESULT STDMETHODCALLTYPE Initialize(HINSTANCE i, DWORD v) override { return real->Initialize(i, v); }
+    HRESULT STDMETHODCALLTYPE RunControlPanel(HWND, DWORD) override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE Initialize(HINSTANCE, DWORD) override { return DI_OK; }
 };
 static DirectInput g_dinput;
 
 // The one export: BM95.EXE imports DirectInputCreateA from DINPUT.dll, which is this DLL.
-typedef HRESULT(WINAPI* DirectInputCreateA_t)(HINSTANCE, DWORD, LPDIRECTINPUTA*, LPUNKNOWN);
-extern "C" HRESULT WINAPI DirectInputCreateA(HINSTANCE inst, DWORD version, LPDIRECTINPUTA* out, LPUNKNOWN outer) {
-    static HMODULE real_dll;
-    if (!real_dll) {
-        char path[MAX_PATH];
-        GetSystemDirectoryA(path, MAX_PATH);                    // WOW64 redirects this to SysWOW64 for us
-        lstrcatA(path, "\\dinput.dll");
-        real_dll = LoadLibraryA(path);
-    }
-    DirectInputCreateA_t real = real_dll ? (DirectInputCreateA_t)GetProcAddress(real_dll, "DirectInputCreateA") : 0;
-    if (!real) return E_FAIL;
-    HRESULT hr = real(inst, version, &g_dinput.real, outer);
-    if (FAILED(hr)) return hr;
+extern "C" HRESULT WINAPI DirectInputCreateA(HINSTANCE, DWORD, LPDIRECTINPUTA* out, LPUNKNOWN) {
+    if (!out) return DIERR_INVALIDPARAM;
     *out = &g_dinput;
-    return hr;
+    return DI_OK;
 }
 
-// The game hides the Windows cursor for good and sets its own; display.cpp decides instead (hidden over
-// the picture, an arrow elsewhere), so these two do nothing.
+// The game hides the system cursor for good and sets its own; display.cpp decides instead (hidden over
+// the picture, an arrow elsewhere), so these two do nothing (on top of the platform API's).
 static int WINAPI my_ShowCursor(BOOL show) { return show ? 0 : -1; }
 static HCURSOR WINAPI my_SetCursor(HCURSOR) { return 0; }
 

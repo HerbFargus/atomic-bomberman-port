@@ -243,12 +243,13 @@ static void install() {
         return;
     }
     logf("host is BM95.EXE 1.0 (timestamp %08x)", k_timestamp);
-    // The platform API's kernel32, winmm and wsock32 shims first: every later patch of those imports (session.cpp,
-    // net.cpp's session recorder, osreplay.cpp, input.cpp's joystick recorder, port.cpp's timer lock) then wraps a
-    // shim as "the real" function.
+    // The platform API's kernel32, winmm, wsock32 and user32 shims first: every later patch of those imports
+    // (session.cpp, net.cpp's session recorder, osreplay.cpp, input.cpp's joystick recorder and cursor no-ops,
+    // display.cpp's window, port.cpp's timer lock) then wraps a shim as "the real" function.
     plat_install_kernel32();
     plat_install_winmm();
     plat_install_wsock32();
+    plat_install_user32();
     // push edx; call 0x43b5ec (GNW's message pump)
     static const uint8_t get_input_prologue[] = {0x52, 0xe8, 0xde, 0x10, 0x00, 0x00};
     char dir[MAX_PATH];
