@@ -61,6 +61,7 @@ int port_mode(const char* name);      // 0 original, 1 new, 2 shadow, -1 none
 extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f);
 
 // The shadow thunk: like WATCOM_ENTRY, but it hands port_shadow_entry this function's PortFn too.
+#if defined(_MSC_VER)   // (GCC: watcom_gcc.h)
 #define WATCOM_SHADOW_ENTRY(thunk, portfn, pops)                                                             \
     static __declspec(naked) void thunk() {                                                                  \
         __asm push ecx                                                                                       \
@@ -80,6 +81,7 @@ extern "C" uint32_t __cdecl port_shadow_entry(const WatcomArgs& a, PortFn* f);
         __asm pop ecx                                                                                        \
         __asm ret pops                                                                                       \
     }
+#endif
 
 #define PORT_FN(name, adapter, pops, footprint, flags, ...)                                                  \
     static const uint8_t name##_prologue[] = {__VA_ARGS__};                                                 \

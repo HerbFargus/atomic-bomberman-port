@@ -74,7 +74,11 @@ uint8_t* target(Spec* s, const uint32_t** ap) {
         uint32_t off = (*ap)[0], sel = (*ap)[1] & 0xffff;
         *ap += 2;
         uint16_t ds_;
+#if defined(_MSC_VER)
         __asm mov ds_, ds
+#else
+        __asm__ volatile("movw %%ds, %0" : "=rm"(ds_));
+#endif
         if (sel != ds_) RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, 0);
         return (uint8_t*)off;
     }

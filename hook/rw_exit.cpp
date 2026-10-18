@@ -98,8 +98,14 @@ uint32_t done_exception_filter_() {
     uint32_t reg = td()[0x54 / 4];
     if (reg) {
         uint32_t next = *(uint32_t*)reg;
+#if defined(_MSC_VER)
         __asm mov eax, next
         __asm mov dword ptr fs:[0], eax
+#else
+        // (Linux: the same store; only reached when the original start-up's __NewExceptionFilter made a record, which
+        // standalone.cpp's --check runs with FS on a TEB of its own)
+        __asm__ volatile("movl %0, %%fs:0" : : "r"(next) : "memory");
+#endif
     }
     td()[0x54 / 4] = 0;
     if (!watcall(game::__sig_need_ctrl_handler_addr)) return 0;   // (EAX is what that said)
@@ -112,13 +118,21 @@ uint32_t control87_(uint32_t value, uint32_t mask) {
     uint32_t cw = 0;
     if (G(uint8_t, 0x45c9ac)) {
         uint16_t w;
+#if defined(_MSC_VER)
         __asm fnstcw w
+#else
+        __asm__ volatile("fnstcw %0" : "=m"(w));
+#endif
         cw = w;
         if (mask) {
             cw = (cw & ~mask) | (value & mask);
             w = (uint16_t)cw;
+#if defined(_MSC_VER)
             __asm fldcw w
             __asm fnstcw w
+#else
+            __asm__ volatile("fldcw %0\n\tfnstcw %0" : "+m"(w));
+#endif
             cw = w;
         }
     }
@@ -161,6 +175,7 @@ uint32_t raise_(uint32_t sig) {
 uint32_t enter_wvideo_(uint32_t msg, uint32_t selector) {
     if (!G(uint8_t, 0x45c9cc)) return 0;
     selector &= 0xffff;
+#if defined(_MSC_VER)
     __asm {
         push selector
         push msg
@@ -175,6 +190,17 @@ uint32_t enter_wvideo_(uint32_t msg, uint32_t selector) {
     wvideo_after:
         add esp, 8
     }
+#else
+    __asm__ volatile(
+        "pushl %0\n\t"
+        "pushl %1\n\t"
+        "int3\n\t"
+        "jmp 1f\n\t"
+        ".ascii \"WVIDEO\"\n"
+        "1:\n\t"
+        "add $8, %%esp"
+        : : "r"(selector), "r"(msg) : "memory");
+#endif
     return 1;
 }
 [[noreturn]] void exit_with_msg_(const char* msg, uint32_t code) {
@@ -186,7 +212,11 @@ uint32_t enter_wvideo_(uint32_t msg, uint32_t selector) {
 }
 uint32_t fatal_runtime_error_(const char* msg, uint32_t code) {
     uint16_t ds_;
+#if defined(_MSC_VER)
     __asm mov ds_, ds
+#else
+    __asm__ volatile("movw %%ds, %0" : "=rm"(ds_));
+#endif
     if (!watcall(game::__EnterWVIDEO_addr, u(msg), ds_)) watcall(game::__exit_with_msg_addr, u(msg), code);
     return 1;
 }

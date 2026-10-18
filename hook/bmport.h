@@ -7,6 +7,13 @@
 #define G(type, addr) (*(type*)(addr))
 
 void logf(const char* fmt, ...);
+// A file of the port's own (a session's, the log) by a path built the game's way: '\' or '/' between the parts; on
+// Linux any letter case finds the file on disk (the platform API's path resolution). Windows: fopen itself.
+#if defined(_WIN32)
+#define host_fopen fopen
+#else
+inline FILE* host_fopen(const char* path, const char* mode) { return fopen(plat::path_resolve(path).c_str(), mode); }
+#endif
 int ini_int(const char* section, const char* key, int fallback);   // bmport.ini next to the exe
 void ini_str(const char* section, const char* key, const char* fallback, char* out, int size);
 

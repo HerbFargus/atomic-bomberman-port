@@ -353,7 +353,13 @@ bool sdl_available() {
 }
 #else
 void timer_resolution(bool) {}
-void timer_thread_setup() {}                      // (a real-time priority needs privileges: the default)
+// (a real-time priority needs privileges: the default.) The x87 control word a new Windows thread starts with, 0x27f
+// (53-bit precision, all exceptions masked) -- a Linux thread inherits its creator's -- as the callbacks it runs are
+// the game's.
+void timer_thread_setup() {
+    const uint16_t cw = 0x27f;
+    __asm__ volatile("fldcw %0" : : "m"(cw));
+}
 bool sdl_available() { return true; }             // (linked)
 #endif
 }  // namespace os
@@ -363,7 +369,7 @@ bool sdl_available() { return true; }             // (linked)
 // installing: BM95.EXE's winmm imports -> the shims (the hook DLL; right after kernel32, under every other
 // patch: session.cpp's timeGetTime recorder, input.cpp's joystick recorder, port.cpp's timer lock)
 // ======================================================================================================
-#if defined(_WIN32) && !defined(PLAT_STANDALONE)
+#if !defined(PLAT_STANDALONE)   // (the game's builds: the hook DLL, bmport.exe, the Linux bmport)
 void* iat_patch(const char* dll, const char* function, void* replacement);
 void logf(const char* fmt, ...);
 uint64_t frame_count();

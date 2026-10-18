@@ -126,6 +126,7 @@ uint32_t stosd_(uint32_t* p, uint32_t pat, uint32_t n) {
 
 // __GRO's touch, from this helper's own stack pointer down -- below everything live (a C++ loop starting at
 // one of chk_'s locals wrote over chk_'s own saved registers; nothing reached __CHK until the network drivers)
+#if defined(_MSC_VER)
 __declspec(naked) void __stdcall gro_touch(uint32_t size) {
     __asm {
         push eax
@@ -142,6 +143,24 @@ __declspec(naked) void __stdcall gro_touch(uint32_t size) {
         ret 4
     }
 }
+#else
+// (GCC: the same instructions)
+__attribute__((naked, noinline)) void __stdcall gro_touch(uint32_t) {
+    __asm__ volatile(
+        "push %eax\n\t"
+        "push %ebx\n\t"
+        "mov 0xc(%esp), %eax\n\t"
+        "mov $0xfffffffc, %ebx\n"
+        "1:\n\t"
+        "mov %ebx, (%esp,%ebx)\n\t"
+        "sub $0x1000, %ebx\n\t"
+        "sub $0x1000, %eax\n\t"
+        "jg 1b\n\t"
+        "pop %ebx\n\t"
+        "pop %eax\n\t"
+        "ret $4");
+}
+#endif
 
 // __CHK: the stack probe at a function's start (its size pushed): too little left above the thread's
 // stack bottom is fatal; else the pages it will use are touched (gro_touch, as __GRO does)
@@ -185,8 +204,12 @@ ADAPTER(rand_state) { (void)a; return watcall(G(uint32_t, 0x45c630)) + 0xc; }
 ADAPTER(stackavail) {
     uint32_t esp = u(a.stack) - 4 - 4;
     uint32_t limit;
+#if defined(_MSC_VER)
     __asm mov eax, fs:[8]
     __asm mov limit, eax
+#else
+    limit = plat::os::stack_limit();                 // (Linux: no TEB; the same value, see plat.h)
+#endif
     uint32_t* td = (uint32_t*)watcall(G(uint32_t, 0x45c630));
     if (limit > *td) return esp - limit;
     *(uint32_t*)watcall(G(uint32_t, 0x45c630)) = limit;

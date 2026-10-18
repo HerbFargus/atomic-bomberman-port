@@ -72,6 +72,8 @@
 #include <sys/mman.h>
 #include <dirent.h>
 #include <sched.h>
+#include <pthread.h>
+#include <atomic>
 #endif
 
 namespace plat {
@@ -1299,13 +1301,22 @@ std::string getcwd() {
 }
 std::string drive_root(char) { return "/"; }
 // a reservation: PROT_NONE pages at a 64 KB boundary (Windows' granularity); a commit makes them accessible
-// (fresh pages read zero); a decommit maps fresh PROT_NONE pages over them, so a later commit reads zero again
+// (fresh pages read zero); a decommit maps fresh PROT_NONE pages over them, so a later commit reads zero again.
+// Anywhere (at 0): as Windows does it for a 32-bit program that isn't large-address-aware (BM95.EXE isn't) -- the
+// lowest free 64 KB-aligned range below 2 GB, so a range released is handed out again -- from 0x10000000 up (above
+// the executable and its brk heap); only when that half is full, wherever the kernel says.
 void* mem_reserve(void* at, uint32_t size, uint32_t) {
     if (at) {
         void* p = mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
         if (p == MAP_FAILED) return 0;
         if (p != at) { munmap(p, size); return 0; }
         return p;
+    }
+    static const uintptr_t k_low = 0x10000000, k_high = 0x80000000;
+    for (uintptr_t a = k_low; size && a + size <= k_high; a += 0x10000) {
+        void* p = mmap((void*)a, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+        if (p == (void*)a) return p;
+        if (p != MAP_FAILED) munmap(p, size);                      // (an old kernel taking it as a hint)
     }
     const size_t over = (size_t)size + 0x10000;
     uint8_t* p = (uint8_t*)mmap(0, over, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -1350,7 +1361,32 @@ void sleep_ms(uint32_t ms) {
     while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
 }
 uint32_t process_id() { return (uint32_t)getpid(); }
-void exit_process(uint32_t code) { exit((int)code); }
+// ExitProcess: the host's last words (set_exit_hook), stdio flushed, then the process ends -- no static destructors and
+// no atexit handlers, as on Windows, where ExitProcess doesn't unwind the threads it kills
+namespace { void (*g_exit_hook)(); }
+void set_exit_hook(void (*fn)()) { g_exit_hook = fn; }
+void exit_process(uint32_t code) {
+    static std::atomic<int> s_exiting{0};
+    if (s_exiting.fetch_add(1) == 0 && g_exit_hook) g_exit_hook();
+    fflush(0);
+    _exit((int)code);
+}
+// the stack limit (the TEB's StackLimit on Windows): a thread's own when it set one, else pthread's idea of its stack
+namespace { thread_local uint32_t t_stack_limit; }
+void set_stack_limit(uint32_t lo) { t_stack_limit = lo; }
+uint32_t stack_limit() {
+    if (!t_stack_limit) {
+        pthread_attr_t at;
+        void* lo = 0;
+        size_t n = 0;
+        if (pthread_getattr_np(pthread_self(), &at) == 0) {
+            pthread_attr_getstack(&at, &lo, &n);
+            pthread_attr_destroy(&at);
+        }
+        t_stack_limit = (uint32_t)(uintptr_t)lo;
+    }
+    return t_stack_limit;
+}
 #endif
 
 }  // namespace os
@@ -1359,7 +1395,7 @@ void exit_process(uint32_t code) { exit((int)code); }
 // ======================================================================================================
 // installing: BM95.EXE's kernel32 imports -> the shims (the hook DLL; first, under every other patch)
 // ======================================================================================================
-#if defined(_WIN32) && !defined(PLAT_STANDALONE)
+#if !defined(PLAT_STANDALONE)   // (the game's builds: the hook DLL, bmport.exe, the Linux bmport)
 void* iat_patch(const char* dll, const char* function, void* replacement);
 void logf(const char* fmt, ...);
 

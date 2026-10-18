@@ -270,6 +270,7 @@ uint32_t mmx_set_enabled_(uint32_t on) {
     uint32_t eax = on;
     if (!G(uint32_t, 0x45c4cc)) {
         uint32_t fn = game::gnw_mmx_is_supported_addr, probed, ebx_after;
+#if defined(_MSC_VER)
         __asm {
             push ebx
             mov ebx, on
@@ -278,6 +279,11 @@ uint32_t mmx_set_enabled_(uint32_t on) {
             mov ebx_after, ebx
             pop ebx
         }
+#else
+        // (the same: EBX = on going in, EAX and EBX coming out; ECX and EDX may change, as MSVC assumes of a block)
+        ebx_after = on;
+        __asm__ volatile("call *%2" : "=a"(probed), "+b"(ebx_after) : "r"(fn) : "ecx", "edx", "memory", "cc");
+#endif
         on = ebx_after;
         eax = G(uint32_t, 0x4a3c0c) = probed;
         G(uint32_t, 0x45c4cc) = 1;

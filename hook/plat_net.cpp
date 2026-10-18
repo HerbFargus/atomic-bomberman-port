@@ -777,7 +777,7 @@ int udp_close(sock_t s, int* err) { return ::close(fd(s)) == 0 ? 0 : fail(err); 
 // installing: BM95.EXE's wsock32 imports (by ordinal) -> the shims (the hook DLL; under net.cpp's session
 // recorder and osreplay.cpp's shadow replay)
 // ======================================================================================================
-#if defined(_WIN32) && !defined(PLAT_STANDALONE)
+#if !defined(PLAT_STANDALONE)   // (the game's builds: the hook DLL, bmport.exe, the Linux bmport)
 void* iat_patch_ordinal(const char* dll, int ordinal, void* replacement);
 void logf(const char* fmt, ...);
 

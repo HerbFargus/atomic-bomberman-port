@@ -137,7 +137,7 @@ static void shot(uint64_t frame) {
     if (!px || !pal) return;
     char name[64];
     sprintf(name, "shot-%llu.bmp", frame);
-    FILE* f = fopen((g_dir + name).c_str(), "wb");
+    FILE* f = host_fopen((g_dir + name).c_str(), "wb");
     if (!f) return;
     const uint32_t row = (uint32_t)(w + 3) & ~3u, off = 14 + 40 + 1024, size = off + row * (uint32_t)h;
     uint8_t hd[54] = {'B', 'M'};
@@ -194,7 +194,7 @@ static void snap_init() {
 static void snap_take(uint64_t frame) {
     char name[64];
     sprintf(name, "snap\\%06llu.snap", frame);
-    FILE* f = fopen((g_dir + name).c_str(), "wb");
+    FILE* f = host_fopen((g_dir + name).c_str(), "wb");
     if (!f) return;
     const uint32_t hdr[8] = {0x50414e53, 1, (uint32_t)frame, 0x458000, 0x4a6200 - 0x458000, k_snap_base, g_snap_used, 0};
     fwrite(hdr, 4, 8, f);
@@ -240,7 +240,7 @@ static void finish_replay(const char* why) {
     if (!g_rebased.empty()) {
         const std::string bin = g_dir + "session.bin", kept = g_dir + "session.recorded.bin";
         if (GetFileAttributesA(kept.c_str()) == INVALID_FILE_ATTRIBUTES) CopyFileA(bin.c_str(), kept.c_str(), TRUE);
-        if (FILE* f = fopen(bin.c_str(), "wb")) {
+        if (FILE* f = host_fopen(bin.c_str(), "wb")) {
             fwrite(g_rebased.data(), 1, g_rebased.size(), f);
             fclose(f);
             logf("session: REBASED %s on this run's %llu frames (%llu differed from the recording; it is kept as "
@@ -406,7 +406,7 @@ static BOOL WINAPI my_DeleteFileA(LPCSTR p) { return real_DeleteFileA(redirect(p
 
 // ---- setup ---------------------------------------------------------------------------------------
 static bool read_all(const std::string& path, std::vector<uint8_t>& out) {
-    FILE* f = fopen(path.c_str(), "rb");
+    FILE* f = host_fopen(path.c_str(), "rb");
     if (!f) return false;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     out.resize(n > 0 ? n : 0);
@@ -467,7 +467,7 @@ void session_init(const char* game_dir) {
         CreateDirectoryA((g_dir + "start").c_str(), 0);
         for (const char* f : k_own_files) CopyFileA((g_game_dir + f).c_str(), (g_dir + "start\\" + f).c_str(), FALSE);
         copy_schemes(g_game_dir + "DATA\\SCHEMES\\", g_dir + "start\\schemes\\");
-        g_file = fopen((g_dir + "session.bin").c_str(), "wb");
+        g_file = host_fopen((g_dir + "session.bin").c_str(), "wb");
         if (!g_file) { logf("session: can't write to %s", g_dir.c_str()); return; }
         fwrite(k_magic, 1, 8, g_file);
         g_mode = 1;

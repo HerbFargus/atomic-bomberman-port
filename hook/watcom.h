@@ -17,8 +17,14 @@
 //
 // The thunk hands the adapter all four argument registers and the caller's stack arguments, keeps every
 // register but EAX (a superset of what Watcom asks), and pops the stack arguments as the original did.
+//
+// The MSVC inline assembly below is the Windows builds'; the Linux build (GCC, i386) takes the same helpers from
+// watcom_gcc.h, written in GCC's inline assembly to do the same with the same registers.
 #pragma once
 #include <stdint.h>
+#if !defined(_MSC_VER) && !defined(__cdecl)
+#define __cdecl __attribute__((cdecl))
+#endif
 
 struct WatcomArgs {
     uint32_t eax, edx, ebx, ecx;
@@ -26,6 +32,9 @@ struct WatcomArgs {
 };
 typedef uint32_t(__cdecl* WatcomImpl)(const WatcomArgs&);
 
+#if !defined(_MSC_VER)
+#include "watcom_gcc.h"
+#else
 // ---- calling the original code -------------------------------------------------------------------
 // All four registers are loaded whatever the callee takes: a register it doesn't take, it keeps.
 static __declspec(noinline) uint32_t watcall(uint32_t fn, uint32_t a = 0, uint32_t d = 0, uint32_t b = 0, uint32_t c = 0) {
@@ -129,3 +138,4 @@ static __declspec(noinline) uint32_t cdecl_call(uint32_t fn, int n, const uint32
     }
     return r;
 }
+#endif  // _MSC_VER

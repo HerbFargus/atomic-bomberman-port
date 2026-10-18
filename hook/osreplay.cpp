@@ -119,6 +119,7 @@ uint64_t g_checks, g_calls;
 
 inline uint32_t pages(uint32_t n) { return (n + 0xfff) & ~0xfffu; }
 
+#if defined(_MSC_VER)
 uint32_t stdcall_call(void* fn, int n, const uint32_t* args) {
     uint32_t r;
     __asm {
@@ -136,6 +137,32 @@ uint32_t stdcall_call(void* fn, int n, const uint32_t* args) {
     }
     return r;
 }
+#else
+// (GCC: the same pushes and call; ESP is aligned first so the stdcall callee -- a shim, C++ -- gets GCC's 16 bytes,
+// and put back from EDI, which the callee keeps)
+uint32_t stdcall_call(void* fn, int n, const uint32_t* args) {
+    uint32_t r;
+    __asm__ volatile(
+        "mov %%esp, %%edi\n\t"
+        "lea (,%%ecx,4), %%eax\n\t"
+        "sub %%eax, %%esp\n\t"
+        "and $-16, %%esp\n\t"
+        "add %%eax, %%esp\n"
+        "1:\n\t"
+        "test %%ecx, %%ecx\n\t"
+        "jz 2f\n\t"
+        "dec %%ecx\n\t"
+        "pushl (%%esi,%%ecx,4)\n\t"
+        "jmp 1b\n"
+        "2:\n\t"
+        "call *%%edx\n\t"
+        "mov %%edi, %%esp"
+        : "=a"(r), "+c"(n), "+S"(args), "+d"(fn)
+        :
+        : "edi", "memory", "cc");
+    return r;
+}
+#endif
 
 // the bytes a call is given, in argument order (each with its length first)
 void gather_in(Import* imp, const uint32_t* v, std::vector<uint8_t>& out) {

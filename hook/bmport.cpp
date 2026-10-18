@@ -200,6 +200,7 @@ void __cdecl frame_pace() {
 // get_input begins `push edx; call 0x43b5ec` (6 bytes); the hook jumps here, paces, replays those two
 // instructions and continues at 0x43a50e.
 static const uint32_t k_pump = 0x43b5ec, k_get_input_rest = 0x43a50e;
+#if defined(_MSC_VER)   // (the hook DLL's; the Linux build is the standalone engine only)
 static __declspec(naked) void get_input_hook() {
     __asm {
         pushad
@@ -212,6 +213,7 @@ static __declspec(naked) void get_input_hook() {
         jmp dword ptr [k_get_input_rest]
     }
 }
+#endif
 
 static void pacing_init() {
     g_fps = ini_int("pacing", "fps", -1);
@@ -303,8 +305,10 @@ static bool install(const char* game_dir, bool check) {
     return true;
 }
 
-// The game going down: what, where, and which shadow check was running -- to bmport.log.
+// The game going down: what, where, and which shadow check was running -- to bmport.log. (Linux: standalone.cpp's
+// signal handler reports instead.)
 const char* port_current_check();
+#if defined(_WIN32)
 static LONG WINAPI crash_report(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD* r = e->ExceptionRecord;
     const CONTEXT* c = e->ContextRecord;
@@ -327,6 +331,7 @@ static LONG WINAPI crash_report(EXCEPTION_POINTERS* e) {
     logf("%s", line);
     return EXCEPTION_CONTINUE_SEARCH;
 }
+#endif
 
 // ---- the start and the end -----------------------------------------------------------------------
 // game_dir: the game's folder, ending with a backslash; bmport.ini and bmport.log are there (BMPORT_LOG names another
@@ -342,7 +347,9 @@ bool bmport_attach(const char* game_dir, bool check, FILE* log_to) {
         std::string log = dir + (GetEnvironmentVariableA("BMPORT_LOG", env, MAX_PATH) ? env : "bmport.log");
         g_log = fopen(log.c_str(), "w");
     }
+#if defined(_WIN32)
     SetUnhandledExceptionFilter(crash_report);
+#endif
     return install(game_dir, check);
 }
 

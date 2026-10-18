@@ -55,6 +55,7 @@ inline uint32_t chk_(uint32_t n, uint32_t eax, uint32_t edx, uint32_t ebx, uint3
 
 // A watcall that hands back all four registers (netdrv_printf passes _vbprintf's leftover EBX on to the hook
 // and returns the hook's leftover EDX). r = {eax, edx, ebx, ecx} in and out.
+#if defined(_MSC_VER)
 static __declspec(noinline) void watcall_regs(uint32_t fn, uint32_t* r) {
     __asm {
         mov esi, r
@@ -70,6 +71,13 @@ static __declspec(noinline) void watcall_regs(uint32_t fn, uint32_t* r) {
         mov [esi + 12], ecx
     }
 }
+#else
+static __attribute__((noinline)) void watcall_regs(uint32_t fn, uint32_t* r) {
+    uint32_t a = r[0], d = r[1], b = r[2], c = r[3];
+    __asm__ volatile("call *%4" : "+a"(a), "+d"(d), "+b"(b), "+c"(c) : "rm"(fn) : "memory", "cc");
+    r[0] = a; r[1] = d; r[2] = b; r[3] = c;
+}
+#endif
 
 inline uint8_t* ring_slot_(int32_t i) { return ipx_ring + (uint32_t)i * IPX_RING_SLOT; }
 

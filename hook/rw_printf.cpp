@@ -339,10 +339,16 @@ static uint32_t __cdecl vsprintf_in(const WatcomArgs& a) {
 }
 // the footprints: the buffer, as long as the output plus its terminator (measured by a dry run whose putc
 // only counts); vsprintf's va_list
+#if defined(_MSC_VER)
 static __declspec(naked) void count_putc() {
     __asm inc dword ptr [eax + 0x10]
     __asm ret
 }
+#else
+static __attribute__((naked, used)) void count_putc() {
+    __asm__ volatile("incl 0x10(%eax)\n\tret");
+}
+#endif
 static uint32_t dry_run(const char* fmt, const uint32_t* ap) { return prtf_port(0, fmt, &ap, (uint32_t)&count_putc); }
 uint32_t prtf_dry_run(const char* fmt, const uint32_t* ap) { return dry_run(fmt, ap); }   // (rw_stdio.cpp)
 static int fp_sprintf(const WatcomArgs& a, PortRegion* r, int) {

@@ -1030,7 +1030,7 @@ void error_box(const char* title, const char* text) { fprintf(stderr, "%s: %s\n"
 // under session.cpp's PeekMessageA / DispatchMessageA / GetKeyState wrappers, display.cpp's CreateWindowExA and
 // input.cpp's ShowCursor / SetCursor)
 // ======================================================================================================
-#if defined(_WIN32) && !defined(PLAT_STANDALONE)
+#if !defined(PLAT_STANDALONE)   // (the game's builds: the hook DLL, bmport.exe, the Linux bmport)
 void* iat_patch(const char* dll, const char* function, void* replacement);
 void logf(const char* fmt, ...);
 

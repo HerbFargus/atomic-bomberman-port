@@ -468,6 +468,16 @@ void tz_names(std::string* standard, std::string* daylight);          // as the 
 void sleep_ms(uint32_t ms);
 uint32_t process_id();
 [[noreturn]] void exit_process(uint32_t code);
+#if !defined(_WIN32)
+// (Linux) The calling thread's stack limit: what Windows keeps in the TEB at fs:[8] (StackLimit, the low end of the
+// committed stack), which the runtime's __CHK and stackavail compare ESP with. A thread that runs on a stack of its
+// own (standalone.cpp's game stack) sets it; any other thread's comes from pthread_getattr_np.
+uint32_t stack_limit();
+void set_stack_limit(uint32_t lo);
+// (Linux) Called by exit_process before the process ends (Windows: the standalone exe's TLS callback / the DLL's
+// detach do this at ExitProcess): the host's last words, once.
+void set_exit_hook(void (*fn)());
+#endif
 // (plat_winmm.cpp) the timer and SDL
 void timer_resolution(bool fine);                                     // Windows: the real timeBeginPeriod(1) /
                                                                       // timeEndPeriod(1), so waits keep to 1 ms;
