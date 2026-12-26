@@ -28,6 +28,7 @@ if [ -n "$1" ]; then exec "$here/bmport" --game "$1"; fi
 exec "$here/bmport"
 EOF
 chmod +x "$out/bomberman" "$out/bmport"
+cp LICENSE "$out/LICENSE.txt"
 cat > "$out/README.txt" <<'EOF'
 Atomic Bomberman -- native Linux port (i386)
 
@@ -37,6 +38,8 @@ Run:   ./bomberman /path/to/your/Atomic Bomberman folder
        (or put  [standalone]  game=/path/to/the/folder  in a bmport.ini next to this file and run ./bomberman)
 
 The game's settings (bmport.ini) and log (bmport.log) live in the game folder, as with the Windows port.
+
+It needs glibc 2.43 or newer (such as Ubuntu 26.04).
 
 What the system must provide (32-bit packages; on Debian / Ubuntu enable them with
 `sudo dpkg --add-architecture i386 && sudo apt update`):

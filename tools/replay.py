@@ -7,7 +7,9 @@ runs the standalone bmport.exe instead -- the install's own bmport.exe unless a 
 folder, where it finds BM95.EXE and bmport.ini.
 """
 import os, subprocess, sys, time
-inst = r'C:\Users\seamus\Desktop\claude-code\atomic-bomberman\installs\port'
+# the install to run: BMPORT_INSTALL, else atomic-bomberman/installs/port beside this repository
+inst = os.environ.get('BMPORT_INSTALL') or os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', '..', 'atomic-bomberman', 'installs', 'port'))
 args = sys.argv[1:]
 exe = os.environ.get('BMPORT_EXE') or None
 if '--exe' in args:
